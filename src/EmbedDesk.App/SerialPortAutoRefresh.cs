@@ -44,13 +44,13 @@ internal sealed class SerialPortAutoRefresh : IDisposable
         {
             await Task.Delay(250, token);
             lock (_gate) if (_disposed) return;
-            if (_dispatcher.CheckAccess())
+            Task RefreshIfCurrentAsync()
             {
-                await _refresh();
-                return;
+                lock (_gate) if (_disposed || token.IsCancellationRequested) return Task.CompletedTask;
+                return _refresh();
             }
-
-            var operation = _dispatcher.InvokeAsync(_refresh, DispatcherPriority.Background);
+            if (_dispatcher.CheckAccess()) { await RefreshIfCurrentAsync(); return; }
+            var operation = _dispatcher.InvokeAsync(RefreshIfCurrentAsync, DispatcherPriority.Background, token);
             await operation.Task.Unwrap();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }

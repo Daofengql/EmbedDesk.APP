@@ -327,6 +327,9 @@ internal sealed class AppSettingsStore : IDisposable
     public void SaveIperf3ToolPreferences(Iperf3ToolPreferences preferences) => UpdateNetworkToolPreferences(
         current => current with { Iperf3 = NormalizeIperf3ToolPreferences(preferences) });
 
+    public void SaveDownloadToolPreferences(DownloadToolPreferences preferences) => UpdateNetworkToolPreferences(
+        current => current with { Downloads = NormalizeDownloadToolPreferences(preferences) });
+
     public void SaveNetworkDiscoveryPreferences(NetworkDiscoveryPreferences preferences) => UpdateNetworkToolPreferences(
         current => current with { NetworkDiscovery = NormalizeNetworkDiscoveryPreferences(preferences) });
 
@@ -541,6 +544,7 @@ internal sealed class AppSettingsStore : IDisposable
         TcpPortScan = NormalizeTcpPortScanPreferences(preferences.TcpPortScan ?? new TcpPortScanPreferences()),
         TlsDiagnostic = NormalizeTlsDiagnosticPreferences(preferences.TlsDiagnostic ?? new TlsDiagnosticPreferences()),
         Iperf3 = NormalizeIperf3ToolPreferences(preferences.Iperf3 ?? new Iperf3ToolPreferences()),
+        Downloads = NormalizeDownloadToolPreferences(preferences.Downloads ?? new DownloadToolPreferences()),
         NetworkDiscovery = NormalizeNetworkDiscoveryPreferences(preferences.NetworkDiscovery ?? new NetworkDiscoveryPreferences()),
         NatDetection = NormalizeNatDetectionPreferences(preferences.NatDetection ?? new NatDetectionPreferences()),
         UpnpDiscovery = NormalizeUpnpDiscoveryPreferences(preferences.UpnpDiscovery ?? new UpnpDiscoveryPreferences())
@@ -614,6 +618,13 @@ internal sealed class AppSettingsStore : IDisposable
         if (!IPAddress.TryParse(address, out var parsed) || parsed.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) address = string.Empty;
         return preferences with { LocalAddress = address, Concurrency = Math.Clamp(preferences.Concurrency, 1, 256) };
     }
+
+    private static DownloadToolPreferences NormalizeDownloadToolPreferences(DownloadToolPreferences preferences) => preferences with
+    {
+        Directory = NormalizeText(preferences.Directory, string.Empty, 32700),
+        Concurrency = new[] { 1, 2, 3, 4, 6, 8 }.Contains(preferences.Concurrency) ? preferences.Concurrency : 3,
+        Connections = new[] { 1, 2, 4, 8, 16 }.Contains(preferences.Connections) ? preferences.Connections : 8
+    };
 
     private static NatDetectionPreferences NormalizeNatDetectionPreferences(NatDetectionPreferences preferences) => preferences with
     {

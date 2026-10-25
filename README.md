@@ -15,8 +15,10 @@
 | 连接中心 | [设备 ID 授权、串口共享、TCP/UDP 映射、自动局域网直连与中继回退](docs/guide/connection-center.md) |
 | 调试助手 | [一排独立会话标签](docs/guide/debug-assistant.md)，包含[串口](docs/guide/serial.md)、[TCP/UDP 与 MQTT](docs/guide/network.md)、[PID 与摄像头](docs/guide/pid-camera.md) |
 | 远程调试 | [本地 Shell、SSH / Telnet、RDP / VNC、SFTP 文件与 S3 对象浏览](docs/guide/remote.md) |
-| 网络工具 | [DNS / DoH、CIDR、TLS、Hosts、Ping / 路由、端口扫描、NAT / UPnP 与 iperf3](docs/guide/network-tools.md)，以及[局域网文件](docs/guide/lan-files.md) |
+| 网络工具 | [DNS / DoH、CIDR、TLS、Hosts、Ping / 路由、端口扫描、NAT / UPnP 与 iperf3](docs/guide/network-tools.md)，以及[下载管理器](docs/DownloadManager.md)、[局域网文件](docs/guide/lan-files.md) |
 | 嵌入式工具 | [ESP / STM32 / STC89 / CH347T、原始镜像、二进制编辑、校验 / 编解码与录制回放](docs/guide/embedded-tools.md) |
+
+调试助手和远程调试会在重启后恢复会话标签、名称、顺序、选中项和连接参数，全部等待手动连接。本地 Shell 标签按 Enter 启动；密码、发送内容、收发历史和文件预览不随标签保存。串口选择列表随设备事件刷新，并保留已选离线设备及参数。
 
 连接中心内置「免费中继 1」，新安装默认使用，也可[自行部署或配置可信中继](https://daofengql.github.io/EmbedDesk.Relay/deployment/)。内置节点使用 HTTPS / WSS 地址，由反向代理提供 TLS。每个节点统一维护公共准入 Token，仅用于简单过滤扫描，可通过连接代码导入。Go 服务内嵌 React / Ant Design 控制台，Linux 单二进制部署，支持 MySQL / Redis 和可选 SQLite、三级用户权限及图片验证码注册。用户输入设备 ID 绑定无主设备后，同账号设备共享总带宽；匿名设备每台使用节点默认值。
 

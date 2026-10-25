@@ -19,7 +19,7 @@ public sealed record DebugConnectionPreset
         if (endpoint.Transport == DebugToolTransport.Serial)
         {
             var s = endpoint.Serial ?? throw new ArgumentException("请选择串口。");
-            if ((!allowUnconfiguredSerial && string.IsNullOrWhiteSpace(s.PortName)) || s.PortName.Length > 256 || s.BaudRate is < 50 or > 12000000
+            if (s.PortName is null || (!allowUnconfiguredSerial && string.IsNullOrWhiteSpace(s.PortName)) || s.PortName.Length > 256 || s.BaudRate is < 50 or > 12000000
                 || s.DataBits is < 5 or > 8 || !Enum.IsDefined(s.Parity) || !Enum.IsDefined(s.Handshake)
                 || s.StopBits == StopBits.None || !Enum.IsDefined(s.StopBits))
                 throw new ArgumentException("串口设备或通信参数无效。");

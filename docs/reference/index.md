@@ -11,6 +11,7 @@
 | [摄像头协议](camera-protocol.md) | 格式与图像、确认、寄存器读写、JPEG 连续流 |
 | [设备连接与共享](../DeviceConnections.md) | 身份、授权、数据路径、限流与安全边界 |
 | [局域网文件](../LanFiles.md) | 发现、分块传输、断点与路径限制 |
+| [下载管理器](../DownloadManager.md) | HTTP 分段、自动回退、列表并发与本次运行内续传 |
 | [系统虚拟串口](../VirtualSerialPorts.md) | com0com 前提与实验性范围 |
 | [iperf3](../third-party/iperf3-protocol.md) | 标准协议子集、来源与历史对端验证 |
 

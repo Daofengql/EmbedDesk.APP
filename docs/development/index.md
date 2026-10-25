@@ -41,6 +41,9 @@ Smoke 项目没有包含在解决方案中。源码修改后先单独构建，�
 | PID、摄像头、二进制与混合调试标签 | `--debug-tools-check` |
 | 串口标签与连接布局 | `--serial-tabs-check`、`--connection-layout-check` |
 | 远程标签、本地 Shell 与目录 | `--remote-tabs-check`、`--remote-empty-check`、`--shell-directory-check` |
+| SSH / Telnet 断线、取消与并发关闭 | `--remote-lifecycle-check` |
+| 标签恢复、隐私字段与手动连接 | `--workspace-state-check` |
+| 串口设备事件与离线选择 | `--serial-refresh-check` |
 | RDP / VNC / 网络 | `--desktop-network-check` |
 | 设备连接与共享 | `--device-connections-check`、`--device-security-check`、`--virtual-serial-check` |
 | 独立测试中继上的串口背压、映射添加及目标校验 | `--serial-flow-check`、`--device-mappings-check`；设置 `EMBEDDESK_TEST_RELAY_URL`，可选 `EMBEDDESK_TEST_RELAY_ADMISSION_KEY` |
@@ -49,6 +52,7 @@ Smoke 项目没有包含在解决方案中。源码修改后先单独构建，�
 | 质量与网络工具 | `--network-quality-check`、`--network-tools-check`、`--dns-query-check`、`--utility-tools-check` |
 | Hosts 与工具窗口 | `--hosts-check`、`--hosts-window-check` |
 | iperf3 | `--iperf3-check` |
+| 下载管理器、范围回退、列表并发与窗口 | `--download-manager-check` |
 | 固件协议模拟 | `--firmware-check`、`--esp-check`、`--ch347-check` |
 | 录制与镜像 | `--recording-media-check` |
 | 资源策略与旧桥接兼容 | `--performance-check`、`--serial-bridge-check` |

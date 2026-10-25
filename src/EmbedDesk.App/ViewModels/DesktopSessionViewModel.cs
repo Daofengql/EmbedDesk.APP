@@ -10,13 +10,16 @@ public sealed class DesktopSessionViewModel : ObservableObject, IDisposable, IRe
     private string _message = "正在初始化远程桌面…";
     private bool _isFullscreen;
     private string _customTitle = string.Empty;
-    public DesktopSessionViewModel(RemoteConnectionProfile profile)
+    public DesktopSessionViewModel(RemoteConnectionProfile profile, bool autoConnect = true)
     {
         Profile = profile;
+        AutoConnect = autoConnect;
+        if (!autoConnect) { _connectionStatus = "未连接"; _message = "标签已恢复，点击重新连接。"; }
         ReconnectCommand = new RelayCommand(() => ConnectRequested?.Invoke(this, EventArgs.Empty), () => !IsConnecting && !IsDisposed);
         DisconnectCommand = new RelayCommand(() => DisconnectRequested?.Invoke(this, EventArgs.Empty), () => IsConnecting || IsConnected);
     }
     public RemoteConnectionProfile Profile { get; }
+    public bool AutoConnect { get; }
     public NetworkStatusViewModel NetworkStatus { get; } = new();
     public string DisplayTitle => Profile.Name;
     public string CustomTitle

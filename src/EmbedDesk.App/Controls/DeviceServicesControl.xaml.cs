@@ -35,7 +35,7 @@ public partial class DeviceServicesControl : UserControl
             var main = Application.Current.Windows.OfType<MainWindow>().FirstOrDefault(w => w.DataContext is MainWindowViewModel mainModel && ReferenceEquals(mainModel.Connections, model))
                 ?? throw new InvalidOperationException("未找到主窗口，无法打开远程串口调试。");
             main.ShowRemoteSerial(service);
-        }) { Owner = Window.GetWindow(this) }.ShowDialog();
+        }, (Window.GetWindow(this)?.DataContext as MainWindowViewModel)?.DebugSerialPortService) { Owner = Window.GetWindow(this) }.ShowDialog();
     }
     private void AddNetworkMapping_Click(object sender, RoutedEventArgs e)
     { if (Model is { } model) new RemotePortMappingWindow(model.RemoteServices, model) { Owner = Window.GetWindow(this) }.ShowDialog(); }

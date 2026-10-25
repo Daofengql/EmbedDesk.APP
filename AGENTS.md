@@ -49,6 +49,7 @@
 ## 工具能力与实现边界
 
 - 网络工具包括 CIDR、DNS / DoH、TLS、Ping / 路由追踪、端口扫描、内网发现、STUN NAT 与 UPnP；Ping 和路由追踪放在同一工具，端口扫描只列出开放端口。NAT 类型使用中英名称，不根据一次失败或单个映射草率下结论。
+- 下载管理器独立控制文件并发和每文件 HTTP Range 分段，提供普通单连接模式；范围不可靠时停止全部分段并从头回退，传输 / 磁盘错误保留失败。先写同目录临时文件，成功后原子发布且不覆盖已有文件。分段仅支持本次运行内续传，继续前检查版本；普通下载继续时从头开始。关闭窗口后台保留，退出等待取消清理；只保存目录及并发设置，不保存链接或下载历史。详见 `docs/DownloadManager.md`。
 - 局域网文件工具保持独立服务端 / 客户端、主动发现和共享根目录内的子目录浏览，不建立系统目录映射。TCP HTTP 传输、UDP 发现；支持剪贴板、3 文件 / 每文件 3 路分块上传、右下角悬浮传输队列、实时速率 / 剩余时间、持久化断点和逐块 SHA-256。版本指纹只采样首尾，不做整文件扫描或承诺检测旧缓存静默损坏；不设固定文件大小上限，遵循磁盘空间与文件系统限制，完成才原子发布。客户端可从任意本地目录选源文件，但远端目标必须是共享根目录内的相对路径。关闭可后台保留，重开恢复同一实例，真正退出等待清理。仅用于可信 IPv4 局域网；Base64 不是加密，访问码不广播，路径不得超出共享根目录，不将 UDP 发现描述为文件正文加速。详见 `docs/LanFiles.md`。
 - 全局中继为独立开源仓库 [EmbedDesk.Relay](https://github.com/Daofengql/EmbedDesk.Relay) 中的 Go / Gin / GORM 服务，生产推荐 MySQL / Redis、保留 SQLite；React / Ant Design 控制台构建后嵌入 Linux 单二进制。服务仅监听 HTTP，TLS 由 Nginx 等反向代理提供；Docker 可按部署配置直接映射端口，此时 HTTP 控制与登录链路没有 TLS 保护。控制与数据共用 WebSocket，保留心跳、超时检测及有上限的退避重连。正式授权的免费节点由客户端目录维护；人工授权依赖可信中继与传输链路，不能声称抗恶意中继冒充。
 - 中继账号为系统管理员、注册用户和只读访客。节点公共 Token 由管理员统一维护，点击“刷新令牌”确认后由服务器随机生成，控制台不允许手动输入；仅简单过滤扫描，不是个人 Token 或设备访问授权。刷新只影响后续注册，不主动断开现有连接。注册必须使用一次性、3 分钟有效的图片验证码。首次启用控制台从启动配置初始化节点设置，随后数据库为准。详见 [EmbedDesk.Relay README](https://github.com/Daofengql/EmbedDesk.Relay)。
@@ -98,6 +99,9 @@ dotnet run --project tests/EmbedDesk.App.SmokeTests -- --iperf3-check
 | 终端综合回归 | 不传参数 |
 | 会话表单与串口标签 | `--connection-layout-check`、`--serial-tabs-check` |
 | 远程标签菜单与本地 Shell 多开 | `--remote-tabs-check` |
+| SSH / Telnet 断线、取消连接、重复关闭与终端释放 | `--remote-lifecycle-check` |
+| 调试助手 / 远程标签恢复与手动连接 | `--workspace-state-check` |
+| 串口事件刷新、离线选择与窗口退订 | `--serial-refresh-check` |
 | 远程调试空状态入口 | `--remote-empty-check` |
 | 本地 Shell 目录拖放与启动路径 | `--shell-directory-check` |
 | 网络串口桥接 | `--serial-bridge-check` |
@@ -116,6 +120,7 @@ dotnet run --project tests/EmbedDesk.App.SmokeTests -- --iperf3-check
 | 摄像头 / PID / 二进制调试辅助 | `--debug-tools-check` |
 | 调试空状态、内部新建弹窗、连接设置、UDP 模式与接收上限 | `--debug-connections-check` |
 | iperf3 协议、限速与界面 | `--iperf3-check` |
+| HTTP 分段下载、回退、队列、取消与界面 | `--download-manager-check` |
 | 固件协议模拟 | `--firmware-check`，或专项 `--esp-check`、`--ch347-check` |
 | 录制回放与镜像文件流 | `--recording-media-check` |
 | 性能 | `--performance-check` |

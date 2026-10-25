@@ -16,6 +16,11 @@ public partial class NetworkToolsWorkspace : UserControl
             var existing = Window.GetWindow(this)?.OwnedWindows.OfType<LanFileShareWindow>().FirstOrDefault();
             if (existing is not null) { existing.RestoreFromBackground(); return; }
         }
+        if (tool == "Downloads")
+        {
+            var existing = Window.GetWindow(this)?.OwnedWindows.OfType<DownloadManagerWindow>().FirstOrDefault();
+            if (existing is not null) { existing.RestoreFromBackground(); return; }
+        }
         var workspace = DataContext as MainWindowViewModel;
         var toolPreferences = workspace?.AppSettings.GetNetworkToolPreferences();
         var settings = workspace?.AppSettings;
@@ -39,6 +44,7 @@ public partial class NetworkToolsWorkspace : UserControl
             "Hosts" => new HostsManagerWindow(settings is null ? AppDataPaths.SettingsDirectory : System.IO.Path.GetDirectoryName(settings.FilePath)!),
             "Stcp" when workspace is not null => new DeviceServicesWindow(workspace.Connections),
             "LanFiles" => new LanFileShareWindow(),
+            "Downloads" => new DownloadManagerWindow(toolPreferences?.Downloads, settings is null ? null : new Action<DownloadToolPreferences>(settings.SaveDownloadToolPreferences)),
             _ => throw new InvalidOperationException($"Unknown network tool: {tool}")
         };
         window.Owner = Window.GetWindow(this);

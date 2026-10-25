@@ -2,6 +2,7 @@ using System.IO;
 using System.Security;
 using System.Windows;
 using EmbedDesk.App.ViewModels;
+using EmbedDesk.Core.Abstractions;
 using EmbedDesk.Infrastructure.Connections;
 using EmbedDesk.Infrastructure.Serial;
 
@@ -11,6 +12,8 @@ public partial class RemoteSerialUseWindow : Window
 {
     private readonly Func<DeviceRemoteService, VirtualSerialPair?, Task<bool>>? _submit;
     private readonly Func<string>? _submissionError;
+    private readonly Func<IReadOnlyList<VirtualSerialPair>> _scanPairs;
+    private SerialPortAutoRefresh? _portRefresh;
     private int _scanVersion;
     private bool _initialized, _scanning, _closed, _saving;
     private string _scanError = string.Empty, _operationError = string.Empty;
@@ -22,22 +25,24 @@ public partial class RemoteSerialUseWindow : Window
 
     public RemoteSerialUseWindow(DeviceRemoteService service) : this(service, null) { }
     internal RemoteSerialUseWindow(DeviceRemoteService service, IReadOnlyList<VirtualSerialPair>? pairs) : this([service], pairs) { }
-    public RemoteSerialUseWindow(IEnumerable<DeviceRemoteService> services, ConnectionCenterViewModel model, Action<DeviceRemoteService> openInApp)
+    public RemoteSerialUseWindow(IEnumerable<DeviceRemoteService> services, ConnectionCenterViewModel model, Action<DeviceRemoteService> openInApp, ISerialPortService? serialService = null)
         : this(services, null, async (service, pair) =>
         {
             if (pair is not null) return await model.MapVirtualSerialAsync(service, pair);
             openInApp(model.ResolveRemoteService(service));
             return true;
-        }, () => model.Error) { }
+        }, () => model.Error, serialService) { }
     internal RemoteSerialUseWindow(IEnumerable<DeviceRemoteService> services, IReadOnlyList<VirtualSerialPair>? pairs,
-        Func<DeviceRemoteService, VirtualSerialPair?, Task<bool>>? submit = null, Func<string>? submissionError = null)
+        Func<DeviceRemoteService, VirtualSerialPair?, Task<bool>>? submit = null, Func<string>? submissionError = null,
+        ISerialPortService? serialService = null, Func<IReadOnlyList<VirtualSerialPair>>? scanPairs = null)
     {
         InitializeComponent(); WindowTheme.ApplyDarkTitleBar(this);
-        _submit = submit; _submissionError = submissionError;
+        _submit = submit; _submissionError = submissionError; _scanPairs = scanPairs ?? Com0ComEndpoint.ScanPairs;
         var available = services.Where(service => service.Service.Kind == SharedServiceKind.Serial && service.Service.Enabled).ToArray();
         ServiceBox.ItemsSource = available; ServiceBox.SelectedItem = available.FirstOrDefault();
         _initialized = true;
-        Closed += (_, _) => { _closed = true; _scanVersion++; };
+        if (serialService is not null) Loaded += (_, _) => _portRefresh ??= new SerialPortAutoRefresh(serialService, Dispatcher, () => ScanTask = RefreshPairsAsync());
+        Closed += (_, _) => { _closed = true; _scanVersion++; _portRefresh?.Dispose(); };
         Closing += (_, args) => { if (_saving) args.Cancel = true; };
         if (pairs is null) ScanTask = RefreshPairsAsync();
         else { PairBox.ItemsSource = pairs; PairBox.SelectedItem = pairs.FirstOrDefault(p => p.Problem.Length == 0) ?? pairs.FirstOrDefault(); UpdateMode(); }
@@ -48,12 +53,17 @@ public partial class RemoteSerialUseWindow : Window
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await (ScanTask = RefreshPairsAsync());
     private async Task RefreshPairsAsync()
     {
+        if (_closed || _saving) return;
         var version = ++_scanVersion; _scanning = true; _scanError = string.Empty; UpdateMode();
         try
         {
-            var pairs = await Task.Run(Com0ComEndpoint.ScanPairs);
+            var pairs = (await Task.Run(_scanPairs)).ToList();
             if (_closed || version != _scanVersion) return;
-            PairBox.ItemsSource = pairs; PairBox.SelectedItem = pairs.FirstOrDefault(p => p.Problem.Length == 0) ?? pairs.FirstOrDefault();
+            var selected = SelectedPair;
+            var current = pairs.FirstOrDefault(pair => string.Equals(pair.PublicPort, selected?.PublicPort, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(pair.BridgePort, selected?.BridgePort, StringComparison.OrdinalIgnoreCase));
+            if (selected is not null && current is null) { current = selected with { Problem = "所选串口对已离线，请检查驱动和设备。" }; pairs.Add(current); }
+            PairBox.ItemsSource = pairs; PairBox.SelectedItem = current ?? pairs.FirstOrDefault(p => p.Problem.Length == 0) ?? pairs.FirstOrDefault();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
         { if (!_closed && version == _scanVersion) _scanError = ex.Message; }

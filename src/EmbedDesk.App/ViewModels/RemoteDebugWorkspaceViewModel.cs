@@ -10,7 +10,7 @@ using EmbedDesk.Core.Models;
 
 namespace EmbedDesk.App.ViewModels;
 
-public sealed class RemoteDebugWorkspaceViewModel : ObservableObject, IAsyncDisposable
+public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IAsyncDisposable
 {
     private readonly IRemoteDebugService _service;
     private readonly AppSettingsStore? _appSettings;
@@ -36,7 +36,7 @@ public sealed class RemoteDebugWorkspaceViewModel : ObservableObject, IAsyncDisp
     }
 
     internal RemoteDebugWorkspaceViewModel(IRemoteDebugService service, string? settingsDirectory, AppSettingsStore? appSettings,
-        LocalShellStartupOptions? startup = null)
+        LocalShellStartupOptions? startup = null, WorkspaceStateStore? workspaceState = null)
     {
         _service = service;
         _appSettings = appSettings;
@@ -50,9 +50,6 @@ public sealed class RemoteDebugWorkspaceViewModel : ObservableObject, IAsyncDisp
         Sessions = new ObservableCollection<RemoteWorkspaceViewModel>();
         SshKeys = new ObservableCollection<string>(LoadSshKeys());
         LocalShells = new ObservableCollection<LocalShellViewModel>();
-        if (startup?.Directories is { Count: > 0 } directories)
-            foreach (var directory in directories) AddLocalShell(directory);
-        else AddLocalShell();
         Sessions.CollectionChanged += (_, _) => SyncTabs();
         Documents.CollectionChanged += (_, _) => SyncTabs();
         DesktopSessions.CollectionChanged += (_, _) => SyncTabs();
@@ -71,6 +68,7 @@ public sealed class RemoteDebugWorkspaceViewModel : ObservableObject, IAsyncDisp
         ToggleSessionPaneCommand = new RelayCommand(() => IsSessionPaneExpanded = !IsSessionPaneExpanded);
         SelectedProfile = Profiles.FirstOrDefault();
         Profiles.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasProfiles));
+        InitializeWorkspaceState(workspaceState, startup);
     }
 
     public ObservableCollection<RemoteConnectionProfile> Profiles { get; }
@@ -107,9 +105,9 @@ public sealed class RemoteDebugWorkspaceViewModel : ObservableObject, IAsyncDisp
     public IRelayCommand ToggleSessionPaneCommand { get; }
     public IRelayCommand<RemoteFileDocumentViewModel> SelectDocumentCommand { get; }
 
-    public LocalShellViewModel AddLocalShell(string? workingDirectory = null)
+    public LocalShellViewModel AddLocalShell(string? workingDirectory = null, bool autoStart = true)
     {
-        var shell = new LocalShellViewModel(++_localShellNumber, workingDirectory);
+        var shell = new LocalShellViewModel(++_localShellNumber, workingDirectory, autoStart);
         LocalShells.Add(shell);
         Tabs.Add(shell);
         OnPropertyChanged(nameof(LocalShell));
@@ -340,7 +338,7 @@ public sealed class RemoteDebugWorkspaceViewModel : ObservableObject, IAsyncDisp
     public void SelectTab(object tab)
     {
         if (!Tabs.Contains(tab)) return;
-        if (tab is DesktopSessionViewModel desktop) { IsLocalShellFullscreen = false; SelectedDocument = null; SelectedSession = null; SelectedDesktop = desktop; }
+        if (tab is DesktopSessionViewModel desktop) { IsLocalShellFullscreen = false; SelectedDocument = null; SelectedSession = null; SelectedDesktop = desktop; IsManagerView = false; }
         else if (tab is S3BrowserViewModel s3) { IsLocalShellFullscreen = false; SelectedDocument = null; SelectedSession = null; SelectedDesktop = null; SelectedS3 = s3; IsManagerView = false; }
         else if (tab is RemoteWorkspaceViewModel session) SelectSession(session);
         else if (tab is RemoteFileDocumentViewModel document) SelectDocumentCommand.Execute(document);
@@ -673,21 +671,20 @@ public sealed class RemoteDebugWorkspaceViewModel : ObservableObject, IAsyncDisp
 
     private async Task CloseSessionAsync(RemoteWorkspaceViewModel? session)
     {
-        if (session is null) return;
-        foreach (var document in Documents.Where(document => document.Owner == session).ToArray())
-        {
-            if (document.SaveCommand.ExecutionTask is { } saving) await saving;
-        }
-        // Cancel and finish pending previews before removing their tabs, so an
-        // in-flight download cannot open a document for a closing session.
-        await session.DisposeAsync();
+        if (session is null || !Sessions.Contains(session)) return;
+        // Cancel and join file operations before removing their tabs. Waiting for
+        // a save before cancellation could hang forever after a connection loss.
+        Exception? closeError = null;
+        try { await session.DisposeAsync(); }
+        catch (Exception ex) { closeError = ex; }
         foreach (var document in Documents.Where(document => document.Owner == session).ToArray()) CloseDocument(document);
         Sessions.Remove(session);
         if (ReferenceEquals(SelectedSession, session)) SelectedSession = Sessions.LastOrDefault();
         OnPropertyChanged(nameof(HasSessions));
         if (Sessions.Count == 0) IsManagerView = true;
         DeleteProfileCommand.NotifyCanExecuteChanged();
-        Status = Sessions.Count == 0 ? "选择一个连接配置开始远程会话" : "会话已关闭";
+        Status = closeError is not null ? $"会话已关闭，资源清理失败：{closeError.Message}"
+            : Sessions.Count == 0 ? "选择一个连接配置开始远程会话" : "会话已关闭";
     }
 
     private RemoteWorkspaceViewModel CreateSession(RemoteConnectionProfile profile)
@@ -760,6 +757,9 @@ public sealed class RemoteDebugWorkspaceViewModel : ObservableObject, IAsyncDisp
 
     public async ValueTask DisposeAsync()
     {
+        SaveWorkspaceState();
+        _workspaceState?.Flush();
+        _savingStopped = true;
         foreach (var desktop in DesktopSessions.ToArray()) CloseDesktop(desktop);
         foreach (var browser in S3Sessions.ToArray()) await CloseS3BrowserAsync(browser);
         foreach (var session in Sessions.ToArray()) await session.DisposeAsync();
@@ -769,6 +769,7 @@ public sealed class RemoteDebugWorkspaceViewModel : ObservableObject, IAsyncDisp
         Sessions.Clear();
         foreach (var shell in LocalShells.ToArray()) await shell.DisposeAsync();
         LocalShells.Clear();
+        StopWorkspaceState();
     }
 
     private sealed class PersistedProfile

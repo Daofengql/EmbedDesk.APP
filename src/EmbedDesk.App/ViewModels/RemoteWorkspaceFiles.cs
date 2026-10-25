@@ -22,7 +22,8 @@ public sealed partial class RemoteWorkspaceViewModel
 
     private async Task OpenFileAsync(RemoteDirectoryEntryViewModel entry)
     {
-        if (_session is null || !SupportsDirectoryManagement) return;
+        var session = _session;
+        if (_disposed || session is null || !SupportsDirectoryManagement) return;
         if (entry.Size > PreviewSizeLimitBytes)
         {
             FileStatus = $"文件超过 {PreviewSizeLimitBytes / (1024 * 1024)} MB 预览上限，请右键下载。";
@@ -32,14 +33,14 @@ public sealed partial class RemoteWorkspaceViewModel
         string? cachePath = null;
         try
         {
-            if (_fileOperations.IsCancellationRequested) return;
+            if (_disposed || _fileOperations.IsCancellationRequested || !ReferenceEquals(session, _session)) return;
             var existing = _documents.FirstOrDefault(document => document.RemotePath == entry.FullPath);
             if (existing is not null) { DocumentOpened?.Invoke(this, existing); return; }
             FileStatus = $"正在打开 {entry.Name}…";
             var cacheDirectory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "EmbedDesk", "previews");
             Directory.CreateDirectory(cacheDirectory);
             cachePath = System.IO.Path.Combine(cacheDirectory, Guid.NewGuid().ToString("N"));
-            await _session.DownloadPreviewAsync(entry.FullPath, cachePath, PreviewSizeLimitBytes, _fileOperations.Token);
+            await session.DownloadPreviewAsync(entry.FullPath, cachePath, PreviewSizeLimitBytes, _fileOperations.Token);
             _fileOperations.Token.ThrowIfCancellationRequested();
             var document = await RemoteFileDocumentViewModel.LoadAsync(this, entry.FullPath, cachePath, SaveRemoteFileAsync);
             if (_fileOperations.IsCancellationRequested) { document.Dispose(); return; }
@@ -70,6 +71,7 @@ public sealed partial class RemoteWorkspaceViewModel
 
     public async Task RefreshLocalDirectoryAsync(string? path = null)
     {
+        if (_disposed) return;
         var version = ++_localNavigationVersion;
         try
         {
@@ -83,7 +85,7 @@ public sealed partial class RemoteWorkspaceViewModel
                     result.Add(new(new(item.Name, item.FullName, item is DirectoryInfo, item is FileInfo file ? file.Length : 0, item.LastWriteTimeUtc, string.Empty)));
                 return result;
             });
-            if (version != _localNavigationVersion) return;
+            if (_disposed || version != _localNavigationVersion) return;
             LocalPath = target;
             LocalEntries.Clear();
             foreach (var entry in entries) LocalEntries.Add(entry);

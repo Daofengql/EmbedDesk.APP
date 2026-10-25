@@ -10,6 +10,7 @@ public sealed record NetworkToolPreferences
     public TcpPortScanPreferences TcpPortScan { get; init; } = new();
     public TlsDiagnosticPreferences TlsDiagnostic { get; init; } = new();
     public Iperf3ToolPreferences Iperf3 { get; init; } = new();
+    public DownloadToolPreferences Downloads { get; init; } = new();
     public NetworkDiscoveryPreferences NetworkDiscovery { get; init; } = new();
     public NatDetectionPreferences NatDetection { get; init; } = new();
     public UpnpDiscoveryPreferences UpnpDiscovery { get; init; } = new();
@@ -69,6 +70,13 @@ public sealed record NetworkDiscoveryPreferences
 {
     public string LocalAddress { get; init; } = string.Empty;
     public int Concurrency { get; init; } = 64;
+}
+
+public sealed record DownloadToolPreferences
+{
+    public string Directory { get; init; } = string.Empty;
+    public int Concurrency { get; init; } = 3;
+    public int Connections { get; init; } = 8;
 }
 
 public sealed record NatDetectionPreferences

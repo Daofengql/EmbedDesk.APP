@@ -24,7 +24,7 @@ internal static class Program
     {
         AppDomain.CurrentDomain.UnhandledException += (_, e) => System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "embeddesk-smoke-crash.txt"), e.ExceptionObject.ToString());
         var app = new SmokeApplication();
-        app.DispatcherUnhandledException += (_, e) => { System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "embeddesk-dispatcher-failure.txt"), e.Exception.ToString()); Console.Error.WriteLine(e.Exception); e.Handled = true; app.Shutdown(1); };
+        app.DispatcherUnhandledException += (_, e) => { System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "embeddesk-dispatcher-failure.txt"), e.Exception.ToString()); Console.Error.WriteLine(e.Exception); e.Handled = true; app.SetExitCode(1); app.Shutdown(1); };
         using var styles = typeof(Program).Assembly.GetManifestResourceStream("App.styles.xaml")!;
         var document = XDocument.Load(styles);
         var dictionary = document.Root!.Elements().Single().Elements().Single();
@@ -38,7 +38,7 @@ internal static class Program
 internal sealed class SmokeApplication : Application
 {
     private int _exitCode;
-    private void SetExitCode(int exitCode) => _exitCode = Math.Max(_exitCode, exitCode);
+    internal void SetExitCode(int exitCode) => _exitCode = Math.Max(_exitCode, exitCode);
     protected override async void OnStartup(StartupEventArgs e)
     {
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -49,6 +49,10 @@ internal sealed class SmokeApplication : Application
         await using var viewModel = new MainWindowViewModel(new TcpUdpTransportService(), serial, new FakeBridge(), remote, remoteDebug, settingsDirectory);
         try
         {
+            if (e.Args.Contains("--download-manager-check")) { await DownloadManagerChecks.RunAsync(); SetExitCode(0); return; }
+            if (e.Args.Contains("--workspace-state-check")) { await WorkspaceStateChecks.RunAsync(); SetExitCode(0); return; }
+            if (e.Args.Contains("--serial-refresh-check")) { await SerialRefreshChecks.RunAsync(); SetExitCode(0); return; }
+            if (e.Args.Contains("--remote-lifecycle-check")) { await RemoteLifecycleChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--relay-catalog-check")) { await AppSettingsChecks.RunRelayCatalogChecksAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--relay-latency-check")) { await RelayLatencyChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--debug-tools-check")) { await DebugToolsChecks.RunAsync(viewModel); SetExitCode(0); return; }
@@ -478,7 +482,7 @@ internal sealed class SmokeApplication : Application
             try
             {
                 await viewModel.DisposeAsync();
-                foreach (var file in new[] { "remote-profiles.json", "ssh-keys.json", "app-settings.json", "app-settings.json.tmp", "hosts-manager.json", "hosts-manager.json.lock" })
+                foreach (var file in new[] { "remote-profiles.json", "ssh-keys.json", "app-settings.json", "app-settings.json.tmp", "workspace-tabs.json", "workspace-tabs.json.tmp", "hosts-manager.json", "hosts-manager.json.lock" })
                 {
                     var path = System.IO.Path.Combine(settingsDirectory, file);
                     if (System.IO.File.Exists(path)) System.IO.File.Delete(path);

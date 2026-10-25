@@ -41,6 +41,75 @@ internal static class SshIntegrationChecks
         await session.SendAsync("__tty_size__PACKED\r");
         await WaitAsync(() => { lock (gate) return Task.FromResult(output.ToString().Contains("TTY_SIZE_PACKED=83,19")); });
         Require(true, "Published SSH sends terminal input and resizes the remote TTY");
+        await session.SendAsync("__exit__\r");
+        await WaitAsync(() => Task.FromResult(session.State == RemoteSessionState.Disconnected));
+        lock (gate) Require(output.ToString().Contains("SHELL-CLOSED"), "A remote shell exit drains its final output and marks SSH disconnected");
+        await Task.WhenAll(session.DisconnectAsync(), session.DisconnectAsync()).WaitAsync(TimeSpan.FromSeconds(5));
+        await session.ConnectAsync();
+        await session.SendAsync("__disconnect__\r");
+        await WaitAsync(() => Task.FromResult(session.State == RemoteSessionState.Disconnected));
+        await session.DisconnectAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Require(true, "An SSH session reconnects after shell exit and closes safely after transport loss");
+        await CloseWhileInitializingAsync(port);
+        await SftpLifecycleAsync(port);
+    }
+
+    private static async Task CloseWhileInitializingAsync(int port)
+    {
+        await using var vm = new RemoteWorkspaceViewModel(new RemoteDebugService(), new()
+        {
+            Host = "127.0.0.1", Port = port, Username = "regression", Password = "loopback-only", AcceptUnknownHostKey = true
+        });
+        vm.NetworkStatus.DisableCommand.Execute(null);
+        var connecting = vm.ConnectCommand.ExecuteAsync(null);
+        await WaitAsync(() => Task.FromResult(vm.IsWorkspaceReady));
+        Require(!connecting.IsCompleted, "Lifecycle check reaches a live shell while optional initialization is pending");
+        var operations = Enumerable.Range(0, 30).SelectMany(i => new[]
+        {
+            vm.SendTerminalInputAsync("test\r"), vm.ResizeTerminalAsync(80 + i, 24 + i)
+        }).ToList();
+        operations.Add(connecting);
+        operations.Add(vm.DisposeAsync().AsTask());
+        operations.Add(vm.DisposeAsync().AsTask());
+        await Task.WhenAll(operations).WaitAsync(TimeSpan.FromSeconds(10));
+        Require(!vm.IsConnected && !vm.IsWorkspaceReady && !vm.IsBusy,
+            "Closing a real SSH tab joins initialization, queued sends and resizes without crashing");
+    }
+
+    private static async Task SftpLifecycleAsync(int port)
+    {
+        await using var vm = new RemoteWorkspaceViewModel(new RemoteDebugService(), new()
+        {
+            Host = "127.0.0.1", Port = port, Username = "sftp-regression", Password = "loopback-only", AcceptUnknownHostKey = true
+        });
+        vm.NetworkStatus.DisableCommand.Execute(null);
+        await vm.ConnectCommand.ExecuteAsync(null);
+        Require(vm.SupportsDirectoryManagement && vm.DirectoryEntries.Any(entry => entry.Name == "config.txt"),
+            "Real SFTP lists directories through cancellable operations");
+        var entry = vm.DirectoryEntries.Single(entry => entry.Name == "config.txt");
+        RemoteFileDocumentViewModel? preview = null;
+        vm.DocumentOpened += (_, document) => preview = document;
+        await vm.OpenEntryAsync(entry);
+        Require(preview?.Text == "loopback file\n", "Real SFTP previews preserve file contents");
+        var directory = Path.Combine(Path.GetTempPath(), "EmbedDesk-Sftp", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var localPath = Path.Combine(directory, "config.txt");
+            await vm.DownloadAsync(entry, localPath);
+            Require(await File.ReadAllTextAsync(localPath) == "loopback file\n", "Real SFTP downloads preserve file contents");
+            await File.WriteAllTextAsync(localPath, "updated loopback file\n");
+            await vm.UploadAsync(localPath);
+            await vm.DownloadAsync(entry, localPath);
+            Require(await File.ReadAllTextAsync(localPath) == "updated loopback file\n", "Real SFTP uploads can overwrite an existing file");
+
+            var listing = vm.NavigateRemoteAsync("/slow");
+            await Task.Delay(100);
+            Require(!listing.IsCompleted, "SFTP close check has a directory request waiting on the server: " + vm.LastError);
+            await Task.WhenAll(listing, vm.DisposeAsync().AsTask()).WaitAsync(TimeSpan.FromSeconds(5));
+            Require(!vm.IsBusy && !vm.IsConnected, "Closing an SSH tab cancels a stalled real SFTP request and releases the clients");
+        }
+        finally { Directory.Delete(directory, recursive: true); }
     }
 
     public static async Task RunAsync(int port)

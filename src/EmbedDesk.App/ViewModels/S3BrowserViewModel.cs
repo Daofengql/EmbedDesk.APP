@@ -17,7 +17,7 @@ public sealed class S3BrowserViewModel : ObservableObject, IAsyncDisposable, IRe
     private S3BucketInfo? _selectedBucket;
     private S3ObjectInfo? _selectedObject;
     private string _prefix = string.Empty;
-    private string _status = "正在连接对象存储…";
+    private string _status = "未连接，点击重新连接。";
     private string _transferStatus = string.Empty;
     private string? _continuationToken;
     private Task? _activeTransferTask;

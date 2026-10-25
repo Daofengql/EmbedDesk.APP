@@ -148,6 +148,9 @@
                                 <TextBlock Text="管理本机发布和远程映射" Style="{StaticResource ToolDescription}" />
                             </StackPanel>
                         </Button>
+                        <Button Tag="Downloads" Click="OpenTool_Click" Style="{StaticResource ToolCard}" AutomationProperties.Name="下载管理器" ToolTip="HTTP / HTTPS 分段下载、普通下载与列表并发">
+                            <StackPanel><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="&#xE896;" Style="{StaticResource ToolIcon}"/><TextBlock Grid.Column="1" Text="下载管理器" Style="{StaticResource ToolTitle}"/></Grid><TextBlock Text="多路分段与列表并发下载" Style="{StaticResource ToolDescription}"/></StackPanel>
+                        </Button>
                     </UniformGrid>
                 </StackPanel>
             </Grid>

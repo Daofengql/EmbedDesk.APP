@@ -17,6 +17,9 @@ public partial class DebugToolConnectionPanel : UserControl
     private bool _embedded;
     private readonly object _sendLock = new();
     private readonly HashSet<Task> _sends = [];
+    private SerialPortAutoRefresh? _portRefresh;
+    private readonly SemaphoreSlim _scanGate = new(1, 1);
+    private int _scanGeneration;
     public bool IsActive => _cancel is not null;
     public string Status { get; private set; } = "未连接";
     private void SetStatus(string status, string? detail = null)
@@ -36,7 +39,16 @@ public partial class DebugToolConnectionPanel : UserControl
         BaudBox.ItemsSource = new[] { 9600, 57600, 115200, 230400, 460800, 921600, 2000000 }; BaudBox.Text = "115200";
     }
 
-    public void Initialize(ISerialPortService serial) { _serial = serial; Loaded += async (_, _) => await RefreshAsync(); }
+    public void Initialize(ISerialPortService serial)
+    {
+        _serial = serial;
+        Loaded += async (_, _) =>
+        {
+            _portRefresh ??= new SerialPortAutoRefresh(serial, Dispatcher, RefreshAsync);
+            await RefreshAsync();
+        };
+        Unloaded += (_, _) => { _scanGeneration++; _portRefresh?.Dispose(); _portRefresh = null; };
+    }
     internal void UseEmbeddedLayout()
     {
         _embedded = true; SettingsPanel.Visibility = Visibility.Collapsed; RefreshButton.Visibility = Visibility.Collapsed;
@@ -117,11 +129,14 @@ public partial class DebugToolConnectionPanel : UserControl
     private async Task RefreshAsync()
     {
         if (_serial is null || IsActive) return;
+        var generation = _scanGeneration;
+        await _scanGate.WaitAsync();
         RefreshButton.IsEnabled = false;
         try
         {
+            if (generation != _scanGeneration || IsActive) return;
             var ports = (await _serial.ScanAsync()).ToList();
-            if (IsActive) return;
+            if (generation != _scanGeneration || IsActive) return;
             // An offline preset, or a selection made while scanning, must survive refresh.
             var previous = PortBox.SelectedItem as SerialPortDescriptor;
             if (previous is not null && ports.All(p => p.PortName != previous.PortName)) ports.Add(previous);
@@ -130,7 +145,7 @@ public partial class DebugToolConnectionPanel : UserControl
             ActivityChanged?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex) { StateText.Text = ex.Message; }
-        finally { RefreshButton.IsEnabled = true; }
+        finally { RefreshButton.IsEnabled = true; _scanGate.Release(); }
     }
 
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await RefreshAsync();
@@ -168,6 +183,7 @@ public partial class DebugToolConnectionPanel : UserControl
             connection.Dispose(); cancel.Dispose(); _cancel = null;
             SettingsPanel.IsEnabled = ConnectButton.IsEnabled = true; StopButton.IsEnabled = false;
             ActivityChanged?.Invoke(this, EventArgs.Empty);
+            if (IsLoaded) await RefreshAsync();
         }
     }
 

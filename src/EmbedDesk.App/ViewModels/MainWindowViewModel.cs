@@ -15,12 +15,15 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable
 {
     private readonly ITransportService _transportService;
     private readonly ISerialPortService _serialPortService;
+    private readonly bool _ownsSerialPortService;
     private readonly ISerialBridgeService _serialBridgeService;
     private readonly IRemoteSerialClient _remoteSerialClient;
     private readonly AppSettingsStore _appSettings;
     private readonly Dictionary<string, SerialSessionViewModel> _serialOwners = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _serialScanGate = new(1, 1);
     private readonly SerialPortAutoRefresh _serialPortAutoRefresh;
+    private event EventHandler? WorkspacePortsChanged;
+    private SerialPortDescriptor[] _notifiedPorts = [];
     private SerialSessionViewModel? _selectedSerialSession;
     private int _serialSessionNumber;
     private bool _disposed, _bridgeStarting;
@@ -44,12 +47,14 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable
         LocalShellStartupOptions? startup = null)
     {
         _transportService = transportService;
-        _serialPortService = serialPortService is ISerialPortSharing ? serialPortService : new SharedSerialPortService(serialPortService);
+        _ownsSerialPortService = serialPortService is not ISerialPortSharing;
+        _serialPortService = _ownsSerialPortService ? new SharedSerialPortService(serialPortService) : serialPortService;
         DebugSerialPortService = new WorkspaceSerialPortService(this);
         _serialBridgeService = serialBridgeService;
         _remoteSerialClient = remoteSerialClient;
         _appSettings = new AppSettingsStore(remoteSettingsDirectory);
-        RemoteDebug = remoteDebugService is null ? null : new RemoteDebugWorkspaceViewModel(remoteDebugService, remoteSettingsDirectory, _appSettings, startup);
+        WorkspaceState = new WorkspaceStateStore(remoteSettingsDirectory);
+        RemoteDebug = remoteDebugService is null ? null : new RemoteDebugWorkspaceViewModel(remoteDebugService, remoteSettingsDirectory, _appSettings, startup, WorkspaceState);
         _remoteSerialClient.PortsChanged += OnRemotePortsChanged;
         _remoteSerialClient.ConnectionChanged += OnRemoteConnectionChanged;
 
@@ -99,6 +104,8 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable
     public RemoteDebugWorkspaceViewModel? RemoteDebug { get; }
     public ConnectionCenterViewModel Connections { get; }
     internal AppSettingsStore AppSettings => _appSettings;
+    internal WorkspaceStateStore WorkspaceState { get; }
+    internal bool DebugWorkspaceRestored { get; set; }
     internal NetworkDisplayPreferences NetworkDisplayPreferences => _appSettings.Snapshot().NetworkDisplayPreferences;
     internal IReadOnlyList<NetworkConnectionPreset> GetNetworkPresets() => _appSettings.GetNetworkPresets();
     internal void SaveNetworkPreset(NetworkConnectionPreset preset) => _appSettings.SaveNetworkPreset(preset);
@@ -119,8 +126,13 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable
         _appSettings.Update(settings => settings.NetworkDisplayPreferences = preferences);
     internal ISerialPortService SerialPortService => _serialPortService;
     internal ISerialPortService DebugSerialPortService { get; }
-    private sealed class WorkspaceSerialPortService(MainWindowViewModel owner) : ISerialPortService
+    private sealed class WorkspaceSerialPortService(MainWindowViewModel owner) : ISerialPortService, ISerialPortChangeNotifier
     {
+        public event EventHandler? PortsChanged
+        {
+            add => owner.WorkspacePortsChanged += value;
+            remove => owner.WorkspacePortsChanged -= value;
+        }
         public async Task<IReadOnlyList<SerialPortDescriptor>> ScanAsync(CancellationToken cancellationToken = default)
         {
             await owner.ScanSerialPortsAsync(cancellationToken);
@@ -213,6 +225,12 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable
         var available = SerialPorts.ToArray();
         foreach (var session in SerialSessions) session.RefreshPorts(available);
         UpdateSerialUsage();
+        var descriptors = available.Select(row => new SerialPortDescriptor(row.PortName, row.DisplayName, row.Description, row.Manufacturer)).ToArray();
+        if (!_notifiedPorts.SequenceEqual(descriptors))
+        {
+            _notifiedPorts = descriptors;
+            WorkspacePortsChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     public string ActivityStatus { get => _activityStatus; private set => SetProperty(ref _activityStatus, value); }
@@ -271,6 +289,8 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
+        RemoteDebug?.SaveWorkspaceState();
+        WorkspaceState.Flush();
         _disposed = true;
         _serialPortAutoRefresh.Dispose();
         Connections.Node.Changed -= OnDeviceConnectionsChanged;
@@ -282,7 +302,9 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable
         foreach (var session in Sessions.ToArray()) await session.DisposeAsync();
         if (_bridgeId is not null) await _serialBridgeService.StopAsync(_bridgeId);
         if (RemoteDebug is not null) await RemoteDebug.DisposeAsync();
+        if (_ownsSerialPortService && _serialPortService is IDisposable serialPorts) serialPorts.Dispose();
         _appSettings.Dispose();
+        WorkspaceState.Dispose();
     }
 
     private async Task AddNetworkSessionAsync(CancellationToken cancellationToken = default)
@@ -325,10 +347,7 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable
 
     public async Task<NetworkSessionViewModel> CreateNetworkSessionAsync(TransportOptions options, CancellationToken cancellationToken = default)
     {
-        var vm = new NetworkSessionViewModel(_transportService.CreateSession(options), AddLog,
-            _appSettings.Snapshot().NetworkDisplayPreferences, SaveNetworkDisplayPreferences);
-        Sessions.Add(vm);
-        SelectedSession = vm;
+        var vm = AddNetworkSession(options);
         try
         {
             await vm.StartAsync(cancellationToken);
@@ -338,6 +357,15 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable
         {
             AddLog("网络", $"启动失败: {ex.Message}", TransportEventKind.Error);
         }
+        return vm;
+    }
+
+    internal NetworkSessionViewModel AddNetworkSession(TransportOptions options)
+    {
+        var vm = new NetworkSessionViewModel(_transportService.CreateSession(options), AddLog,
+            _appSettings.Snapshot().NetworkDisplayPreferences, SaveNetworkDisplayPreferences);
+        Sessions.Add(vm);
+        SelectedSession = vm;
         return vm;
     }
 
@@ -376,12 +404,22 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable
         {
             if (_disposed) return;
             var ports = await _serialPortService.ScanAsync(cancellationToken);
+            if (_disposed) return;
             var knownPorts = SerialPorts.ToDictionary(port => port.PortName, StringComparer.OrdinalIgnoreCase);
             var rows = ports.Select(port => knownPorts.TryGetValue(port.PortName, out var row) ? row : CreateSerialPortRow(port)).ToList();
             rows.AddRange(SerialPorts.Where(port => port.IsRemote));
-            foreach (var row in SerialPorts) row.PropertyChanged -= OnSerialPortChanged;
-            SerialPorts.Clear();
-            foreach (var row in rows) { row.PropertyChanged += OnSerialPortChanged; SerialPorts.Add(row); }
+            foreach (var removed in SerialPorts.Where(row => !rows.Contains(row)).ToArray())
+            {
+                removed.PropertyChanged -= OnSerialPortChanged;
+                SerialPorts.Remove(removed);
+            }
+            for (var index = 0; index < rows.Count; index++)
+            {
+                var row = rows[index];
+                var previousIndex = SerialPorts.IndexOf(row);
+                if (previousIndex < 0) { row.PropertyChanged += OnSerialPortChanged; SerialPorts.Insert(index, row); }
+                else if (previousIndex != index) SerialPorts.Move(previousIndex, index);
+            }
             Connections.UpdateLocalSerialDevices(ports);
             RefreshSerialSessions();
             OnDeviceConnectionsChanged(this, EventArgs.Empty);

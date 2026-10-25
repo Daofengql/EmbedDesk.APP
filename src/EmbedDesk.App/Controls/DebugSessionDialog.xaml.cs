@@ -39,14 +39,38 @@ public partial class DebugSessionDialog : UserControl
         _workspace = workspace;
         _editing = kind is not null;
         InitializeComponent();
-        PortBox.ItemsSource = workspace.SerialPorts;
+        PortBox.ItemsSource = workspace.SerialPorts.ToArray();
         DataBitsBox.ItemsSource = new[] { 5, 6, 7, 8 };
         ParityBox.ItemsSource = Enum.GetValues<Parity>();
         StopBitsBox.ItemsSource = new[] { StopBits.One, StopBits.OnePointFive, StopBits.Two };
         FlowBox.ItemsSource = Enum.GetValues<Handshake>();
         ProtocolBox.ItemsSource = DebugToolConnectionChoices.Protocols;
         if (kind is { } selected) ShowSettings(selected, endpoint, options);
-        Loaded += (_, _) => { if (_editing) FocusFirstField(); else SerialTypeButton.Focus(); };
+        Loaded += (_, _) =>
+        {
+            workspace.SerialPorts.CollectionChanged += PortsChanged;
+            RefreshPortChoices();
+            if (_editing) FocusFirstField(); else SerialTypeButton.Focus();
+        };
+        Unloaded += (_, _) => workspace.SerialPorts.CollectionChanged -= PortsChanged;
+    }
+
+    private void PortsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) => RefreshPortChoices();
+    private void RefreshPortChoices()
+    {
+        var selected = PortBox.SelectedItem as SerialPortRowViewModel;
+        var text = PortBox.Text;
+        var portName = selected is not null && (text == selected.SelectionLabel || text == selected.PortName) ? selected.PortName : text;
+        var choices = _workspace.SerialPorts.ToList();
+        if (selected is not null && choices.All(port => port.PortName != selected.PortName))
+        {
+            selected.IsAvailable = false;
+            choices.Add(selected);
+        }
+        PortBox.ItemsSource = choices;
+        var choice = choices.FirstOrDefault(port => string.Equals(port.PortName, portName, StringComparison.OrdinalIgnoreCase));
+        PortBox.SelectedItem = choice;
+        PortBox.Text = choice?.SelectionLabel ?? text;
     }
 
     private void Type_Click(object sender, RoutedEventArgs e)

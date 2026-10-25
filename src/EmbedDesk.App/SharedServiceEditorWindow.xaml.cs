@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.Windows;
 using EmbedDesk.App.ViewModels;
 using EmbedDesk.Infrastructure.Connections;
@@ -6,7 +7,7 @@ namespace EmbedDesk.App;
 public partial class SharedServiceEditorWindow : Window
 {
     private readonly string _id;
-    private readonly IReadOnlyList<SerialPortRowViewModel> _devices;
+    private readonly IEnumerable<SerialPortRowViewModel> _devices;
     private readonly bool _isSerial;
     public SharedDeviceService? Result { get; private set; }
     public SharedServiceEditorWindow(SharedDeviceService? service = null, SharedServiceKind? defaultKind = null, IEnumerable<SerialPortRowViewModel>? devices = null)
@@ -14,18 +15,39 @@ public partial class SharedServiceEditorWindow : Window
         InitializeComponent(); WindowTheme.ApplyDarkTitleBar(this); _id = service?.Id ?? Guid.NewGuid().ToString("N");
         var kind = service?.Kind ?? defaultKind ?? SharedServiceKind.Tcp;
         _isSerial = kind == SharedServiceKind.Serial;
-        var available = devices?.ToList() ?? [];
+        _devices = devices ?? [];
+        var available = _devices.ToList();
         if (_isSerial && service is not null && available.All(p => !string.Equals(p.PortName, service.PortName, StringComparison.OrdinalIgnoreCase)))
             available.Add(new(new(service.PortName, "已配置的串口", "设备当前不在线", null)) { IsAvailable = false });
-        _devices = available;
-        PortName.ItemsSource = _devices;
+        PortName.ItemsSource = available;
+        Loaded += (_, _) =>
+        {
+            if (_devices is INotifyCollectionChanged changes) changes.CollectionChanged += DevicesChanged;
+            RefreshDevices();
+        };
+        Closed += (_, _) => { if (_devices is INotifyCollectionChanged changes) changes.CollectionChanged -= DevicesChanged; };
         ProtocolBox.SelectedIndex = kind == SharedServiceKind.Udp ? 1 : 0;
         NetworkFields.Visibility = _isSerial ? Visibility.Collapsed : Visibility.Visible;
         SerialFields.Visibility = _isSerial ? Visibility.Visible : Visibility.Collapsed;
-        if (service is null) { if (_isSerial) PortName.SelectedItem = _devices.FirstOrDefault(); UpdatePortDescription(); return; }
+        if (service is null) { if (_isSerial) PortName.SelectedItem = available.FirstOrDefault(); UpdatePortDescription(); return; }
         ServiceName.Text = service.Name;
-        TargetHost.Text = service.TargetHost; TargetPort.Text = service.TargetPort.ToString(); PortName.SelectedItem = _devices.FirstOrDefault(p => string.Equals(p.PortName, service.PortName, StringComparison.OrdinalIgnoreCase)); Enabled.IsChecked = service.Enabled;
+        TargetHost.Text = service.TargetHost; TargetPort.Text = service.TargetPort.ToString(); PortName.SelectedItem = available.FirstOrDefault(p => string.Equals(p.PortName, service.PortName, StringComparison.OrdinalIgnoreCase)); Enabled.IsChecked = service.Enabled;
         PortDescription.Text = service.Description;
+        UpdatePortDescription();
+    }
+    private void DevicesChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefreshDevices();
+    private void RefreshDevices()
+    {
+        if (!_isSerial) return;
+        var selected = PortName.SelectedItem as SerialPortRowViewModel;
+        var available = _devices.ToList();
+        if (selected is not null && available.All(port => !string.Equals(port.PortName, selected.PortName, StringComparison.OrdinalIgnoreCase)))
+        {
+            selected.IsAvailable = false;
+            available.Add(selected);
+        }
+        PortName.ItemsSource = available;
+        PortName.SelectedItem = available.FirstOrDefault(port => string.Equals(port.PortName, selected?.PortName, StringComparison.OrdinalIgnoreCase)) ?? available.FirstOrDefault();
         UpdatePortDescription();
     }
     private void PortName_Changed(object sender, RoutedEventArgs e)

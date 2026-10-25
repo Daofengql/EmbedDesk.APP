@@ -54,6 +54,8 @@ public partial class DebugAssistantWorkspace : UserControl
 
     private void OnDataContextChanged(object? sender, DependencyPropertyChangedEventArgs e)
     {
+        SaveWorkspaceState();
+        _restoringWorkspace = true;
         if (_vm is not null)
         {
             _vm.SerialSessions.CollectionChanged -= SerialSessions_Changed;
@@ -68,8 +70,10 @@ public partial class DebugAssistantWorkspace : UserControl
             _vm.PropertyChanged += MainViewModelChanged;
             SyncSerialSessions();
             SyncNetworkSessions();
+            RestoreWorkspaceState();
         }
         ShowSelectedTab();
+        _restoringWorkspace = false;
     }
 
     private void MainViewModelChanged(object? sender, PropertyChangedEventArgs e)
@@ -127,6 +131,7 @@ public partial class DebugAssistantWorkspace : UserControl
         if (owner is PidDebugView pid) pid.ActivityChanged += ToolActivityChanged;
         if (owner is CameraDebugView camera) camera.ActivityChanged += ToolActivityChanged;
         OwnerChanged(tab, new(null));
+        SaveWorkspaceState();
         return tab;
     }
 
@@ -147,6 +152,7 @@ public partial class DebugAssistantWorkspace : UserControl
             or nameof(NetworkSessionViewModel.Endpoint) or nameof(NetworkSessionViewModel.State)
             or nameof(NetworkSessionViewModel.CanStart) or nameof(NetworkSessionViewModel.IsSending))
             RefreshConnectionActions();
+        if (args.PropertyName is nameof(SerialSessionViewModel.CustomTitle) or nameof(SerialSessionViewModel.SelectedSerialPort) or nameof(SerialSessionViewModel.ShellMode)) SaveWorkspaceState();
     }
 
     private void ToolActivityChanged(object? sender, EventArgs e)
@@ -176,6 +182,7 @@ public partial class DebugAssistantWorkspace : UserControl
         Tabs.Remove(tab);
         _byOwner.Remove(tab.Owner);
         if (ReferenceEquals(_selectedTab, tab)) _selectedTab = null;
+        SaveWorkspaceState();
     }
 
     internal void SelectTab(DebugSessionTab? tab)
@@ -195,6 +202,7 @@ public partial class DebugAssistantWorkspace : UserControl
             if (tab.Owner is NetworkSessionViewModel network && _vm is not null) _vm.SelectedSession = network;
         }
         finally { _selecting = false; }
+        SaveWorkspaceState();
         Dispatcher.BeginInvoke(new Action(() => (SessionTabs.ItemContainerGenerator.ContainerFromItem(tab) as FrameworkElement)?.BringIntoView()), DispatcherPriority.Loaded);
     }
 
@@ -269,16 +277,7 @@ public partial class DebugAssistantWorkspace : UserControl
         if (tab.Owner is SerialSessionViewModel serial)
         {
             if (endpoint.Transport != DebugToolTransport.Serial) throw new ArgumentException("串口标签只能使用串口连接。");
-            var settings = endpoint.Serial!;
-            var row = serial.SerialPorts.FirstOrDefault(port => port.PortName == settings.PortName);
-            if (row is null)
-            {
-                row = new(new(settings.PortName, settings.PortName, "设备尚未上线", null)) { IsAvailable = false };
-                serial.SerialPorts.Add(row);
-            }
-            serial.SelectedSerialPort = row;
-            row.BaudRate = settings.BaudRate; row.CustomBaudRate = 0; row.DataBits = settings.DataBits;
-            row.Parity = settings.Parity; row.StopBits = settings.StopBits; row.Handshake = settings.Handshake;
+            ApplySerialSettings(serial, endpoint.Serial!);
         }
         else if (tab.Owner is NetworkSessionViewModel network)
         {
@@ -287,6 +286,7 @@ public partial class DebugAssistantWorkspace : UserControl
             tab.Kind = network.TreatAsHttp ? $"HTTP {network.Mode}" : $"{network.Protocol} {network.Mode}";
         }
         else ToolConnection(tab)!.ApplyEndpoint(endpoint);
+        SaveWorkspaceState();
     }
 
     private void NewSession_Click(object sender, RoutedEventArgs e)
@@ -430,6 +430,7 @@ public partial class DebugAssistantWorkspace : UserControl
             else if (editor.Text.Trim() is { Length: > 0 } name) { tab.HasCustomName = true; tab.Name = name; }
         }
         editor.Visibility = Visibility.Collapsed;
+        SaveWorkspaceState();
     }
 
     private async void CloseTab_Click(object sender, RoutedEventArgs e)
@@ -516,6 +517,7 @@ public partial class DebugAssistantWorkspace : UserControl
         var from = Tabs.IndexOf(source);
         var to = Tabs.IndexOf(target);
         if (from >= 0 && to >= 0 && from != to) Tabs.Move(from, to);
+        SaveWorkspaceState();
         e.Handled = true;
     }
 
@@ -526,6 +528,9 @@ public partial class DebugAssistantWorkspace : UserControl
         if (_closing) return;
         _closing = true;
         if (_dialogOperation is { } operation) await operation;
+        FinishRename();
+        SaveWorkspaceState(allowClosing: true);
+        _vm?.WorkspaceState.Flush();
         CloseDialog();
         foreach (var tab in Tabs.ToArray())
         {

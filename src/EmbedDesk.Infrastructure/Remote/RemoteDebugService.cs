@@ -17,8 +17,10 @@ public sealed class RemoteDebugService : IRemoteDebugService
 internal sealed class RemoteDebugSession : IRemoteDebugSession
 {
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly SemaphoreSlim _sendGate = new(1, 1);
     private readonly SemaphoreSlim _resizeGate = new(1, 1);
+    private readonly SemaphoreSlim _sftpGate = new(1, 1);
     private SshClient? _ssh;
     private SftpClient? _sftp;
     private ShellStream? _shell;
@@ -33,6 +35,7 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
     private int _rows = 40;
     private LinuxPerformanceReader _performanceReader = new();
     private string? _lastPerformanceError;
+    private bool _disposed;
 
     private void Log(string text)
     {
@@ -57,25 +60,39 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
 
     public async Task ConnectAsync(CancellationToken cancellationToken = default)
     {
-        if (State is RemoteSessionState.Connected or RemoteSessionState.Connecting) return;
-        State = RemoteSessionState.Connecting;
-        _sessionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        await _lifecycleGate.WaitAsync(cancellationToken);
         try
         {
-            if (Profile.Protocol == RemoteProtocol.Ssh) await ConnectSshAsync(_sessionCts.Token);
-            else
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (State == RemoteSessionState.Connected) return;
+            await DisconnectCoreAsync();
+            CancellationToken token;
+            lock (_gate)
             {
-                await ConnectTelnetAsync(_sessionCts.Token);
-                StartReceiving(_sessionCts.Token);
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                _sessionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                token = _sessionCts.Token;
+            }
+            try
+            {
+                State = RemoteSessionState.Connecting;
+                if (Profile.Protocol == RemoteProtocol.Ssh) await ConnectSshAsync(token);
+                else
+                {
+                    await ConnectTelnetAsync(token);
+                    StartReceiving(token);
+                }
+            }
+            catch (Exception ex)
+            {
+                var cancelled = ex is OperationCanceledException && token.IsCancellationRequested;
+                Log(cancelled ? "连接已取消" : $"连接失败：{ex.Message}");
+                await DisconnectCoreAsync();
+                if (!cancelled) State = RemoteSessionState.Faulted;
+                throw;
             }
         }
-        catch (Exception ex)
-        {
-            Log($"连接失败：{ex.Message}");
-            await DisconnectAsync();
-            State = RemoteSessionState.Faulted;
-            throw;
-        }
+        finally { _lifecycleGate.Release(); }
     }
 
     private async Task ConnectSshAsync(CancellationToken cancellationToken)
@@ -210,64 +227,121 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
 
     public async Task DisconnectAsync(CancellationToken cancellationToken = default)
     {
-        if (State is RemoteSessionState.Disconnected or RemoteSessionState.Disconnecting) return;
+        cancellationToken.ThrowIfCancellationRequested();
+        CancelSession();
+        await _lifecycleGate.WaitAsync(cancellationToken);
+        try { await DisconnectCoreAsync(); }
+        finally { _lifecycleGate.Release(); }
+    }
+
+    private void CancelSession()
+    {
+        lock (_gate) _sessionCts?.Cancel();
+    }
+
+    private CancellationTokenSource CreateOperationCancellation(CancellationToken cancellationToken)
+    {
+        lock (_gate) return CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _sessionCts?.Token ?? CancellationToken.None);
+    }
+
+    private static bool IsTransportFailure(Exception exception) => exception is SshException or IOException or SocketException or InvalidOperationException;
+
+    private async Task DisconnectCoreAsync()
+    {
+        if (_sessionCts is null && _ssh is null && _tcp is null && _sftp is null && _shell is null) return;
         State = RemoteSessionState.Disconnecting;
+        var errors = new List<Exception>();
+        void Release(Action action)
+        {
+            try { action(); }
+            catch (Exception ex) when (IsTransportFailure(ex)) { Log($"断开时连接已不可用：{ex.Message}"); }
+            catch (Exception ex) { errors.Add(ex); }
+        }
         try
         {
-            _sessionCts?.Cancel();
-            var tasks = new[] { _receiveTask, _performanceTask }.Where(task => task is not null).Cast<Task>().ToArray();
-            if (tasks.Length > 0)
-            {
-                try { await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(2), cancellationToken); }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
-                catch (TimeoutException) { }
-            }
+            CancelSession();
+            // Stop the transports first to unblock reads and synchronous SSH.NET
+            // operations. Keep the streams alive until all their users have exited.
             await Task.Run(() =>
             {
-                _shell?.Dispose();
-                _networkStream?.Dispose();
-                _tcp?.Dispose();
-                _sftp?.Disconnect();
-                _sftp?.Dispose();
-                _ssh?.Disconnect();
-                _ssh?.Dispose();
-            }, cancellationToken);
+                if (_sftp is { } sftp) Release(sftp.Disconnect);
+                if (_ssh is { } ssh) Release(ssh.Disconnect);
+                if (_networkStream is { } network) Release(network.Close);
+                if (_tcp is { } tcp) Release(tcp.Close);
+            });
+            var tasks = new[] { _receiveTask, _performanceTask }.Where(task => task is not null).Cast<Task>().ToArray();
+            try { await Task.WhenAll(tasks); }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) when (IsTransportFailure(ex)) { Log($"后台任务已停止：{ex.Message}"); }
+            catch (Exception ex) { errors.Add(ex); }
+            await _sendGate.WaitAsync();
+            try
+            {
+                await _resizeGate.WaitAsync();
+                try
+                {
+                    await _sftpGate.WaitAsync();
+                    try
+                    {
+                        await Task.Run(() =>
+                        {
+                            if (_shell is { } shell) Release(shell.Dispose);
+                            if (_networkStream is { } network) Release(network.Dispose);
+                            if (_tcp is { } tcp) Release(tcp.Dispose);
+                            if (_sftp is { } sftp) Release(sftp.Dispose);
+                            if (_ssh is { } ssh) Release(ssh.Dispose);
+                        });
+                    }
+                    finally { _sftpGate.Release(); }
+                }
+                finally { _resizeGate.Release(); }
+            }
+            finally { _sendGate.Release(); }
+        }
+        finally
+        {
             _shell = null;
             _networkStream = null;
             _tcp = null;
             _sftp = null;
             _ssh = null;
             HomeDirectory = null;
-        }
-        finally
-        {
-            _sessionCts?.Dispose();
-            _sessionCts = null;
+            HostPlatform = null;
+            lock (_gate)
+            {
+                _sessionCts?.Dispose();
+                _sessionCts = null;
+            }
             _receiveTask = null;
             _performanceTask = null;
             State = RemoteSessionState.Disconnected;
         }
+        if (errors.Count > 0) throw new AggregateException("远程会话资源清理失败", errors);
     }
 
     public async Task SendAsync(string text, CancellationToken cancellationToken = default)
     {
-        await _sendGate.WaitAsync(cancellationToken);
+        using var cancellation = CreateOperationCancellation(cancellationToken);
+        var token = cancellation.Token;
+        await _sendGate.WaitAsync(token);
         try
         {
             if (State != RemoteSessionState.Connected) throw new InvalidOperationException("远程会话尚未连接");
             var bytes = Encoding.UTF8.GetBytes(text);
             if (Profile.Protocol == RemoteProtocol.Ssh)
             {
+                var shell = _shell ?? throw new InvalidOperationException("远程终端已关闭");
                 await Task.Run(() =>
                 {
-                    _shell!.Write(text);
-                    _shell.Flush();
-                }, cancellationToken);
+                    shell.Write(text);
+                    shell.Flush();
+                }, token);
             }
             else
             {
-                await _networkStream!.WriteAsync(bytes, cancellationToken);
-                await _networkStream.FlushAsync(cancellationToken);
+                var stream = _networkStream ?? throw new InvalidOperationException("远程终端已关闭");
+                await stream.WriteAsync(bytes, token);
+                await stream.FlushAsync(token);
             }
         }
         finally { _sendGate.Release(); }
@@ -275,13 +349,18 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
 
     public async Task ResizeAsync(int columns, int rows, CancellationToken cancellationToken = default)
     {
-        await _resizeGate.WaitAsync(cancellationToken);
+        using var cancellation = CreateOperationCancellation(cancellationToken);
+        var token = cancellation.Token;
+        await _resizeGate.WaitAsync(token);
         try
         {
             _columns = Math.Clamp(columns, 2, ushort.MaxValue);
             _rows = Math.Clamp(rows, 1, ushort.MaxValue);
-            if (Profile.Protocol != RemoteProtocol.Ssh || _shell is null) return;
-            await Task.Run(() => _shell.ChangeWindowSize((uint)_columns, (uint)_rows, 0, 0), cancellationToken);
+            var shell = _shell;
+            if (Profile.Protocol != RemoteProtocol.Ssh || shell is null || State != RemoteSessionState.Connected) return;
+            var width = (uint)_columns;
+            var height = (uint)_rows;
+            await Task.Run(() => shell.ChangeWindowSize(width, height, 0, 0), token);
         }
         finally { _resizeGate.Release(); }
     }
@@ -296,15 +375,23 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
             var length = decoder.GetChars(buffer, 0, count, characters, 0);
             if (length > 0) TextReceived?.Invoke(this, new string(characters, 0, length));
         }
-        while (!cancellationToken.IsCancellationRequested)
+        try
         {
-            try
+            while (!cancellationToken.IsCancellationRequested)
             {
                 if (Profile.Protocol == RemoteProtocol.Ssh)
                 {
-                    if (_shell is null || !_shell.DataAvailable) { await Task.Delay(25, cancellationToken); continue; }
-                    var count = _shell.Read(buffer, 0, buffer.Length);
-                    if (count > 0) Publish(count);
+                    var shell = _shell;
+                    if (shell is null) break;
+                    if (!shell.DataAvailable)
+                    {
+                        if (!shell.CanWrite || _ssh?.IsConnected != true) break;
+                        await Task.Delay(25, cancellationToken);
+                        continue;
+                    }
+                    var count = shell.Read(buffer, 0, buffer.Length);
+                    if (count == 0) break;
+                    Publish(count);
                 }
                 else
                 {
@@ -313,9 +400,28 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
                     Publish(count);
                 }
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { break; }
-            catch (ObjectDisposedException) { break; }
-            catch (IOException) { break; }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception ex) when (IsTransportFailure(ex))
+        {
+            if (!cancellationToken.IsCancellationRequested) Log($"终端连接已中断：{ex.Message}");
+        }
+        finally
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                var changed = false;
+                lock (_gate)
+                {
+                    if (_state == RemoteSessionState.Connected) { _state = RemoteSessionState.Disconnected; changed = true; }
+                }
+                if (changed)
+                {
+                    Log("远程终端连接已断开");
+                    StateChanged?.Invoke(this, RemoteSessionState.Disconnected);
+                    CancelSession();
+                }
+            }
         }
     }
 
@@ -349,78 +455,82 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
 
     public async Task<IReadOnlyList<RemoteDirectoryEntry>> ListDirectoryAsync(string path, CancellationToken cancellationToken = default)
     {
-        EnsureSftp();
-        var entries = await Task.Run(() => _sftp!.ListDirectory(path)
-            .Where(item => item.Name is not "." and not "..")
-            .OrderByDescending(item => item.IsDirectory)
-            .ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(item => ToDirectoryEntry(item))
-            .ToArray(), cancellationToken);
+        var entries = await RunSftpAsync(async (sftp, token) =>
+        {
+            var files = new List<RemoteDirectoryEntry>();
+            await foreach (var item in sftp.ListDirectoryAsync(path, token))
+                if (item.Name is not "." and not "..") files.Add(ToDirectoryEntry(item));
+            return files.OrderByDescending(item => item.IsDirectory).ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        }, cancellationToken);
         return entries;
     }
 
     public Task DownloadFileAsync(string remotePath, string localPath, CancellationToken cancellationToken = default)
     {
-        EnsureSftp();
-        return Task.Run(() => usingWriteFile(localPath, stream => _sftp!.DownloadFile(remotePath, stream)), cancellationToken);
+        return RunSftpAsync(async (sftp, token) =>
+        {
+            await using var stream = new FileStream(localPath, FileMode.Create, FileAccess.Write, FileShare.None, 64 * 1024, useAsync: true);
+            await sftp.DownloadFileAsync(remotePath, stream, token);
+        }, cancellationToken);
     }
 
     public Task UploadFileAsync(string localPath, string remotePath, CancellationToken cancellationToken = default)
     {
-        EnsureSftp();
-        return Task.Run(() => usingReadFile(localPath, stream => _sftp!.UploadFile(stream, remotePath, true)), cancellationToken);
+        return RunSftpAsync(async (sftp, token) =>
+        {
+            await using var stream = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, useAsync: true);
+            await sftp.UploadFileAsync(stream, remotePath, true, null, token);
+        }, cancellationToken);
     }
 
     public Task DownloadPreviewAsync(string remotePath, string localPath, long maxBytes, CancellationToken cancellationToken = default)
     {
-        EnsureSftp();
-        return Task.Run(() =>
+        return RunSftpAsync(async (sftp, token) =>
         {
-            using var source = _sftp!.OpenRead(remotePath);
-            if (source.Length > maxBytes) throw new IOException("文件超过预览大小上限，请使用下载功能。");
-            using var destination = File.Create(localPath);
+            await using var source = await sftp.OpenAsync(remotePath, FileMode.Open, FileAccess.Read, token);
+            await using var destination = new FileStream(localPath, FileMode.Create, FileAccess.Write, FileShare.None, 64 * 1024, useAsync: true);
             var buffer = new byte[64 * 1024];
             long total = 0;
             int count;
-            while ((count = source.Read(buffer, 0, buffer.Length)) > 0)
+            while ((count = await source.ReadAsync(buffer, token)) > 0)
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
                 total += count;
                 if (total > maxBytes) throw new IOException("文件超过预览大小上限，请使用下载功能。");
-                destination.Write(buffer, 0, count);
+                await destination.WriteAsync(buffer.AsMemory(0, count), token);
             }
         }, cancellationToken);
     }
 
     public Task CreateDirectoryAsync(string path, CancellationToken cancellationToken = default)
     {
-        EnsureSftp();
-        return Task.Run(() => _sftp!.CreateDirectory(path), cancellationToken);
+        return RunSftpAsync((sftp, token) => sftp.CreateDirectoryAsync(path, token), cancellationToken);
     }
 
     public Task DeleteAsync(string path, bool directory, CancellationToken cancellationToken = default)
     {
-        EnsureSftp();
-        return Task.Run(() => { if (directory) _sftp!.DeleteDirectory(path); else _sftp!.DeleteFile(path); }, cancellationToken);
+        return RunSftpAsync((sftp, token) => directory ? sftp.DeleteDirectoryAsync(path, token) : sftp.DeleteFileAsync(path, token), cancellationToken);
     }
 
-    private void EnsureSftp()
+    private async Task<T> RunSftpAsync<T>(Func<SftpClient, CancellationToken, Task<T>> action, CancellationToken cancellationToken)
     {
-        if (Profile.Protocol != RemoteProtocol.Ssh) throw new NotSupportedException("Telnet 不支持远程目录管理");
-        if (!SupportsDirectoryManagement) throw new NotSupportedException("该 SSH 服务未启用 SFTP");
+        using var cancellation = CreateOperationCancellation(cancellationToken);
+        var token = cancellation.Token;
+        await _sftpGate.WaitAsync(token);
+        try
+        {
+            if (Profile.Protocol != RemoteProtocol.Ssh) throw new NotSupportedException("Telnet 不支持远程目录管理");
+            var sftp = _sftp;
+            if (State != RemoteSessionState.Connected || sftp?.IsConnected != true) throw new NotSupportedException("该 SSH 服务未启用 SFTP");
+            var result = await Task.Run(() => action(sftp, token), token);
+            token.ThrowIfCancellationRequested();
+            return result;
+        }
+        finally { _sftpGate.Release(); }
     }
 
-    private static void usingWriteFile(string path, Action<FileStream> action)
-    {
-        using var stream = File.Create(path);
-        action(stream);
-    }
-
-    private static void usingReadFile(string path, Action<FileStream> action)
-    {
-        using var stream = File.OpenRead(path);
-        action(stream);
-    }
+    private async Task RunSftpAsync(Func<SftpClient, CancellationToken, Task> action, CancellationToken cancellationToken) =>
+        await RunSftpAsync(async (sftp, token) => { await action(sftp, token); return true; }, cancellationToken);
 
     private static RemoteDirectoryEntry ToDirectoryEntry(ISftpFile item) => new(item.Name, item.FullName, item.IsDirectory, item.Attributes.Size, item.Attributes.LastWriteTimeUtc == DateTime.MinValue ? null : new DateTimeOffset(item.Attributes.LastWriteTimeUtc), FormatPermissions(item));
     private static string FormatPermissions(ISftpFile item)
@@ -429,5 +539,9 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
         return Flags(item.OwnerCanRead, item.OwnerCanWrite, item.OwnerCanExecute) + Flags(item.GroupCanRead, item.GroupCanWrite, item.GroupCanExecute) + Flags(item.OthersCanRead, item.OthersCanWrite, item.OthersCanExecute);
     }
 
-    public async ValueTask DisposeAsync() => await DisconnectAsync();
+    public async ValueTask DisposeAsync()
+    {
+        lock (_gate) _disposed = true;
+        await DisconnectAsync();
+    }
 }

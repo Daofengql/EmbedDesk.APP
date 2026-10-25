@@ -40,7 +40,11 @@ flowchart TB
 
 `SharedSerialPortService` 统一物理 COM 的软件共享预留和独占打开：预留期间不打开设备，也不改变 DTR / RTS；远端真正请求时才提交参数并打开，关闭实际通道后保留预留。串口调试和烧录共用该资源管理器，远端应用内串口不需要系统虚拟 COM。
 
+`SerialPortAutoRefresh` 将可选的 `ISerialPortChangeNotifier` 通知合并为 UI 扫描。主列表转发确实变化的设备目录；PID / 摄像头面板、调试连接弹窗、共享服务编辑器及系统虚拟 COM 选择同步刷新，保留离线选择和用户参数。视图卸载或窗口关闭后退订，并取消待执行的刷新；工作区释放自己创建的共享串口包装器。
+
 本地 ConPTY、SSH PTY 和串口 Shell 共用 WebView2 / xterm.js，处理 TUI、复制粘贴、字号、全屏和实际 PTY 行列。SSH 文件面板默认折叠，只有“文件”区域可拖出为窗口再合并；小文件缓存预览默认上限 5 MiB。RDP 使用系统 MSTSC ActiveX，VNC 在基础设施层解码；S3 使用 AWS SDK 与 SigV4，当前不承诺匿名桶、ACL、预签名或真实服务验收。
+
+SSH / Telnet 的连接与清理按会话串行执行。远端 EOF 或 Shell 通道关闭会更新断线状态并停止性能采集；关闭标签先取消并等待连接与文件操作，再停止传输、等待读写和终端缩放退出后释放资源，同时释放该标签的 WebView2。重复关闭等待同一次清理，迟到的界面回调不再操作已关闭会话；断线及取消异常在会话内反馈，清理失败保留状态说明。SFTP 使用带取消令牌的异步 API，避免关闭被同步目录或文件请求无限阻塞。`--remote-lifecycle-check` 覆盖这些边界；`loopback_ssh.py` 的协议检查另以本机 SSH / SFTP 验证远端退出、传输中断、并发关闭及等待目录响应时取消。
 
 ## 设备连接与共享
 
@@ -50,6 +54,8 @@ flowchart TB
 
 `VirtualSerialBridge` 对接已安装的 com0com 串口对，同步外部打开状态、格式和控制线，不自动安装驱动；实验性限制见 [VirtualSerialPorts.md](VirtualSerialPorts.md)。局域网文件服务独立维护 TCP HTTP 和 UDP 发现、断点续传与校验，不依赖中继或系统目录映射，详见 [LanFiles.md](LanFiles.md)。
 
+`HttpDownloadManager` 独立维护有界下载队列，`HttpDownloadSession` 使用 HTTP Range、版本条件和随机位置流式写入；分段不可用时清空结果后回退普通下载。下载窗口可后台保留，主窗口退出通过 `IDebugToolWindow` 等待取消和临时文件清理。只保存目录及并发设置，详见 [下载管理器](DownloadManager.md)。
+
 `EmbedDesk.Relay` 是独立的 Go 服务仓库，`www/` 使用 React 和 Ant Design，生产构建将前端与许可嵌入 Linux 单二进制。GORM 保存用户、设备归属、节点设置和审计；推荐 MySQL，保留 SQLite。Redis 可保存控制台会话、验证码摘要和尝试限流；未配置时使用数据库。Redis 不负责跨实例路由或分布式带宽，当前服务为单实例。
 
 控制台有管理员、注册用户和只读访客。注册使用一次性、3 分钟有效的图片验证码。节点公共 Token 只是扫描过滤值，更新仅影响后续设备注册；节点设置首次由启动配置初始化，随后数据库为准。设备先匿名接入，用户可凭 ID 领取无主设备，管理员可调整归属；凭 ID 领取不证明真实设备持有。绑定后账号内所有设备共用双向总带宽预算，同账号互传计入两端 RX/TX；匿名设备每台使用默认值。绑定、转移或修改单用户配额会断开关联设备以应用新配额。部署和接口见 [EmbedDesk.Relay README](https://github.com/Daofengql/EmbedDesk.Relay)。
@@ -57,6 +63,8 @@ flowchart TB
 管理员概览通过 `/api/console/overview` 的管理员专属 `server` 字段读取 CPU、系统内存、平均负载及中继流量采样，前端约每 2 秒刷新；普通角色不返回主机指标。RX 统计中继接收的数据 body，TX 统计成功发出的数据 body，合计和累计值不包含网卡其他流量或 WebSocket / TLS 头。未知操作系统指标保留 `null`，界面显示暂不可用；累计值只覆盖当前进程生命周期，不保存历史时序。
 
 ## 配置与生命周期
+
+`WorkspaceStateStore` 将调试助手及远程调试的标签元数据合并写入 `workspace-tabs.json`，退出前刷新，清理会话时不覆盖为零标签。恢复名称、排列、选中项、连接参数、串口 Shell 模式和远程文件面板开关；明确关闭全部标签后保持空工作区。各协议均只重建未连接标签，本地 Shell 按 Enter 才启动。保存使用字段白名单，不含密码、令牌、发送任务、收发历史及文件预览正文；损坏或未知版本记录回退到初始状态。`--workspace-state-check` 与 `--serial-refresh-check` 分别验证恢复和设备事件链路。
 
 `%LOCALAPPDATA%\EmbedDesk` 保存 app-settings schema 3、窗口与工具偏好、命名预设、中继列表、共享服务和映射规则；短时间内的写入合并后以临时文件替换。schema 1 / 2 自动迁移旧导航索引和普通 TCP / UDP 预设，保留原预设记录。`remote-profiles.json` 只保存非敏感远程资料，`ssh-keys.json` 保存路径索引。设备随机凭据、静态密码、按中继条目和地址绑定的准入 Token、代理口令和可选 S3 密钥进入 Windows Credential Manager；普通设置只记录准入迁移标记，不保存 Token、会话密码、私钥内容、发送载荷、历史或业务流量。旧全局准入凭据仅供已有节点迁移使用；设置编辑区暂存 Token，保存时才提交，取消不写入凭据管理器。
 

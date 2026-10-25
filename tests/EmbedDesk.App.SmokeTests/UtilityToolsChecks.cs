@@ -194,7 +194,7 @@ internal static class UtilityToolsChecks
             await FileWorkspaceChecks.CaptureAsync(main, "embeddesk-tools-expanded-small.png");
             var gallery = Descendants<NetworkToolsWorkspace>(main).Single();
             var buttons = Descendants<Button>(gallery).Where(b => b.Tag is string).ToArray();
-            Require(buttons.Length == 13, "Network gallery contains only network tools");
+            Require(buttons.Length == 14 && buttons.Any(b => Equals(b.Tag, "Downloads")), "Network gallery includes the download manager alongside network tools");
             foreach (var button in buttons)
             {
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

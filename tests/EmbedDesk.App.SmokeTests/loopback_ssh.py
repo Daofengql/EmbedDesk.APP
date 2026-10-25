@@ -4,6 +4,7 @@ Requires paramiko and Git Bash (or bash on Linux). Uses loopback and disposable
 fixtures only; no saved profiles or real SSH credentials are read.
 """
 import os
+import errno
 import pathlib
 import shutil
 import socket
@@ -23,6 +24,20 @@ transports = []
 fixture_root = tempfile.TemporaryDirectory(prefix="embeddesk-proc-")
 proc = pathlib.Path(fixture_root.name) / "proc"
 (proc / "net").mkdir(parents=True)
+sftp_root = pathlib.Path(fixture_root.name) / "sftp"
+sftp_root.mkdir()
+(sftp_root / "slow").mkdir()
+(sftp_root / "config.txt").write_bytes(b"loopback file\n")
+
+
+def start_output(action):
+    def run():
+        try:
+            action()
+        except (OSError, EOFError):
+            # Lifecycle checks intentionally close sockets while output is pending.
+            pass
+    threading.Thread(target=run, daemon=True).start()
 
 
 class Server(paramiko.ServerInterface):
@@ -30,6 +45,7 @@ class Server(paramiko.ServerInterface):
         self.size = (0, 0)
         self.window_size = (0, 0)
         self.samples = 0
+        self.username = ""
 
     def check_auth_none(self, username):
         # OpenSSH sends its banner during user authentication, after service accept.
@@ -42,7 +58,8 @@ class Server(paramiko.ServerInterface):
 
     def check_auth_password(self, username, password):
         time.sleep(1)
-        return paramiko.AUTH_SUCCESSFUL if (username, password) == ("regression", "loopback-only") else paramiko.AUTH_FAILED
+        self.username = username
+        return paramiko.AUTH_SUCCESSFUL if username in ("regression", "sftp-regression") and password == "loopback-only" else paramiko.AUTH_FAILED
 
     def get_allowed_auths(self, username):
         return "password"
@@ -80,7 +97,15 @@ class Server(paramiko.ServerInterface):
                     if command.startswith(b"__tty_size__"):
                         marker = command[len(b"__tty_size__"):].decode()
                         channel.sendall(f"\r\nTTY_SIZE_{marker}={self.window_size[0]},{self.window_size[1]}\r\n".encode())
-        threading.Thread(target=output, daemon=True).start()
+                    elif command == b"__exit__":
+                        channel.sendall(b"\r\nSHELL-CLOSED\r\n")
+                        channel.send_exit_status(0)
+                        channel.close()
+                        return
+                    elif command == b"__disconnect__":
+                        self.transport.close()
+                        return
+        start_output(output)
         return True
 
     def check_channel_exec_request(self, channel, command):
@@ -112,12 +137,59 @@ class Server(paramiko.ServerInterface):
                 channel.sendall_stderr(stderr)
             channel.send_exit_status(status)
             channel.close()
-        threading.Thread(target=output, daemon=True).start()
+        start_output(output)
         return True
 
     def check_channel_subsystem_request(self, channel, name):
+        if self.username == "sftp-regression":
+            return super().check_channel_subsystem_request(channel, name)
         time.sleep(2)
         return False
+
+
+class SftpServer(paramiko.SFTPServerInterface):
+    def path(self, path):
+        target = (sftp_root / path.lstrip("/")).resolve()
+        if target != sftp_root and sftp_root not in target.parents:
+            raise OSError(errno.EACCES, "fixture path outside root")
+        return target
+
+    def list_folder(self, path):
+        if self.path(path) == sftp_root / "slow":
+            time.sleep(3)
+            return []
+        entries = []
+        for item in self.path(path).iterdir():
+            attributes = paramiko.SFTPAttributes.from_stat(item.stat())
+            attributes.filename = item.name
+            entries.append(attributes)
+        return entries
+
+    def stat(self, path):
+        return paramiko.SFTPAttributes.from_stat(self.path(path).stat())
+
+    lstat = stat
+
+    def open(self, path, flags, attr):
+        descriptor = os.open(self.path(path), flags, 0o600)
+        mode = "r+b" if flags & os.O_RDWR else "wb" if flags & os.O_WRONLY else "rb"
+        stream = os.fdopen(descriptor, mode)
+        handle = paramiko.SFTPHandle(flags)
+        handle.readfile = stream
+        handle.writefile = stream
+        return handle
+
+    def remove(self, path):
+        self.path(path).unlink()
+        return paramiko.SFTP_OK
+
+    def mkdir(self, path, attr):
+        self.path(path).mkdir()
+        return paramiko.SFTP_OK
+
+    def rmdir(self, path):
+        self.path(path).rmdir()
+        return paramiko.SFTP_OK
 
 
 listener = socket.socket()
@@ -129,6 +201,7 @@ def serve(client):
     transport = paramiko.Transport(client)
     transports.append(transport)
     transport.add_server_key(key)
+    transport.set_subsystem_handler("sftp", paramiko.SFTPServer, SftpServer)
     server = Server()
     server.transport = transport
     transport.start_server(server=server)

@@ -22,6 +22,7 @@ public partial class ShellTerminal : UserControl, IDisposable
     private Window? _ownerWindow;
     private TerminalBufferViewModel? _buffer;
     private LocalShellViewModel? _localShell;
+    private RemoteWorkspaceViewModel? _remoteWorkspace;
     private readonly Queue<byte[]> _pendingWrites = new();
     private readonly DispatcherTimer _flushTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(16) };
     private int _writeOffset;
@@ -47,11 +48,18 @@ public partial class ShellTerminal : UserControl, IDisposable
         DataContextChanged += (_, args) =>
         {
             if (_localShell is not null) _localShell.Disposed -= LocalShell_Disposed;
+            if (_remoteWorkspace is not null) _remoteWorkspace.Disposed -= RemoteWorkspace_Disposed;
             _localShell = args.NewValue as LocalShellViewModel;
+            _remoteWorkspace = args.NewValue as RemoteWorkspaceViewModel;
             if (_localShell is not null)
             {
                 if (_localShell.IsDisposed) Dispose();
                 else _localShell.Disposed += LocalShell_Disposed;
+            }
+            if (_remoteWorkspace is not null)
+            {
+                if (_remoteWorkspace.IsDisposed) Dispose();
+                else _remoteWorkspace.Disposed += RemoteWorkspace_Disposed;
             }
         };
         _flushTimer.Tick += async (_, _) => { _flushTimer.Stop(); await FlushWritesAsync(); };
@@ -100,6 +108,7 @@ public partial class ShellTerminal : UserControl, IDisposable
             Browser.CoreWebView2.SetVirtualHostNameToFolderMapping("terminal.local", TerminalAssets.DirectoryPath, CoreWebView2HostResourceAccessKind.DenyCors);
             Browser.CoreWebView2.WebMessageReceived += (_, args) =>
             {
+                if (_disposed) return;
                 var message = args.TryGetWebMessageAsString();
                 try
                 {
@@ -137,7 +146,7 @@ public partial class ShellTerminal : UserControl, IDisposable
                 {
                     _ready = true;
                     InitializeDirectoryDrop();
-                    await Browser.ExecuteScriptAsync($"window.directoryDropEnabled = {(_localShell is not null ? "true" : "false")}");
+                    await ExecuteTerminalScriptAsync($"window.directoryDropEnabled = {(_localShell is not null ? "true" : "false")}");
                     UpdateFullscreen(); await UpdateViewportAsync(); await ReplayAsync();
                 }
             };
@@ -185,7 +194,7 @@ public partial class ShellTerminal : UserControl, IDisposable
         {
             // A hidden WebView can retain a default native viewport until shown.
             // WPF layout is available earlier, so use it for the initial SSH PTY.
-            await Browser.ExecuteScriptAsync($"window.setTerminalViewport({JsonSerializer.Serialize(Browser.ActualWidth)}, {JsonSerializer.Serialize(Browser.ActualHeight)})");
+            await ExecuteTerminalScriptAsync($"window.setTerminalViewport({JsonSerializer.Serialize(Browser.ActualWidth)}, {JsonSerializer.Serialize(Browser.ActualHeight)})");
         }
         catch (ObjectDisposedException) { }
     }
@@ -195,7 +204,7 @@ public partial class ShellTerminal : UserControl, IDisposable
         if (!_ready || _disposed) return;
         try
         {
-            await Browser.ExecuteScriptAsync($"window.setTerminalFullscreen({(IsFullscreen ? "true" : "false")})");
+            await ExecuteTerminalScriptAsync($"window.setTerminalFullscreen({(IsFullscreen ? "true" : "false")})");
             if (!_disposed && IsVisible && IsOutputVisible) Browser.Focus();
         }
         catch (ObjectDisposedException) { }
@@ -206,7 +215,7 @@ public partial class ShellTerminal : UserControl, IDisposable
         var control = (ShellTerminal)sender;
         if (control._buffer is not null) control._buffer.Entries.CollectionChanged -= control.OnEntriesChanged;
         control._buffer = args.NewValue as TerminalBufferViewModel;
-        if (control._buffer is not null) control._buffer.Entries.CollectionChanged += control.OnEntriesChanged;
+        if (!control._disposed && control._buffer is not null) control._buffer.Entries.CollectionChanged += control.OnEntriesChanged;
         _ = control.ReplayAsync();
     }
 
@@ -241,7 +250,7 @@ public partial class ShellTerminal : UserControl, IDisposable
                 if (_resetPending)
                 {
                     _resetPending = false;
-                    await Browser.ExecuteScriptAsync("window.resetTerminal()");
+                    await ExecuteTerminalScriptAsync("window.resetTerminal()");
                     continue;
                 }
                 var count = 0;
@@ -253,7 +262,7 @@ public partial class ShellTerminal : UserControl, IDisposable
                     if (_writeOffset == data.Length) { _pendingWrites.Dequeue(); _writeOffset = 0; }
                 }
                 if (count > 0)
-                    await Browser.ExecuteScriptAsync($"window.writeTerminal({JsonSerializer.Serialize(Convert.ToBase64String(batch, 0, count))})");
+                    await ExecuteTerminalScriptAsync($"window.writeTerminal({JsonSerializer.Serialize(Convert.ToBase64String(batch, 0, count))})");
             }
         }
         catch (ObjectDisposedException) { }
@@ -261,6 +270,17 @@ public partial class ShellTerminal : UserControl, IDisposable
     }
     private void OwnerWindow_Closed(object? sender, EventArgs e) => Dispose();
     private void LocalShell_Disposed(object? sender, EventArgs e) => Dispose();
+    private void RemoteWorkspace_Disposed(object? sender, EventArgs e) => Dispose();
+
+    private async Task ExecuteTerminalScriptAsync(string script)
+    {
+        if (_disposed) return;
+        try { await Browser.ExecuteScriptAsync(script); }
+        catch (Exception ex) when (_disposed && ex is ObjectDisposedException or InvalidOperationException or COMException)
+        {
+            // WebView2 may complete a pending script with an error after tab disposal.
+        }
+    }
     public void Dispose()
     {
         if (_disposed) return;
@@ -270,6 +290,7 @@ public partial class ShellTerminal : UserControl, IDisposable
         if (_buffer is not null) _buffer.Entries.CollectionChanged -= OnEntriesChanged;
         if (_ownerWindow is not null) _ownerWindow.Closed -= OwnerWindow_Closed;
         if (_localShell is not null) _localShell.Disposed -= LocalShell_Disposed;
+        if (_remoteWorkspace is not null) _remoteWorkspace.Disposed -= RemoteWorkspace_Disposed;
         _directoryDrop?.Dispose();
         Browser.Dispose();
     }
@@ -288,7 +309,7 @@ public partial class ShellTerminal : UserControl, IDisposable
                     if (!string.IsNullOrEmpty(text)) InputReceived?.Invoke(this, text);
                     break;
                 case "selectAll":
-                    _ = Browser.ExecuteScriptAsync("window.selectAllTerminal()");
+                    _ = ExecuteTerminalScriptAsync("window.selectAllTerminal()");
                     break;
                 case "clear":
                     _buffer?.Clear();

@@ -42,7 +42,7 @@ public partial class DesktopWorkspace : UserControl, IAsyncDisposable
         vm.Disposed += SessionDisposed;
         vm.PropertyChanged += SessionChanged;
         PasteButton.Visibility = vm.Profile.Protocol == RemoteProtocol.Vnc ? Visibility.Visible : Visibility.Collapsed;
-        await ConnectAsync();
+        if (vm.AutoConnect) await ConnectAsync();
     }
     private void SessionChanged(object? sender, PropertyChangedEventArgs e)
     {
