@@ -26,8 +26,15 @@ public sealed class TerminalBufferViewModel : ObservableObject
         else SentBytes += data.Length;
         // Keep byte counters exact while bounding retained data for every session.
         if (data.Length > MaxHistoryBytes) data = data[^MaxHistoryBytes..];
-        Entries.Add(new TrafficEntryViewModel(timestamp, isReceived, data));
-        _historyBytes += data.Length;
+        Append(new TrafficEntryViewModel(timestamp, isReceived, data));
+    }
+
+    internal void BeginSession(string message = "") => Append(new(DateTimeOffset.Now, true, System.Text.Encoding.UTF8.GetBytes(message)) { StartsTerminalSession = true });
+
+    private void Append(TrafficEntryViewModel entry)
+    {
+        Entries.Add(entry);
+        _historyBytes += entry.Data.Length;
         while (Entries.Count > 1000 || _historyBytes > MaxHistoryBytes)
         {
             _historyBytes -= Entries[0].Data.Length;

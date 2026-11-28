@@ -86,14 +86,22 @@
                 <Grid><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                     <Border Height="34" Visibility="{Binding IsTerminalFullscreen, Converter={StaticResource InverseBooleanVisibility}}" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="10,0">
                         <Border.ContextMenu><ContextMenu><MenuItem Header="查看 SSH 连接日志" Click="ShowConnectionLog_Click" /></ContextMenu></Border.ContextMenu>
-                        <DockPanel><StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button Style="{StaticResource IconButton}" Click="ToggleFullscreen_Click" IsEnabled="{Binding IsWorkspaceReady}" ToolTip="终端全屏"><TextBlock Text="⛶" FontSize="16" /></Button><Button Style="{StaticResource IconButton}" Command="{Binding Terminal.ClearCommand}" ToolTip="清空终端"><TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" /></Button></StackPanel><TextBlock Text="远程终端" FontWeight="SemiBold" VerticalAlignment="Center" /></DockPanel>
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button x:Name="ReconnectButton" Style="{StaticResource IconButton}" Command="{Binding ConnectCommand}" Visibility="{Binding IsConnected, Converter={StaticResource InverseBooleanVisibility}}" ToolTip="重新连接当前标签" AutomationProperties.Name="重新连接"><TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" /></Button>
+                                <Button x:Name="DisconnectButton" Style="{StaticResource IconButton}" Command="{Binding DisconnectCommand}" ToolTip="断开远程连接 / 取消连接" AutomationProperties.Name="断开连接"><Rectangle Width="12" Height="12" Fill="{StaticResource TextBrush}" RadiusX="1" RadiusY="1" /></Button>
+                                <Button Style="{StaticResource IconButton}" Click="ToggleFullscreen_Click" IsEnabled="{Binding IsTerminalAvailable}" ToolTip="终端全屏"><TextBlock Text="⛶" FontSize="16" /></Button>
+                                <Button Style="{StaticResource IconButton}" Command="{Binding Terminal.ClearCommand}" ToolTip="清空终端"><TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" /></Button>
+                            </StackPanel>
+                            <TextBlock Text="{Binding TerminalTitle}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                        </DockPanel>
                     </Border>
-                    <local:ShellTerminal x:Name="TerminalControl" Grid.Row="1" Buffer="{Binding Terminal}" IsFullscreen="{Binding IsTerminalFullscreen}" IsOutputVisible="{Binding IsWorkspaceReady}" InputReceived="Terminal_InputReceived" ResizeReceived="Terminal_ResizeReceived" FullscreenRequested="Terminal_FullscreenRequested" />
-                    <Grid Grid.Row="1" Background="{StaticResource InputBrush}" Visibility="{Binding IsWorkspaceReady, Converter={StaticResource InverseBooleanVisibility}}" Margin="8">
+                    <local:ShellTerminal x:Name="TerminalControl" Grid.Row="1" Buffer="{Binding Terminal}" IsFullscreen="{Binding IsTerminalFullscreen}" IsOutputVisible="{Binding IsTerminalAvailable}" InputReceived="Terminal_InputReceived" ResizeReceived="Terminal_ResizeReceived" FullscreenRequested="Terminal_FullscreenRequested" />
+                    <Grid Grid.Row="1" Background="{StaticResource InputBrush}" Visibility="{Binding IsTerminalAvailable, Converter={StaticResource InverseBooleanVisibility}}" Margin="8">
                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                         <TextBlock Text="{Binding ConnectionDetail}" Margin="6,4,6,10" Style="{StaticResource MutedText}" />
                         <TextBox x:Name="ConnectionLogView" Grid.Row="1" Text="{Binding ConnectionLogText, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" FontFamily="Cascadia Mono,Consolas" FontSize="12" BorderThickness="0" TextChanged="ConnectionLog_TextChanged" />
-                        <Button Grid.Row="2" Content="重试连接" Command="{Binding ConnectCommand}" HorizontalAlignment="Left" Margin="6,8,6,4" />
+                        <TextBlock Grid.Row="2" Text="{Binding ConnectionMessage}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="6,8,6,4" />
                     </Grid>
                 </Grid>
             </Border>

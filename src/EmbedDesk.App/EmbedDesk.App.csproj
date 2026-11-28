@@ -27,6 +27,7 @@
     <Resource Include="Assets\Platforms\*.png" />
     <EmbeddedResource Include="Assets\Platforms\NOTICE.md;Assets\Platforms\LICENSE.devicon;Assets\Platforms\LICENSE.simple-icons.md" />
     <EmbeddedResource Include="Assets\Terminal\**\*" LogicalName="TerminalAssets/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets\Route\**\*" LogicalName="RouteAssets/%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\..\LICENSE;..\..\THIRD_PARTY_NOTICES.md;..\..\docs\third-party\*.txt;..\..\docs\third-party\*.md;..\..\docs\licenses\*.txt" LogicalName="ThirdParty/%(Filename)%(Extension)" />
   </ItemGroup>
   <Target Name="ExcludeSingleFileDevelopmentArtifacts" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(PublishSingleFile)' == 'true'">

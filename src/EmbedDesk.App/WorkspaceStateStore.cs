@@ -93,6 +93,8 @@ internal sealed record RemoteTabState
     public string? Directory { get; init; }
     public RemoteTabProfile? Profile { get; init; }
     public bool IsDirectoryPaneExpanded { get; init; }
+    // Null migrates workspaces saved before connection-list bindings existed.
+    public bool? IsProfileLinked { get; init; }
 }
 
 internal sealed record RemoteTabProfile

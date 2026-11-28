@@ -1,5 +1,6 @@
 ﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.IO;
 using System.Text;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -17,9 +18,11 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
     private ISerialPortChannel? _channel;
     private BoundedDispatcherQueue<(DateTimeOffset Timestamp, byte[] Data)>? _receiveQueue;
     private CancellationTokenSource? _connecting, _jobCancellation;
+    private TaskCompletionSource? _connectionCompletion;
     private Task _jobTask = Task.CompletedTask;
     private Task? _closeTask;
     private SerialPortRowViewModel? _selectedSerialPort;
+    private SerialPortRowViewModel? _accessDeniedPort;
     private bool _busy, _disposed, _shellMode, _serialLoopEnabled, _serialSending;
     private bool _sendHex, _appendCrLf, _queueRepeat;
     private string _customTitle = "";
@@ -30,6 +33,7 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         Owner = owner;
         Number = number;
         OpenSelectedSerialCommand = new AsyncRelayCommand(OpenAsync, () => CanConfigure && SelectedSerialPort is { IsAvailable: true });
+        ForceOpenSerialCommand = new AsyncRelayCommand(token => ConnectAsync(true, token), () => CanForceOpenSerial);
         CloseSelectedSerialCommand = new AsyncRelayCommand(() => CloseAsync(), () => IsOpen && !IsBusy);
         SendSelectedSerialCommand = new AsyncRelayCommand(SendCurrentAsync, () => IsOpen && !IsBusy && !_serialSending && !string.IsNullOrWhiteSpace(SerialSendText));
         AddQueueItemCommand = new RelayCommand(() => SerialSendQueue.Add(new SerialSendQueueItem { Payload = SerialSendText }));
@@ -59,6 +63,8 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
     public bool IsOpen => SelectedSerialPort?.IsOpen == true;
     public bool IsBusy { get => _busy; private set { if (SetProperty(ref _busy, value)) NotifyState(); } }
     public bool CanConfigure => !_disposed && !IsOpen && !IsBusy;
+    public bool CanForceOpenSerial => CanConfigure && SelectedSerialPort is { IsAvailable: true } port
+        && ReferenceEquals(port, _accessDeniedPort) && Owner.CanRecoverSerialPort(port);
     public string Status { get => _status; private set { if (SetProperty(ref _status, value)) { OnPropertyChanged(nameof(Detail)); OnPropertyChanged(nameof(StatusLabel)); OnPropertyChanged(nameof(ConnectionError)); } } }
     public string StatusLabel => Status.StartsWith("连接失败", StringComparison.Ordinal) ? "连接失败" : Status.StartsWith("连接中断", StringComparison.Ordinal) ? "连接中断" : Status;
     public string ConnectionError => StatusLabel is "连接失败" or "连接中断" ? Status : "";
@@ -95,6 +101,7 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
             if (!CanConfigure || ReferenceEquals(value, _selectedSerialPort)) return;
             if (_selectedSerialPort is not null) _selectedSerialPort.PropertyChanged -= PortChanged;
             SetProperty(ref _selectedSerialPort, value);
+            _accessDeniedPort = null;
             if (value is not null) value.PropertyChanged += PortChanged;
             Status = "未连接";
             OnPropertyChanged(nameof(Title)); OnPropertyChanged(nameof(Detail)); NotifyState();
@@ -102,6 +109,7 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
     }
 
     public IAsyncRelayCommand OpenSelectedSerialCommand { get; }
+    public IAsyncRelayCommand ForceOpenSerialCommand { get; }
     public IAsyncRelayCommand CloseSelectedSerialCommand { get; }
     public IAsyncRelayCommand SendSelectedSerialCommand { get; }
     public IRelayCommand AddQueueItemCommand { get; }
@@ -125,15 +133,53 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         NotifyState();
     }
 
-    private async Task OpenAsync(CancellationToken token)
+    private Task OpenAsync(CancellationToken token) => ConnectAsync(false, token);
+
+    private async Task ConnectAsync(bool recoverAccess, CancellationToken token)
     {
         if (!CanConfigure || SelectedSerialPort is not { IsAvailable: true } port) return;
+        if (recoverAccess && !CanForceOpenSerial) return;
         if (!Owner.TryAcquireSerialPort(this, port, out var error)) { Status = error; return; }
-        IsBusy = true; Status = "连接中";
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         _connecting = cancellation;
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _connectionCompletion = completion;
+        IsBusy = true; Status = "连接中";
         try
         {
+            if (recoverAccess)
+            {
+                Status = "正在检查串口占用";
+                using (var attempt = await Owner.SerialPortAccessRecovery.InspectAsync(port.PortName, cancellation.Token))
+                {
+                    cancellation.Token.ThrowIfCancellationRequested();
+                    if (attempt.Owners.Count == 0)
+                        throw new IOException("未找到可释放的外部占用。占用可能已结束，或来自受保护程序、驱动及访问限制，请先尝试普通连接。");
+                    if (!Owner.CanRecoverSerialPort(port)) throw new IOException("串口已在本应用使用或共享，请先正常关闭会话或取消共享。");
+                    Status = "等待确认强制释放";
+                    var prompt = new SerialPortRecoveryWindow(port.PortName, attempt.Owners)
+                    {
+                        Owner = Application.Current?.Windows.OfType<Window>().FirstOrDefault(window => ReferenceEquals(window.DataContext, Owner))
+                    };
+                    using var registration = cancellation.Token.Register(() => prompt.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (prompt.IsVisible) prompt.Close();
+                    })));
+                    if (prompt.ShowDialog() != true)
+                    {
+                        Status = "连接失败：已取消强制释放，尚未重新连接。";
+                        return;
+                    }
+                    cancellation.Token.ThrowIfCancellationRequested();
+                    if (!Owner.CanRecoverSerialPort(port)) throw new IOException("串口占用状态已变化，请重新检查。");
+                    Status = "正在强制释放占用";
+                    var result = await attempt.ReleaseAsync(cancellation.Token);
+                    Owner.AddSerialLog($"{port.PortName} 强制释放操作已结束，释放 {result.ReleasedHandles} 个外部句柄", TransportEventKind.Info);
+                    if (result.Errors.Count != 0) throw new IOException("强制释放未全部完成：" + string.Join("；", result.Errors));
+                } // Close our inspection duplicates before retrying the exclusive serial open.
+                Status = "正在重新连接";
+            }
+            _accessDeniedPort = null;
             var channel = Owner.CreateSerialChannel(port);
             _channel = channel;
             _receiveQueue = new(Application.Current?.Dispatcher,
@@ -149,11 +195,21 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         catch (Exception ex)
         {
             await ReleaseChannelAsync();
+            if (IsAccessDenied(ex) && Owner.CanRecoverSerialPort(port)) _accessDeniedPort = port;
             Status = ex is OperationCanceledException ? "已断开" : "连接失败：" + ex.Message;
             if (ex is not OperationCanceledException) Owner.AddSerialLog($"{port.PortName} 打开失败: {ex.Message}", TransportEventKind.Error);
         }
-        finally { _connecting = null; IsBusy = false; }
+        finally
+        {
+            if (_channel is null) Owner.ReleaseSerialPort(this);
+            _connecting = null; IsBusy = false;
+            _connectionCompletion = null; completion.TrySetResult();
+        }
     }
+
+    private static bool IsAccessDenied(Exception error) => error is UnauthorizedAccessException
+        || error is Win32Exception { NativeErrorCode: 5 or 32 }
+        || error is IOException && (error.HResult & 0xFFFF) is 5 or 32;
 
     public Task CloseAsync(string status = "已断开")
     {
@@ -166,7 +222,7 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         _connecting?.Cancel();
         StopJob();
         IsBusy = true;
-        if (OpenSelectedSerialCommand.ExecutionTask is { IsCompleted: false } opening) await opening;
+        if (_connectionCompletion is { } connection) await connection.Task;
         IsBusy = true;
         try { await _jobTask; }
         catch (OperationCanceledException) { }
@@ -320,12 +376,13 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
     }
     private void PortChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(SerialPortRowViewModel.IsOpen) or nameof(SerialPortRowViewModel.IsAvailable)) NotifyState();
+        if (e.PropertyName is nameof(SerialPortRowViewModel.IsOpen) or nameof(SerialPortRowViewModel.IsAvailable) or nameof(SerialPortRowViewModel.IsShared)) NotifyState();
         if (e.PropertyName is nameof(SerialPortRowViewModel.BaudRate) or nameof(SerialPortRowViewModel.CustomBaudRate)) OnPropertyChanged(nameof(SelectedSerialPort));
     }
     private void NotifyState()
     {
         OnPropertyChanged(nameof(IsOpen)); OnPropertyChanged(nameof(CanConfigure));
+        OnPropertyChanged(nameof(CanForceOpenSerial)); ForceOpenSerialCommand.NotifyCanExecuteChanged();
         OpenSelectedSerialCommand.NotifyCanExecuteChanged(); CloseSelectedSerialCommand.NotifyCanExecuteChanged();
         SendSelectedSerialCommand.NotifyCanExecuteChanged(); RunQueueCommand.NotifyCanExecuteChanged();
     }

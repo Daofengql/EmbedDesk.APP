@@ -14,6 +14,7 @@ namespace EmbedDesk.App.ViewModels;
 public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncDisposable, IRemoteTabViewModel
 {
     private readonly IRemoteDebugService _service;
+    private readonly IAppLogSink? _log;
     private IRemoteDebugSession? _session;
     private RemoteConnectionProfile _profile = new();
     private RemoteDirectoryEntryViewModel? _selectedEntry;
@@ -42,13 +43,15 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
     private Task? _disposeTask;
     private Task _busyTask = Task.CompletedTask;
     private CancellationTokenSource? _connectCancellation;
+    private string _hostPlatform = "unknown";
 
     public bool IsDisposed => _disposed;
     public event EventHandler? Disposed;
 
-    public RemoteWorkspaceViewModel(IRemoteDebugService service, RemoteConnectionProfile? profile = null)
+    public RemoteWorkspaceViewModel(IRemoteDebugService service, RemoteConnectionProfile? profile = null, IAppLogSink? log = null)
     {
         _service = service;
+        _log = log;
         Profiles = new ObservableCollection<RemoteConnectionProfile>
         {
             profile ?? new RemoteConnectionProfile { Name = "本机 Linux", Host = "127.0.0.1", Port = 22, Username = "root" }
@@ -155,7 +158,7 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
 
     public bool IsConnected => !_disposed && _session?.State == RemoteSessionState.Connected;
     public bool IsWorkspaceReady => IsConnected && _workspaceInitialized;
-    public string HostPlatform => _session?.HostPlatform ?? "unknown";
+    public string HostPlatform => _session?.HostPlatform ?? _hostPlatform;
     public bool IsBusy { get => _isBusy; private set { if (SetProperty(ref _isBusy, value)) { NotifyCommands(); OnPropertyChanged(nameof(DirectoryStatus)); } } }
     public string ConnectionStatus { get => _connectionStatus; private set => SetProperty(ref _connectionStatus, value); }
     public string ConnectionLogText { get => _connectionLogText; private set => SetProperty(ref _connectionLogText, value); }
@@ -175,10 +178,14 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
         }
     }
     public string TabTitle => string.IsNullOrWhiteSpace(CustomTitle) ? DisplayTitle : CustomTitle;
-    public string LastError { get => _lastError; private set => SetProperty(ref _lastError, value); }
+    public string LastError
+    {
+        get => _lastError;
+        private set { if (SetProperty(ref _lastError, value) && value.Length > 0) _log?.Add("远程", $"{TabTitle} · {value}", TransportEventKind.Error); }
+    }
     public string Path { get => _path; private set { if (SetProperty(ref _path, value)) GoUpCommand.NotifyCanExecuteChanged(); } }
     public string ParentPath => GetParentPath(Path);
-    public bool SupportsDirectoryManagement => _session?.SupportsDirectoryManagement == true;
+    public bool SupportsDirectoryManagement => IsConnected && _session?.SupportsDirectoryManagement == true;
     public string DirectoryStatus => Protocol == RemoteProtocol.Telnet
         ? "Telnet 不支持目录管理"
         : !IsConnected
@@ -201,11 +208,19 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
 
     public async Task SendTerminalInputAsync(string text)
     {
+        if (_disposed || string.IsNullOrEmpty(text)) return;
+        if (IsLocalShellActive)
+        {
+            await _localShellGate.WaitAsync();
+            try { if (!_disposed && IsLocalShellActive && _localShell is { } shell) await shell.SendAsync(text); }
+            finally { _localShellGate.Release(); }
+            return;
+        }
         var session = _session;
         if (session is null || !IsConnected || string.IsNullOrEmpty(text)) return;
         try
         {
-            await session.SendAsync(text, _fileOperations.Token);
+            await session.SendAsync(text, OperationToken);
             if (!_disposed && ReferenceEquals(session, _session)) Terminal.Add(DateTimeOffset.Now, false, System.Text.Encoding.UTF8.GetBytes(text));
         }
         catch (OperationCanceledException) when (_disposed) { }
@@ -220,9 +235,17 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
         if (columns < 2 || rows < 1) return;
         _terminalColumns = columns;
         _terminalRows = rows;
+        if (_disposed) return;
+        if (IsLocalShellActive)
+        {
+            await _localShellGate.WaitAsync();
+            try { if (IsLocalShellActive && _localShell is { } shell) await shell.ResizeAsync(columns, rows); }
+            finally { _localShellGate.Release(); }
+            return;
+        }
         var session = _session;
         if (session is null || !IsConnected || Protocol != RemoteProtocol.Ssh) return;
-        try { await session.ResizeAsync(columns, rows, _fileOperations.Token); }
+        try { await session.ResizeAsync(columns, rows, OperationToken); }
         catch (OperationCanceledException) when (_disposed) { }
         catch (Exception ex) when (ex is SshException or InvalidOperationException or IOException or SocketException or OperationCanceledException)
         {
@@ -243,7 +266,7 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
         await RunBusyAsync(async () =>
         {
             var remotePath = CombinePath(Path, System.IO.Path.GetFileName(localPath));
-            await _session.UploadFileAsync(localPath, remotePath, _fileOperations.Token);
+            await _session.UploadFileAsync(localPath, remotePath, OperationToken);
             await RefreshDirectoryCoreAsync();
         });
     }
@@ -251,12 +274,12 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
     public async Task DownloadAsync(RemoteDirectoryEntryViewModel? entry, string localPath)
     {
         if (_session is null || entry is null || entry.IsDirectory || !IsConnected || !SupportsDirectoryManagement || string.IsNullOrWhiteSpace(localPath)) return;
-        await RunBusyAsync(() => _session.DownloadFileAsync(entry.FullPath, localPath, _fileOperations.Token));
+        await RunBusyAsync(() => _session.DownloadFileAsync(entry.FullPath, localPath, OperationToken));
     }
 
     private async Task ConnectAsync()
     {
-        if (_disposed || IsBusy) return;
+        if (_disposed || IsBusy || IsConnected || _disconnectRequested) return;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_fileOperations.Token);
         _connectCancellation = cancellation;
         LastError = string.Empty;
@@ -266,8 +289,12 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
         {
             await RunBusyAsync(async () =>
             {
+                await StopLocalShellAsync();
+                await _disconnectedCleanup;
                 await DisposeSessionAsync();
                 cancellation.Token.ThrowIfCancellationRequested();
+                _connectionOperations?.Dispose();
+                _connectionOperations = CancellationTokenSource.CreateLinkedTokenSource(_fileOperations.Token);
                 var session = _session = _service.CreateSession(Profile);
                 ConnectionLogText = string.Empty;
                 ResetPerformance();
@@ -276,7 +303,7 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
                 session.PerformanceChanged += OnPerformanceChanged;
                 session.StateChanged += OnStateChanged;
                 ConnectionDetail = $"{ProtocolLabel} · {Host}:{Port}";
-                Terminal.ClearCommand.Execute(null);
+                if (Terminal.Entries.Count > 0) Terminal.BeginSession();
                 await session.ResizeAsync(_terminalColumns, _terminalRows, cancellation.Token);
                 await session.ConnectAsync(cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
@@ -284,33 +311,49 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
                 await ResizeTerminalAsync(_terminalColumns, _terminalRows);
                 SetWorkspaceInitialized(true);
                 ConnectionStatus = "已连接";
+                _hostPlatform = session.HostPlatform ?? _hostPlatform;
                 OnPropertyChanged(nameof(HostPlatform));
                 OnPropertyChanged(nameof(SupportsDirectoryManagement));
                 OnPropertyChanged(nameof(DirectoryStatus));
                 Path = string.IsNullOrWhiteSpace(session.HomeDirectory) ? "/" : session.HomeDirectory!;
                 await RefreshDirectoryCoreAsync();
             }, cancellation.Token);
+            if (!_disposed && !IsConnected && !string.IsNullOrWhiteSpace(LastError))
+            {
+                ConnectionStatus = "连接失败";
+                ConnectionMessage = LastError;
+            }
         }
-        finally { _connectCancellation = null; }
+        finally
+        {
+            _connectCancellation = null;
+            if (!IsConnected) await EnterLocalShellAsync();
+        }
     }
 
     private async Task DisconnectAsync()
     {
         if (_disposed) return;
+        _disconnectRequested = true;
         _connectCancellation?.Cancel();
-        await _busyTask;
-        await RunBusyAsync(async () =>
+        _connectionOperations?.Cancel();
+        try
         {
-            SetWorkspaceInitialized(false);
-            await DisposeSessionAsync();
-            OnPropertyChanged(nameof(IsConnected));
-            ConnectionStatus = "未连接";
-            DirectoryEntries.Clear();
-            OnPropertyChanged(nameof(SupportsDirectoryManagement));
-            OnPropertyChanged(nameof(DirectoryStatus));
-            Terminal.ClearCommand.Execute(null);
-            ResetPerformance();
-        });
+            await _busyTask;
+            await RunBusyAsync(async () =>
+            {
+                SetWorkspaceInitialized(false);
+                await DisposeSessionAsync();
+                OnPropertyChanged(nameof(IsConnected));
+                ConnectionStatus = "已断开";
+                DirectoryEntries.Clear();
+                OnPropertyChanged(nameof(SupportsDirectoryManagement));
+                OnPropertyChanged(nameof(DirectoryStatus));
+                ResetPerformance();
+            });
+        }
+        finally { _disconnectRequested = false; }
+        await EnterLocalShellAsync();
     }
 
     private async Task RefreshDirectoryAsync() => await RunBusyAsync(RefreshDirectoryCoreAsync);
@@ -319,7 +362,7 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
     {
         var session = _session;
         if (session is null || !IsConnected || !SupportsDirectoryManagement) return;
-        var entries = await session.ListDirectoryAsync(Path, _fileOperations.Token);
+        var entries = await session.ListDirectoryAsync(Path, OperationToken);
         RunOnUi(() =>
         {
             if (_disposed || !ReferenceEquals(session, _session)) return;
@@ -343,7 +386,7 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
         var name = "new-folder-" + DateTime.Now.ToString("HHmmss");
         await RunBusyAsync(async () =>
         {
-            await _session.CreateDirectoryAsync(CombinePath(Path, name), _fileOperations.Token);
+            await _session.CreateDirectoryAsync(CombinePath(Path, name), OperationToken);
             await RefreshDirectoryCoreAsync();
         });
     }
@@ -354,7 +397,7 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
         var entry = SelectedEntry;
         await RunBusyAsync(async () =>
         {
-            await _session.DeleteAsync(entry.FullPath, entry.IsDirectory, _fileOperations.Token);
+            await _session.DeleteAsync(entry.FullPath, entry.IsDirectory, OperationToken);
             await RefreshDirectoryCoreAsync();
         });
     }
@@ -369,7 +412,7 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
     {
         if (_disposed || IsBusy) return Task.CompletedTask;
         IsBusy = true;
-        return _busyTask = RunBusyCoreAsync(action, cancellationToken == default ? _fileOperations.Token : cancellationToken);
+        return _busyTask = RunBusyCoreAsync(action, cancellationToken == default ? OperationToken : cancellationToken);
     }
 
     private async Task RunBusyCoreAsync(Func<Task> action, CancellationToken cancellationToken)
@@ -391,11 +434,17 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
         if (_workspaceInitialized == initialized) return;
         _workspaceInitialized = initialized;
         OnPropertyChanged(nameof(IsWorkspaceReady));
+        OnPropertyChanged(nameof(IsTerminalAvailable));
     }
 
     private void OnConnectionLogReceived(object? sender, string text)
     {
-        void Append() { if (!_disposed && ReferenceEquals(sender, _session)) ConnectionLogText += text + "\n"; }
+        void Append()
+        {
+            if (_disposed || !ReferenceEquals(sender, _session)) return;
+            ConnectionLogText += text + "\n";
+            _log?.Add("远程握手", $"{TabTitle} · {text}");
+        }
         // Queue UI-thread messages too, preserving the library's cross-thread order.
         if (Application.Current?.Dispatcher is { } dispatcher) dispatcher.BeginInvoke((Action)Append);
         else Append();
@@ -415,6 +464,17 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
     private void OnStateChanged(object? sender, RemoteSessionState state) => RunOnUi(() =>
     {
         if (_disposed || !ReferenceEquals(sender, _session)) return;
+        if (state == RemoteSessionState.Connected)
+        {
+            _hasConnected = true;
+            _hostPlatform = _session?.HostPlatform ?? _hostPlatform;
+        }
+        if (state is RemoteSessionState.Disconnected or RemoteSessionState.Faulted)
+        {
+            _connectionOperations?.Cancel();
+            DirectoryEntries.Clear();
+            ResetPerformance();
+        }
         if (state == RemoteSessionState.Connected) NetworkStatus.Track(new(Host, Port), $"{ProtocolLabel} · {Host}:{Port}");
         else NetworkStatus.Stop(state == RemoteSessionState.Connecting ? "等待连接" : "探测已停止");
         SetWorkspaceInitialized(state == RemoteSessionState.Connected);
@@ -424,7 +484,13 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
         OnPropertyChanged(nameof(HostPlatform));
         OnPropertyChanged(nameof(SupportsDirectoryManagement));
         OnPropertyChanged(nameof(DirectoryStatus));
-        ConnectionStatus = state switch { RemoteSessionState.Connecting => "连接中", RemoteSessionState.Connected => "已连接", RemoteSessionState.Disconnecting => "断开中", RemoteSessionState.Faulted => "连接失败", _ => "未连接" };
+        ConnectionStatus = state switch { RemoteSessionState.Connecting => "连接中", RemoteSessionState.Connected => "已连接", RemoteSessionState.Disconnecting => "断开中", RemoteSessionState.Faulted => "连接失败", _ => _hasConnected ? "已断开" : "未连接" };
+        _log?.Add("远程", $"{TabTitle} · {ConnectionDetail} · {ConnectionStatus}", state switch
+        {
+            RemoteSessionState.Connected => TransportEventKind.Connected,
+            RemoteSessionState.Disconnected => TransportEventKind.Disconnected,
+            RemoteSessionState.Faulted => TransportEventKind.Error, _ => TransportEventKind.StateChanged
+        });
         ConnectionMessage = state switch
         {
             RemoteSessionState.Connecting => $"正在连接 {ConnectionDetail}…\n正在进行身份验证，请稍候",
@@ -434,6 +500,11 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
             _ => "等待开始连接…"
         };
         NotifyCommands();
+        if (state is RemoteSessionState.Disconnected or RemoteSessionState.Faulted)
+        {
+            if (_connectCancellation is null && !_disconnectRequested) _disconnectedCleanup = CleanupDisconnectedSessionAsync();
+            _ = EnterLocalShellAsync();
+        }
     });
 
     private async Task DisposeSessionAsync()
@@ -488,6 +559,8 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
         NetworkStatus.Dispose();
         _fileOperations.Cancel();
         await _busyTask;
+        await _disconnectedCleanup;
+        await StopLocalShellAsync();
         await _previewGate.WaitAsync();
         try
         {
@@ -505,6 +578,7 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
             finally
             {
                 _fileOperations.Dispose();
+                _connectionOperations?.Dispose();
                 OnPropertyChanged(nameof(IsConnected));
                 Disposed?.Invoke(this, EventArgs.Empty);
             }

@@ -18,6 +18,16 @@ internal static class SshIntegrationChecks
     // Protocol-only check for isolated publish builds; independent of desktop input focus.
     public static async Task RunProtocolAsync(int port)
     {
+        using var log = new StreamWriter(Path.Combine(Path.GetTempPath(), "embeddesk-ssh-protocol-check.txt")) { AutoFlush = true };
+        var previousOutput = Console.Out;
+        Console.SetOut(log);
+        try { await RunProtocolCoreAsync(port); }
+        catch (Exception ex) { Console.WriteLine(ex); throw; }
+        finally { Console.SetOut(previousOutput); }
+    }
+
+    private static async Task RunProtocolCoreAsync(int port)
+    {
         await using var session = new RemoteDebugService().CreateSession(new RemoteConnectionProfile
         {
             Host = "127.0.0.1", Port = port, Username = "regression", Password = "loopback-only", AcceptUnknownHostKey = true
@@ -52,6 +62,7 @@ internal static class SshIntegrationChecks
         Require(true, "An SSH session reconnects after shell exit and closes safely after transport loss");
         await CloseWhileInitializingAsync(port);
         await SftpLifecycleAsync(port);
+        await RemoteReconnectChecks.SshFallbackAsync(port);
     }
 
     private static async Task CloseWhileInitializingAsync(int port)

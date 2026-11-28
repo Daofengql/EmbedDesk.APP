@@ -1,0 +1,19 @@
+:root { color-scheme: dark; font: 12px "Segoe UI", "Microsoft YaHei UI", sans-serif; color: #dce4ef; background: #111a27; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; overflow: hidden; }
+#map { width: 100%; height: calc(100% - 30px); display: block; touch-action: none; cursor: grab; }
+#map.dragging { cursor: grabbing; }
+#land path { fill: #263549; stroke: #44556c; stroke-width: .6; vector-effect: non-scaling-stroke; }
+#grid path { stroke: #203046; stroke-width: .6; fill: none; vector-effect: non-scaling-stroke; }
+#lines path { stroke: #68c4fa; stroke-width: 2; fill: none; vector-effect: non-scaling-stroke; }
+#lines path.gap { stroke: #9aa9be; stroke-dasharray: 5 5; }
+.pin { cursor: pointer; }
+.pin circle { fill: #439ed1; stroke: #d5f0ff; stroke-width: 1.5; }
+.pin text { fill: white; font-weight: 600; text-anchor: middle; dominant-baseline: central; font-size: 11px; }
+#controls { position: absolute; top: 12px; right: 12px; display: flex; gap: 4px; }
+button { background: #202c3c; color: #e4ebf4; border: 1px solid #435067; padding: 5px 9px; border-radius: 4px; cursor: pointer; }
+button:hover { background: #33465f; }
+button:focus-visible { outline: 2px solid #68c4fa; }
+#notice { position: absolute; top: 13px; left: 13px; max-width: 55%; color: #b7c7dc; pointer-events: none; }
+#details { position: absolute; bottom: 42px; left: 12px; max-width: min(430px, 90%); max-height: 150px; overflow: auto; white-space: pre-line; overflow-wrap: anywhere; padding: 10px 13px; background: #172434ee; border: 1px solid #42556d; border-radius: 5px; line-height: 1.7; }
+footer { height: 30px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 12px; background: #1a2534; color: #98aac1; font-size: 11px; }

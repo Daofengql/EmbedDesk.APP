@@ -125,7 +125,7 @@ public partial class ConnectionProfileWindow : Window, INotifyPropertyChanged
         try { Apply(); _workspace.SaveProfilesCommand.Execute(null); }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or ArgumentException or IOException) { ValidationMessage.Text = ex.Message; return; }
         _committed = true; DialogResult = true;
-        await _workspace.OpenProfileInNewTabAsync(_profile);
+        await _workspace.OpenOrReconnectProfileAsync(_profile);
     }
 
     private bool Validate()

@@ -74,7 +74,14 @@
                     <Run Text="{Binding SelectedSerialPort.Description, Mode=OneWay, TargetNullValue=未发现串口设备}" /><Run Text="   ·   " /><Run Text="{Binding SelectedSerialPort.Manufacturer, Mode=OneWay}" />
                 </TextBlock>
                 <TextBlock Grid.Row="1" Grid.Column="4" Margin="0,4,0,0" TextAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}" FontSize="12" Text="{Binding StatusLabel}" Foreground="{StaticResource MutedBrush}" />
-                <TextBlock Grid.Row="2" Grid.ColumnSpan="5" Text="{Binding ConnectionError}" ToolTip="{Binding ConnectionError}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="48" Foreground="#FFB4A5" FontSize="12" Margin="0,6,0,0"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding ConnectionError}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
+                <Grid Grid.Row="2" Grid.ColumnSpan="5" Margin="0,6,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding ConnectionError}" ToolTip="{Binding ConnectionError}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="48" Foreground="#FFB4A5" FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <Button x:Name="ForceOpenButton" Grid.Column="1" Content="强制释放并连接" Command="{Binding ForceOpenSerialCommand}" Padding="10,5" Foreground="#FFB4A5" ToolTip="检查外部占用，阅读风险并确认后，尝试强制释放此串口再连接。">
+                        <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding CanForceOpenSerial}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></Button.Style>
+                    </Button>
+                    <Grid.Style><Style TargetType="Grid"><Style.Triggers><DataTrigger Binding="{Binding ConnectionError}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></Grid.Style>
+                </Grid>
             </Grid>
         </Border>
         <Grid Grid.Row="1" Margin="22,2,22,2">

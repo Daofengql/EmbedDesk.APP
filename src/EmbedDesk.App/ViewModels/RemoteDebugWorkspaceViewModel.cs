@@ -13,6 +13,7 @@ namespace EmbedDesk.App.ViewModels;
 public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IAsyncDisposable
 {
     private readonly IRemoteDebugService _service;
+    private readonly IAppLogSink? _log;
     private readonly AppSettingsStore? _appSettings;
     private readonly string _settingsDirectory;
     private readonly string _profilePath;
@@ -29,6 +30,8 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
     private S3BrowserViewModel? _selectedS3;
     private LocalShellViewModel? _selectedLocalShell;
     private int _localShellNumber;
+    private readonly Dictionary<object, RemoteConnectionProfile> _profileSources = [];
+    private readonly Dictionary<RemoteConnectionProfile, object> _profileTabs = [];
 
     public RemoteDebugWorkspaceViewModel(IRemoteDebugService service, string? settingsDirectory = null)
         : this(service, settingsDirectory, null)
@@ -36,9 +39,10 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
     }
 
     internal RemoteDebugWorkspaceViewModel(IRemoteDebugService service, string? settingsDirectory, AppSettingsStore? appSettings,
-        LocalShellStartupOptions? startup = null, WorkspaceStateStore? workspaceState = null)
+        LocalShellStartupOptions? startup = null, WorkspaceStateStore? workspaceState = null, IAppLogSink? log = null)
     {
         _service = service;
+        _log = log;
         _appSettings = appSettings;
         _settingsDirectory = settingsDirectory ?? AppDataPaths.SettingsDirectory;
         _profilePath = Path.Combine(_settingsDirectory, "remote-profiles.json");
@@ -225,15 +229,17 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
             NotifyFullscreenLayout();
         }
     }
-    public void OpenDesktop(RemoteConnectionProfile profile)
+    public void OpenDesktop(RemoteConnectionProfile profile, bool bindProfile = true)
     {
         IsLocalShellFullscreen = false;
         SelectedDocument = null;
         SelectedSession = null;
         SelectedS3 = null;
         var desktop = new DesktopSessionViewModel(Clone(profile));
+        _profileSources[desktop] = profile;
         desktop.PropertyChanged += DesktopChanged;
         DesktopSessions.Add(desktop);
+        if (bindProfile) BindProfileTab(desktop);
         SelectedDesktop = desktop;
         IsManagerView = false;
         Status = $"正在打开 {desktop.ProtocolLabel} · {desktop.DisplayTitle}";
@@ -312,10 +318,10 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
                 AddLocalShell(local.InitialDirectory);
                 break;
             case RemoteWorkspaceViewModel session:
-                await OpenProfileInNewTabAsync(session.Profile, saveProfiles: false);
+                await OpenProfileInNewTabAsync(session.Profile, saveProfiles: false, bindProfile: false);
                 break;
             case DesktopSessionViewModel desktop:
-                OpenDesktop(desktop.Profile);
+                OpenDesktop(desktop.Profile, bindProfile: false);
                 break;
             case S3BrowserViewModel browser:
                 await OpenS3BrowserAsync(browser.Profile);
@@ -358,6 +364,8 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
         var index = active is null ? 0 : Math.Max(0, Tabs.IndexOf(active));
         var current = new HashSet<object>(Sessions.Cast<object>().Concat(Documents).Concat(DesktopSessions).Concat(S3Sessions).Concat(LocalShells));
         foreach (var removed in Tabs.Where(tab => !current.Contains(tab)).ToArray()) Tabs.Remove(removed);
+        foreach (var removed in _profileSources.Keys.Where(tab => !current.Contains(tab)).ToArray()) _profileSources.Remove(removed);
+        foreach (var removed in _profileTabs.Where(pair => !current.Contains(pair.Value)).Select(pair => pair.Key).ToArray()) _profileTabs.Remove(removed);
         foreach (var added in Sessions.Cast<object>().Concat(Documents).Concat(DesktopSessions).Concat(S3Sessions).Where(tab => !Tabs.Contains(tab))) Tabs.Add(added);
         OnPropertyChanged(nameof(HasTabs));
         if (active is null || current.Contains(active)) return;
@@ -423,6 +431,9 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
     private void SelectedSession_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(RemoteWorkspaceViewModel.IsTerminalFullscreen)) NotifyFullscreenLayout();
+        if (sender is RemoteWorkspaceViewModel session && ReferenceEquals(ActiveTab, session)
+            && e.PropertyName == nameof(RemoteWorkspaceViewModel.ConnectionStatus))
+            Status = $"{session.DisplayTitle} · {session.ConnectionStatus}";
     }
 
     private void NotifyFullscreenLayout()
@@ -451,41 +462,7 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
     private async Task OpenProfileAsync()
     {
         if (SelectedProfile is null || IsBusy) return;
-        if (SelectedProfile.Protocol == RemoteProtocol.S3) { SaveProfiles(); await OpenS3BrowserAsync(SelectedProfile); return; }
-        if (SelectedProfile.Protocol is RemoteProtocol.Rdp or RemoteProtocol.Vnc) { SaveProfiles(); OpenDesktop(SelectedProfile); return; }
-        SaveProfiles();
-        IsBusy = true;
-        OnPropertyChanged(nameof(IsBusy));
-        OpenProfileCommand.NotifyCanExecuteChanged();
-        try
-        {
-            var session = CreateSession(SelectedProfile);
-            Status = $"正在打开 {session.DisplayTitle}";
-            await session.ConnectCommand.ExecuteAsync(null);
-            if (!session.IsConnected)
-            {
-                Status = string.IsNullOrWhiteSpace(session.LastError)
-                    ? $"连接失败：{session.DisplayTitle}"
-                    : $"连接失败：{session.LastError}";
-                await session.DisposeAsync();
-                IsManagerView = true;
-                return;
-            }
-
-            Sessions.Add(session);
-            SelectedDocument = null;
-            SelectedSession = session;
-            OnPropertyChanged(nameof(HasSessions));
-            DeleteProfileCommand.NotifyCanExecuteChanged();
-            Status = $"已连接 {session.DisplayTitle}";
-            IsManagerView = false;
-        }
-        finally
-        {
-            IsBusy = false;
-            OnPropertyChanged(nameof(IsBusy));
-            OpenProfileCommand.NotifyCanExecuteChanged();
-        }
+        await OpenOrReconnectProfileAsync(SelectedProfile);
     }
 
     private void NewProfile()
@@ -542,6 +519,7 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
     public void RemoveProfile(RemoteConnectionProfile profile)
     {
         if (!Profiles.Remove(profile)) return;
+        _profileTabs.Remove(profile);
         DeleteS3Credential(profile);
         SelectedProfile = Profiles.FirstOrDefault();
         SaveProfiles();
@@ -568,6 +546,7 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
         SelectedDocument = null;
         SelectedSession = session;
         IsManagerView = false;
+        Status = $"{session.DisplayTitle} · {session.ConnectionStatus}";
     }
 
     private void SelectLocalShell(LocalShellViewModel? shell)
@@ -591,14 +570,15 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
         await OpenProfileAsync();
     }
 
-    public async Task OpenProfileInNewTabAsync(RemoteConnectionProfile profile, bool saveProfiles = true)
+    public async Task OpenProfileInNewTabAsync(RemoteConnectionProfile profile, bool saveProfiles = true, bool bindProfile = true)
     {
         if (saveProfiles) SaveProfiles();
         if (profile.Protocol == RemoteProtocol.S3) { await OpenS3BrowserAsync(profile); return; }
-        if (profile.Protocol is RemoteProtocol.Rdp or RemoteProtocol.Vnc) { OpenDesktop(profile); return; }
+        if (profile.Protocol is RemoteProtocol.Rdp or RemoteProtocol.Vnc) { OpenDesktop(profile, bindProfile); return; }
         IsLocalShellFullscreen = false;
         var session = CreateSession(profile);
         Sessions.Add(session);
+        if (bindProfile) BindProfileTab(session);
         SelectedDocument = null;
         SelectedSession = session;
         OnPropertyChanged(nameof(HasSessions));
@@ -613,10 +593,72 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
             Status = session.IsWorkspaceReady ? $"已连接 {session.DisplayTitle}" : $"连接失败：{session.LastError}";
     }
 
+    public async Task OpenOrReconnectProfileAsync(RemoteConnectionProfile profile)
+    {
+        var tab = _profileTabs.GetValueOrDefault(profile)
+            ?? _profileTabs.FirstOrDefault(pair => SameConnection(pair.Key, profile)).Value;
+        if (tab is null || TabProfile(tab)?.Protocol != profile.Protocol || profile.Protocol == RemoteProtocol.S3
+            || tab is RemoteWorkspaceViewModel { IsConnected: true } or DesktopSessionViewModel { IsConnected: true })
+        {
+            await OpenProfileInNewTabAsync(profile);
+            return;
+        }
+
+        SelectTab(tab);
+        if (tab is RemoteWorkspaceViewModel session)
+        {
+            if (!session.ConnectCommand.CanExecute(null)) return;
+            UpdateConnectionProfile(session.Profile, profile);
+            Status = $"正在重新连接 {session.DisplayTitle}";
+            await session.ConnectCommand.ExecuteAsync(null);
+            if (ReferenceEquals(ActiveTab, session) && Sessions.Contains(session))
+                Status = session.IsConnected ? $"已连接 {session.DisplayTitle}"
+                    : string.IsNullOrWhiteSpace(session.LastError) ? $"已断开 {session.DisplayTitle}" : $"连接失败：{session.LastError}";
+        }
+        else if (tab is DesktopSessionViewModel desktop && !desktop.IsConnected && desktop.ReconnectCommand.CanExecute(null))
+        {
+            UpdateConnectionProfile(desktop.Profile, profile);
+            desktop.ReconnectCommand.Execute(null);
+        }
+    }
+
+    private void BindProfileTab(object tab)
+    {
+        var profile = _profileSources[tab];
+        // Only this tab is reopened from the connection list. Do not search old
+        // matching tabs after the binding is replaced or its tab is closed.
+        foreach (var previous in _profileTabs.Keys.Where(key => ReferenceEquals(key, profile) || SameConnection(key, profile)).ToArray())
+            _profileTabs.Remove(previous);
+        _profileTabs[profile] = tab;
+        SaveWorkspaceState();
+    }
+
+    private static bool SameConnection(RemoteConnectionProfile first, RemoteConnectionProfile second) =>
+        first.Protocol == second.Protocol && first.Name == second.Name
+        && string.Equals(first.Host, second.Host, StringComparison.OrdinalIgnoreCase)
+        && first.Port == second.Port && first.Username == second.Username
+        && first.AuthenticationMode == second.AuthenticationMode
+        && string.Equals(first.PrivateKeyPath, second.PrivateKeyPath, StringComparison.OrdinalIgnoreCase);
+
+    private static void UpdateConnectionProfile(RemoteConnectionProfile target, RemoteConnectionProfile source)
+    {
+        target.Name = source.Name;
+        target.Protocol = source.Protocol;
+        target.Host = source.Host;
+        target.Port = source.Port;
+        target.Username = source.Username;
+        target.Password = source.Password;
+        target.AcceptUnknownHostKey = source.AcceptUnknownHostKey;
+        target.AuthenticationMode = source.AuthenticationMode;
+        target.PrivateKeyPath = source.PrivateKeyPath;
+        target.PrivateKeyPassphrase = source.PrivateKeyPassphrase;
+    }
+
     private void DeleteProfile()
     {
         if (SelectedProfile is null) return;
         var index = Profiles.IndexOf(SelectedProfile);
+        _profileTabs.Remove(SelectedProfile);
         DeleteS3Credential(SelectedProfile);
         Profiles.Remove(SelectedProfile);
         SelectedProfile = Profiles.Count == 0 ? null : Profiles[Math.Min(index, Profiles.Count - 1)];
@@ -689,7 +731,8 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
 
     private RemoteWorkspaceViewModel CreateSession(RemoteConnectionProfile profile)
     {
-        var session = new RemoteWorkspaceViewModel(_service, Clone(profile));
+        var session = new RemoteWorkspaceViewModel(_service, Clone(profile), _log);
+        _profileSources[session] = profile;
         session.DocumentOpened += (_, document) =>
         {
             if (!Documents.Contains(document)) Documents.Add(document);

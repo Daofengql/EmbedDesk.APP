@@ -19,7 +19,6 @@ public partial class MainWindow : Window
     private ResizeMode _resizeModeBeforeFullscreen;
     private readonly List<FilePaneWindow> _fullscreenFileWindows = [];
     private NativeDirectoryDropTarget? _directoryDrop;
-    private System.Windows.Forms.NotifyIcon? _tray;
     private bool _explicitExit;
 
     public MainWindow(MainWindowViewModel viewModel)
@@ -51,7 +50,7 @@ public partial class MainWindow : Window
             catch (Win32Exception ex) { RemoteArea.ShowDirectoryDropError("目录拖放初始化失败：" + ex.Message); }
         };
         RemoteArea.IsVisibleChanged += (_, _) => UpdateDirectoryDrop();
-        Closed += (_, _) => { _directoryDrop?.Dispose(); _tray?.Dispose(); viewModel.Connections.Node.ApprovalRequested -= OnApprovalRequested; };
+        Closed += (_, _) => { _directoryDrop?.Dispose(); DisposeTray(); viewModel.Connections.Node.ApprovalRequested -= OnApprovalRequested; };
         viewModel.Connections.Node.ApprovalRequested += OnApprovalRequested;
         if (viewModel.RemoteDebug is { } remote)
         {
@@ -113,24 +112,6 @@ public partial class MainWindow : Window
     }
     private void OpenSettings_Click(object sender, RoutedEventArgs e) => ShowSettings();
     private void ShowSettings() { if (DataContext is MainWindowViewModel model) new SettingsWindow(model) { Owner = this }.ShowDialog(); }
-    internal void HideToTray()
-    {
-        if (_tray is null)
-        {
-            using var resource = Application.GetResourceStream(new Uri("pack://application:,,,/EmbedDesk.App;component/Assets/embeddesk.ico"))!.Stream;
-            using var icon = new System.Drawing.Icon(resource);
-            _tray = new System.Windows.Forms.NotifyIcon { Icon = (System.Drawing.Icon)icon.Clone(), Text = "EmbedDesk", Visible = true };
-            var menu = new System.Windows.Forms.ContextMenuStrip();
-            menu.Items.Add("显示主窗口", null, (_, _) => Dispatcher.BeginInvoke(new Action(RestoreFromTray)));
-            menu.Items.Add("设置", null, (_, _) => Dispatcher.BeginInvoke(new Action(() => { RestoreFromTray(); ShowSettings(); })));
-            menu.Items.Add("退出程序", null, (_, _) => Dispatcher.BeginInvoke(new Action(() => { _explicitExit = true; Close(); })));
-            _tray.ContextMenuStrip = menu;
-            _tray.DoubleClick += (_, _) => Dispatcher.BeginInvoke(new Action(RestoreFromTray));
-            _tray.BalloonTipClicked += (_, _) => Dispatcher.BeginInvoke(new Action(() => { RestoreFromTray(); ShowConnectionCenter(); }));
-        }
-        _tray.Visible = true; Hide();
-    }
-    internal void RestoreFromTray() { Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); }
     private void OnApprovalRequested(object? sender, EmbedDesk.Infrastructure.Connections.DeviceApproval approval) => Dispatcher.BeginInvoke(new Action(() =>
     {
         if (!IsVisible && _tray is not null) { _tray.BalloonTipTitle = "设备请求授权"; _tray.BalloonTipText = $"设备 {approval.DeviceId} 请求连接，点击处理。"; _tray.ShowBalloonTip(5000); }
@@ -141,7 +122,8 @@ public partial class MainWindow : Window
         if (_directoryDrop is not null) _directoryDrop.Enabled = RemoteArea.CanAcceptDirectoryDrop;
     }
 
-    private void OpenLogs_Click(object sender, RoutedEventArgs e)
+    private void OpenLogs_Click(object sender, RoutedEventArgs e) => ShowLogs();
+    private void ShowLogs()
     {
         if (_logWindow is null)
         {
@@ -149,7 +131,7 @@ public partial class MainWindow : Window
             _logWindow.Closed += (_, _) => _logWindow = null;
             _logWindow.Show();
         }
-        else _logWindow.Activate();
+        else { _logWindow.Show(); _logWindow.Activate(); }
     }
 
     private void OpenConfiguration_Click(object sender, RoutedEventArgs e)

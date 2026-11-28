@@ -22,6 +22,9 @@ internal static class Program
     [STAThread]
     private static int Main()
     {
+        using var log = Environment.GetEnvironmentVariable("EMBEDDESK_SMOKE_LOG") is { Length: > 0 } logPath
+            ? new System.IO.StreamWriter(logPath) { AutoFlush = true } : null;
+        if (log is not null) { Console.SetOut(log); Console.SetError(log); }
         AppDomain.CurrentDomain.UnhandledException += (_, e) => System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "embeddesk-smoke-crash.txt"), e.ExceptionObject.ToString());
         var app = new SmokeApplication();
         app.DispatcherUnhandledException += (_, e) => { System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "embeddesk-dispatcher-failure.txt"), e.Exception.ToString()); Console.Error.WriteLine(e.Exception); e.Handled = true; app.SetExitCode(1); app.Shutdown(1); };
@@ -49,10 +52,14 @@ internal sealed class SmokeApplication : Application
         await using var viewModel = new MainWindowViewModel(new TcpUdpTransportService(), serial, new FakeBridge(), remote, remoteDebug, settingsDirectory);
         try
         {
+            if (e.Args.Contains("--diagnostics-route-check")) { await DiagnosticsRouteChecks.RunAsync(viewModel); SetExitCode(0); return; }
             if (e.Args.Contains("--download-manager-check")) { await DownloadManagerChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--workspace-state-check")) { await WorkspaceStateChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--serial-refresh-check")) { await SerialRefreshChecks.RunAsync(); SetExitCode(0); return; }
+            if (e.Args.Contains("--serial-recovery-check")) { await SerialRecoveryChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--remote-lifecycle-check")) { await RemoteLifecycleChecks.RunAsync(); SetExitCode(0); return; }
+            if (e.Args.Contains("--remote-reconnect-check")) { await RemoteReconnectChecks.RunAsync(); SetExitCode(0); return; }
+            if (e.Args.Contains("--tray-menu-check")) { await TrayMenuChecks.RunAsync(viewModel); SetExitCode(0); return; }
             if (e.Args.Contains("--relay-catalog-check")) { await AppSettingsChecks.RunRelayCatalogChecksAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--relay-latency-check")) { await RelayLatencyChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--debug-tools-check")) { await DebugToolsChecks.RunAsync(viewModel); SetExitCode(0); return; }
@@ -358,8 +365,8 @@ internal sealed class SmokeApplication : Application
             Require(activeRemoteSession.IsDirectoryPaneExpanded && showDirectoryButton.Visibility == Visibility.Visible && Equals(showDirectoryButton.ToolTip, "收起目录"), "The same center toggle remains available to collapse the reopened pane");
             await FullscreenChecks.RunAsync(window, remoteWorkspace, viewModel.RemoteDebug, activeRemoteWorkspace, remoteDebug);
             await FileWorkspaceChecks.RunAsync(window, remoteWorkspace, viewModel.RemoteDebug, activeRemoteWorkspace, remoteDebug);
-            await viewModel.RemoteDebug.OpenProfileCommand.ExecuteAsync(null);
-            Require(viewModel.RemoteDebug.Sessions.Count == 2, "Remote manager opens multiple independent sessions");
+            await viewModel.RemoteDebug.DuplicateTabAsync(viewModel.RemoteDebug.SelectedSession!);
+            Require(viewModel.RemoteDebug.Sessions.Count == 2, "Remote manager explicitly duplicates independent sessions");
             Require(viewModel.RemoteDebug.Sessions.All(session => session.IsConnected), "Opened sessions expose connected state");
             viewModel.RemoteDebug.ShowManagerCommand.Execute(null);
             Require(viewModel.RemoteDebug.IsManagerView, "Connection manager remains available after opening a session");
@@ -373,7 +380,9 @@ internal sealed class SmokeApplication : Application
             viewModel.RemoteDebug.Profiles.Add(failedProfile);
             viewModel.RemoteDebug.SelectedProfile = failedProfile;
             await viewModel.RemoteDebug.OpenProfileCommand.ExecuteAsync(null);
-            Require(viewModel.RemoteDebug.Sessions.Count == 0 && viewModel.RemoteDebug.IsManagerView && viewModel.RemoteDebug.Status.StartsWith("连接失败"), "Failed connections stay in the connection manager");
+            Require(viewModel.RemoteDebug.Sessions.Count == 1 && !viewModel.RemoteDebug.SelectedSession!.IsConnected
+                && viewModel.RemoteDebug.Status.StartsWith("连接失败"), "Failed connections keep their tab available for retry");
+            await viewModel.RemoteDebug.CloseTabAsync(viewModel.RemoteDebug.SelectedSession!);
             viewModel.RemoteDebug.DeleteProfileCommand.Execute(null);
             viewModel.RemoteDebug.DeleteProfileCommand.Execute(null);
             Require(viewModel.RemoteDebug.Profiles.Count == 0 && viewModel.RemoteDebug.SelectedProfile is null, "The last profile can be removed safely");
@@ -440,7 +449,7 @@ internal sealed class SmokeApplication : Application
             viewModel.SelectedSerialSession!.SerialSendText = "AT+STATUS";
             Console.WriteLine("READY. Commands: normal, small, tools, shell, bridge, client, network, quit");
             Window? auxiliary = null;
-            while (true)
+            while (!e.Args.Contains("--auto-exit"))
             {
                 var command = await Task.Run(Console.ReadLine);
                 if (command is null or "quit") break;
@@ -471,6 +480,11 @@ internal sealed class SmokeApplication : Application
                 }
                 await Task.Delay(100);
                 Console.WriteLine($"STAGE {command}");
+            }
+            if (e.Args.Contains("--auto-exit"))
+            {
+                Console.WriteLine($"MAIN WINDOW TITLE {window.Title}");
+                await FileWorkspaceChecks.CaptureAsync(window, "embeddesk-main-product.png");
             }
             window.Close();
             Console.WriteLine("PASS serial workflow and UI smoke checks");

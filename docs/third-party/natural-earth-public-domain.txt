@@ -1,0 +1,23 @@
+Natural Earth v5.1.2 — 1:110m Admin 0 countries
+
+Source: https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/geojson/ne_110m_admin_0_countries.geojson
+Terms: https://www.naturalearthdata.com/about/terms-of-use/
+Accessed: 2026-11-11
+Creators: Tom Patterson, Nathaniel Vaughn Kelso, and Natural Earth contributors.
+
+Natural Earth states:
+"All versions of Natural Earth raster + vector map data found on this website
+are in the public domain. You may use the maps in any manner, including
+modifying the content and design, electronic dissemination, and offset printing."
+
+EmbedDesk removes feature properties and rounds coordinates to two decimal
+places for a compact offline background. No map tiles or third-party map
+JavaScript are bundled. The map is a coarse geographic reference, not a
+statement about physical network paths or political boundaries.
+
+Optional IP metadata is requested separately from GeoJS over HTTPS:
+https://www.geojs.io/docs/v1/endpoints/geo/
+https://www.geojs.io/tos/
+https://www.geojs.io/privacy/
+GeoJS is a public service, not a bundled component. Availability and accuracy
+are not guaranteed. Only explicitly requested public hop IPs are submitted.

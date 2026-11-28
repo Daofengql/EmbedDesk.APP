@@ -1,0 +1,32 @@
+<Window x:Class="EmbedDesk.App.SerialPortRecoveryWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Icon="Assets/embeddesk.ico" Title="强制释放串口 · 风险确认"
+        Width="570" Height="550" ResizeMode="NoResize" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Grid Margin="22">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" />
+            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <TextBlock x:Name="TargetText" FontSize="18" FontWeight="SemiBold" Foreground="#FFB4A5" />
+        <TextBlock Grid.Row="1" Text="建议先在占用程序中正常断开串口。以下程序持有此串口：" TextWrapping="Wrap" Margin="0,12,0,8" />
+        <Border Grid.Row="2" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="4" Padding="10,8">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl x:Name="OwnersList"><ItemsControl.ItemTemplate><DataTemplate>
+                    <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,3" FontFamily="Consolas" />
+                </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+            </ScrollViewer>
+        </Border>
+        <StackPanel Grid.Row="3" Margin="0,14,0,0">
+            <TextBlock Text="强制释放可能造成以下后果" Foreground="#FFB4A5" FontWeight="SemiBold" Margin="0,0,0,6" />
+            <TextBlock x:Name="RiskText" TextWrapping="Wrap" LineHeight="22"
+                       Text="• 正在收发的数据和未保存内容可能丢失。&#x0a;• 烧录、升级或设备控制可能中断，设备可能需要重新烧录或恢复。&#x0a;• 占用程序可能报错、卡死或崩溃；并发操作仍有误关句柄的风险。&#x0a;• 释放与重新连接可能改变控制线，使设备复位或改变运行状态。" />
+            <TextBlock Text="仅尝试关闭已确认的外部串口句柄，释放后重新连接。系统保护或驱动限制仍可能导致失败；操作无法撤销。" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" LineHeight="20" Margin="0,10,0,0" />
+        </StackPanel>
+        <CheckBox x:Name="RiskAcknowledged" Grid.Row="4" Content="我已了解风险，确认强制释放此串口" Margin="0,16,0,16" />
+        <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button x:Name="CancelButton" Content="取消" IsCancel="True" IsDefault="True" MinWidth="80" Margin="0,0,10,0" />
+            <Button x:Name="ReleaseButton" Content="强制释放并连接" IsEnabled="{Binding IsChecked, ElementName=RiskAcknowledged}" Background="#A54949" BorderBrush="#A54949" Foreground="White" MinWidth="136" Click="Release_Click" />
+        </StackPanel>
+    </Grid>
+</Window>

@@ -13,6 +13,7 @@ public sealed class TrafficEntryViewModel
     public DateTimeOffset Timestamp { get; }
     public bool IsReceived { get; }
     public byte[] Data { get; }
+    internal bool StartsTerminalSession { get; init; }
     public string DisplayTime => Timestamp.ToLocalTime().ToString("HH:mm:ss.fff");
     public string Direction => IsReceived ? "RX" : "TX";
     public string Size => $"{Data.Length} B";

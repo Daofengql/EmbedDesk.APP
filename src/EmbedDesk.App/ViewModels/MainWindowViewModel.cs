@@ -11,7 +11,7 @@ using EmbedDesk.Infrastructure.Serial;
 
 namespace EmbedDesk.App.ViewModels;
 
-public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable
+public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IAppLogSink
 {
     private readonly ITransportService _transportService;
     private readonly ISerialPortService _serialPortService;
@@ -44,17 +44,20 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable
         IRemoteSerialClient remoteSerialClient,
         IRemoteDebugService? remoteDebugService = null,
         string? remoteSettingsDirectory = null,
-        LocalShellStartupOptions? startup = null)
+        LocalShellStartupOptions? startup = null,
+        ISerialPortAccessRecovery? serialPortAccessRecovery = null)
     {
         _transportService = transportService;
         _ownsSerialPortService = serialPortService is not ISerialPortSharing;
         _serialPortService = _ownsSerialPortService ? new SharedSerialPortService(serialPortService) : serialPortService;
         DebugSerialPortService = new WorkspaceSerialPortService(this);
+        SerialPortAccessRecovery = serialPortAccessRecovery ?? new WindowsSerialPortAccessRecovery();
         _serialBridgeService = serialBridgeService;
         _remoteSerialClient = remoteSerialClient;
         _appSettings = new AppSettingsStore(remoteSettingsDirectory);
         WorkspaceState = new WorkspaceStateStore(remoteSettingsDirectory);
-        RemoteDebug = remoteDebugService is null ? null : new RemoteDebugWorkspaceViewModel(remoteDebugService, remoteSettingsDirectory, _appSettings, startup, WorkspaceState);
+        Logs = new ObservableCollection<LogEntryViewModel>();
+        RemoteDebug = remoteDebugService is null ? null : new RemoteDebugWorkspaceViewModel(remoteDebugService, remoteSettingsDirectory, _appSettings, startup, WorkspaceState, this);
         _remoteSerialClient.PortsChanged += OnRemotePortsChanged;
         _remoteSerialClient.ConnectionChanged += OnRemoteConnectionChanged;
 
@@ -74,7 +77,6 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable
         };
         SelectedNetworkTool = NetworkTools[1];
         SerialPorts = new ObservableCollection<SerialPortRowViewModel>();
-        Logs = new ObservableCollection<LogEntryViewModel>();
         _serialPortAutoRefresh = new SerialPortAutoRefresh(
             _serialPortService,
             Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher,
@@ -90,6 +92,7 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable
         AddSerialSessionCommand = new RelayCommand(() => AddSerialSession());
         SerialPorts.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasSerialPorts));
         Connections = new ConnectionCenterViewModel(new DeviceNode(_serialPortService), _appSettings);
+        Connections.PropertyChanged += ConnectionLogChanged;
         Connections.Node.Changed += OnDeviceConnectionsChanged;
     }
 
@@ -126,6 +129,10 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable
         _appSettings.Update(settings => settings.NetworkDisplayPreferences = preferences);
     internal ISerialPortService SerialPortService => _serialPortService;
     internal ISerialPortService DebugSerialPortService { get; }
+    internal ISerialPortAccessRecovery SerialPortAccessRecovery { get; }
+    internal bool CanRecoverSerialPort(SerialPortRowViewModel port) => !port.IsRemote && !port.IsShared
+        && !Connections.Node.IsShared(port.PortName)
+        && (_serialPortService is not ISerialPortSharing sharing || !sharing.IsInUse(port.PortName));
     private sealed class WorkspaceSerialPortService(MainWindowViewModel owner) : ISerialPortService, ISerialPortChangeNotifier
     {
         public event EventHandler? PortsChanged
@@ -293,6 +300,7 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable
         WorkspaceState.Flush();
         _disposed = true;
         _serialPortAutoRefresh.Dispose();
+        Connections.PropertyChanged -= ConnectionLogChanged;
         Connections.Node.Changed -= OnDeviceConnectionsChanged;
         await Connections.DisposeAsync();
         foreach (var session in SerialSessions.ToArray()) await session.DisposeAsync();
@@ -479,13 +487,23 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable
         AddLog("映射", "串口复用链路已停止", TransportEventKind.Disconnected);
     }
 
+    void IAppLogSink.Add(string category, string message, TransportEventKind kind) => AddLog(category, message, kind);
+
+    private void ConnectionLogChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_disposed) return;
+        if (e.PropertyName == nameof(ConnectionCenterViewModel.Status)) AddLog("连接中心", Connections.Status, TransportEventKind.StateChanged);
+        if (e.PropertyName == nameof(ConnectionCenterViewModel.Error) && Connections.Error.Length > 0) AddLog("连接中心", Connections.Error, TransportEventKind.Error);
+    }
+
     private void AddLog(string category, string message, TransportEventKind kind)
     {
         var action = new Action(() =>
         {
+            if (_disposed) return;
             Logs.Insert(0, new LogEntryViewModel(DateTimeOffset.Now, category, message, kind));
             while (Logs.Count > 1000) Logs.RemoveAt(Logs.Count - 1);
-            ActivityStatus = message;
+            ActivityStatus = LogText.Clean(message);
         });
         var dispatcher = Application.Current?.Dispatcher;
         if (dispatcher is null || dispatcher.CheckAccess()) action();

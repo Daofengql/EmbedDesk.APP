@@ -56,6 +56,11 @@ public sealed partial class RemoteDebugWorkspaceViewModel
                     }
                 }
                 else continue;
+                if (tab is RemoteWorkspaceViewModel or DesktopSessionViewModel && TabProfile(tab) is { } tabProfile)
+                {
+                    _profileSources[tab] = Profiles.FirstOrDefault(savedProfile => SameConnection(savedProfile, tabProfile)) ?? tabProfile;
+                    if (saved.IsProfileLinked != false) BindProfileTab(tab);
+                }
                 ((IRemoteTabViewModel)tab).CustomTitle = saved.CustomTitle;
                 restored.Add(tab);
             }
@@ -117,7 +122,10 @@ public sealed partial class RemoteDebugWorkspaceViewModel
             Directory = (tab as LocalShellViewModel)?.InitialDirectory,
             CustomTitle = ((IRemoteTabViewModel)tab).CustomTitle,
             Profile = TabProfile(tab) is { } profile ? RemoteTabProfile.Capture(profile) : null,
-            IsDirectoryPaneExpanded = tab is RemoteWorkspaceViewModel { IsDirectoryPaneExpanded: true }
+            IsDirectoryPaneExpanded = tab is RemoteWorkspaceViewModel { IsDirectoryPaneExpanded: true },
+            IsProfileLinked = tab is RemoteWorkspaceViewModel or DesktopSessionViewModel
+                ? _profileSources.TryGetValue(tab, out var source) && _profileTabs.TryGetValue(source, out var linked) && ReferenceEquals(linked, tab)
+                : null
         }).ToArray();
         _workspaceState.SaveRemote(records, Array.IndexOf(tabs, active));
     }

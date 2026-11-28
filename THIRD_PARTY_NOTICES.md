@@ -16,6 +16,8 @@ The [platform icon notice](src/EmbedDesk.App/Assets/Platforms/NOTICE.md) records
 
 ## Design references
 
+The optional route map embeds [Natural Earth v5.1.2](https://www.naturalearthdata.com/) 1:110m country geometry (public domain), with properties removed and coordinates rounded. Source and terms are preserved in [natural-earth-public-domain.txt](docs/third-party/natural-earth-public-domain.txt). IP/ASN and approximate locations are optionally queried from the external [GeoJS service](https://www.geojs.io/); no GeoJS code or database is bundled.
+
 [ESPConnect](https://github.com/thelastoutpostworkshop/ESPConnect) is a separate MIT-licensed project whose information architecture inspired the ESP32 workspace grouping (device information, flashing, serial monitor, and session log). The ESP ROM transport in this repository is an independent C# implementation and does not bundle ESPConnect source, JavaScript, or assets.
 
 ## Embedded device protocol references

@@ -146,7 +146,7 @@ internal static class FileWorkspaceChecks
             Require(manager.SelectedDocument is { IsImage: true, IsText: false }, "Small images open in a read-only preview tab");
             manager.CloseDocument(manager.SelectedDocument!);
             await NativeDragChecks.RunAsync(window, managerControl, manager, control);
-            await manager.OpenProfileCommand.ExecuteAsync(null);
+            await manager.DuplicateTabAsync(session);
             var closingSession = manager.SelectedSession!;
             service.PreviewDelayMs = 150;
             var pendingPreview = closingSession.OpenEntryAsync(closingSession.DirectoryEntries.Single(item => item.Name == "config.txt"));

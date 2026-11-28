@@ -11,6 +11,11 @@ public partial class NetworkToolsWorkspace : UserControl
     private void OpenTool_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string tool }) return;
+        OpenTool(tool);
+    }
+
+    internal void OpenTool(string tool)
+    {
         if (tool == "LanFiles")
         {
             var existing = Window.GetWindow(this)?.OwnedWindows.OfType<LanFileShareWindow>().FirstOrDefault();
@@ -30,7 +35,7 @@ public partial class NetworkToolsWorkspace : UserControl
             "Ping" => workspace is null
                 ? new NetworkProbeToolWindow()
                 : new NetworkProbeToolWindow(preferences: workspace.AppSettings.GetNetworkProbePreferences(),
-                    savePreferences: workspace.AppSettings.SaveNetworkProbePreferences),
+                    savePreferences: workspace.AppSettings.SaveNetworkProbePreferences, log: workspace),
             "Iperf3" => new Iperf3Window(toolPreferences?.Iperf3, settings is null ? null : new Action<Iperf3ToolPreferences>(settings.SaveIperf3ToolPreferences)),
             "Discovery" => new NetworkDiscoveryWindow(toolPreferences?.NetworkDiscovery, settings is null ? null : new Action<NetworkDiscoveryPreferences>(settings.SaveNetworkDiscoveryPreferences)),
             "Nat" => new NatDetectionWindow(toolPreferences?.NatDetection, settings is null ? null : new Action<NatDetectionPreferences>(settings.SaveNatDetectionPreferences)),

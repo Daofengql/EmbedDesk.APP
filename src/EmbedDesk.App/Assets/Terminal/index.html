@@ -138,8 +138,56 @@ menu.addEventListener('click', event=>{
 });
 // xterm writes parse asynchronously; queue resets behind pending writes too.
 let terminalOutput = Promise.resolve();
-window.writeTerminal = data=>{ terminalOutput=terminalOutput.then(()=>new Promise(resolve=>terminal.write(Uint8Array.from(atob(data),c=>c.charCodeAt(0)),resolve))); };
-window.resetTerminal = ()=>{ terminalOutput=terminalOutput.then(()=>terminal.reset()); };
+let sessionViewportOffset=0, followingSession=true, writingOutput=false, adjustingViewport=false;
+const writeOutput=data=>new Promise(resolve=>{
+  writingOutput=true;
+  terminal.write(data,()=>{ writingOutput=false; resolve(); });
+});
+const followSession=()=>{
+  if(!sessionViewportOffset || terminal.buffer.active.type!=='normal') return;
+  const buffer=terminal.buffer.normal;
+  sessionViewportOffset=Math.min(sessionViewportOffset, Math.max(0,terminal.rows-buffer.cursorY-1));
+  terminal.options.scrollOnUserInput=sessionViewportOffset===0;
+  if(followingSession) {
+    adjustingViewport=true;
+    terminal.scrollToLine(Math.max(0,buffer.baseY-sessionViewportOffset));
+    adjustingViewport=false;
+  }
+};
+terminal.onWriteParsed(followSession);
+terminal.onScroll(()=>{
+  if(!writingOutput && !adjustingViewport && sessionViewportOffset)
+    followingSession=terminal.buffer.normal.viewportY>=terminal.buffer.normal.baseY-sessionViewportOffset;
+});
+terminal.onData(()=>{ followingSession=true; followSession(); });
+// A fresh PTY owns its entire screen and can clear or home its cursor. Archive
+// the preceding session first, then show its tail above the new prompt until
+// the new screen fills. This preserves logout and local/remote scrollback.
+window.beginTerminalSession=message=>{
+  terminalOutput=terminalOutput.then(async()=>{
+    if(terminal.buffer.active.type==='alternate') await writeOutput('\x1b[?1049l');
+    const buffer=terminal.buffer.normal;
+    const archiveScreen=async()=>{
+      const count=Math.min(terminal.rows,buffer.cursorY+(buffer.cursorX>0?1:0));
+      await writeOutput('\x1b[?6l\x1b[r'+(count?`\x1b[${terminal.rows};1H`+'\r\n'.repeat(count):'')+'\x1b[H');
+      return count;
+    };
+    // Restoring the alternate screen or scrolling margins can home the cursor.
+    // Do so only after measuring the old content, before starting the new PTY.
+    let usedRows=await archiveScreen();
+    await writeOutput('\x1b[0m\x1b[?1l\x1b[?7h\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l');
+    if(message) {
+      await writeOutput(message);
+      usedRows+=await archiveScreen();
+    }
+    sessionViewportOffset=Math.min(usedRows,terminal.rows-1);
+    followingSession=true;
+    terminal.options.scrollOnUserInput=sessionViewportOffset===0;
+    followSession();
+  });
+};
+window.writeTerminal = data=>{ terminalOutput=terminalOutput.then(()=>writeOutput(Uint8Array.from(atob(data),c=>c.charCodeAt(0)))); };
+window.resetTerminal = ()=>{ terminalOutput=terminalOutput.then(()=>{sessionViewportOffset=0;followingSession=true;terminal.options.scrollOnUserInput=true;terminal.reset();}); };
 window.selectAllTerminal = ()=>terminal.selectAll();
 window.setTerminalViewport = (width,height)=>{
   const host=document.getElementById('terminal');

@@ -14,6 +14,7 @@ public static class ServiceCollectionExtensions
     {
         services.AddSingleton<ITransportService, TcpUdpTransportService>();
         services.AddSingleton<SerialPortService>();
+        services.AddSingleton<ISerialPortAccessRecovery, WindowsSerialPortAccessRecovery>();
         services.AddSingleton<ISerialPortService>(provider => new SharedSerialPortService(provider.GetRequiredService<SerialPortService>()));
         services.AddSingleton<IVirtualSerialMapper, ExternalVirtualSerialMapper>();
         services.AddSingleton<IHttpDiagnosticsParser, HttpDiagnosticsParser>();

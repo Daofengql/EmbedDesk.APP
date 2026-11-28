@@ -8,8 +8,8 @@
             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock Text="{Binding ProtocolLabel}" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" Margin="0,0,10,0" /><TextBlock Text="{Binding Endpoint}" Style="{StaticResource MutedText}" /></StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
-                    <Button Style="{StaticResource IconButton}" Command="{Binding ReconnectCommand}" ToolTip="重新连接"><TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" /></Button>
-                    <Button Style="{StaticResource IconButton}" Command="{Binding DisconnectCommand}" ToolTip="断开连接"><TextBlock Text="&#xE8D4;" Style="{StaticResource Icon}" /></Button>
+                    <Button Style="{StaticResource IconButton}" Command="{Binding ReconnectCommand}" ToolTip="重新连接当前标签" AutomationProperties.Name="重新连接"><TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" /></Button>
+                    <Button Style="{StaticResource IconButton}" Command="{Binding DisconnectCommand}" ToolTip="断开连接 / 取消连接" AutomationProperties.Name="断开连接"><Rectangle Width="12" Height="12" Fill="{StaticResource TextBrush}" RadiusX="1" RadiusY="1" /></Button>
                     <Button x:Name="PasteButton" Style="{StaticResource IconButton}" Click="Paste_Click" ToolTip="发送本地剪贴板文本到 VNC" IsEnabled="{Binding IsConnected}"><TextBlock Text="&#xE77F;" Style="{StaticResource Icon}" /></Button>
                     <Button Style="{StaticResource IconButton}" Click="Fullscreen_Click" ToolTip="切换全屏（本地 F11）"><TextBlock Text="&#xE740;" Style="{StaticResource Icon}" /></Button>
                 </StackPanel>

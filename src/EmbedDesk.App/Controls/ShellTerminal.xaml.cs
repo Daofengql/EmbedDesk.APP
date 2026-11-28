@@ -23,7 +23,7 @@ public partial class ShellTerminal : UserControl, IDisposable
     private TerminalBufferViewModel? _buffer;
     private LocalShellViewModel? _localShell;
     private RemoteWorkspaceViewModel? _remoteWorkspace;
-    private readonly Queue<byte[]> _pendingWrites = new();
+    private readonly Queue<TrafficEntryViewModel> _pendingWrites = new();
     private readonly DispatcherTimer _flushTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(16) };
     private int _writeOffset;
     private bool _writing, _resetPending;
@@ -225,7 +225,8 @@ public partial class ShellTerminal : UserControl, IDisposable
         // Reset and replay share one queue with live writes, preserving stream order.
         _pendingWrites.Clear(); _writeOffset = 0; _resetPending = true;
         if (_buffer is not null)
-            foreach (var entry in _buffer.Entries) if (entry.IsReceived) _pendingWrites.Enqueue(entry.Data);
+            foreach (var entry in _buffer.Entries)
+                if (entry.IsReceived) _pendingWrites.Enqueue(entry);
         return FlushWritesAsync();
     }
 
@@ -234,7 +235,8 @@ public partial class ShellTerminal : UserControl, IDisposable
         if (!_ready || _disposed) return;
         if (args.Action == NotifyCollectionChangedAction.Reset) { _ = ReplayAsync(); return; }
         if (args.NewItems is null) return;
-        foreach (TrafficEntryViewModel entry in args.NewItems) if (entry.IsReceived && entry.Data.Length > 0) _pendingWrites.Enqueue(entry.Data);
+        foreach (TrafficEntryViewModel entry in args.NewItems)
+            if (entry.IsReceived && (entry.StartsTerminalSession || entry.Data.Length > 0)) _pendingWrites.Enqueue(entry);
         if (!_writing && !_flushTimer.IsEnabled) _flushTimer.Start();
     }
 
@@ -253,9 +255,16 @@ public partial class ShellTerminal : UserControl, IDisposable
                     await ExecuteTerminalScriptAsync("window.resetTerminal()");
                     continue;
                 }
-                var count = 0;
-                while (count < 64 * 1024 && _pendingWrites.TryPeek(out var data))
+                if (_pendingWrites.TryPeek(out var next) && next.StartsTerminalSession)
                 {
+                    _pendingWrites.Dequeue();
+                    await ExecuteTerminalScriptAsync($"window.beginTerminalSession({JsonSerializer.Serialize(System.Text.Encoding.UTF8.GetString(next.Data))})");
+                    continue;
+                }
+                var count = 0;
+                while (count < 64 * 1024 && _pendingWrites.TryPeek(out var entry) && !entry.StartsTerminalSession)
+                {
+                    var data = entry.Data;
                     var copy = Math.Min(data.Length - _writeOffset, 64 * 1024 - count);
                     data.AsSpan(_writeOffset, copy).CopyTo(batch.AsSpan(count));
                     count += copy; _writeOffset += copy;

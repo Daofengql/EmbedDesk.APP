@@ -246,7 +246,7 @@ public partial class RemoteDebugWorkspace : UserControl
     private async void Profile_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (sender is ListBox list && ItemsControl.ContainerFromElement(list, e.OriginalSource as DependencyObject) is ListBoxItem { DataContext: RemoteConnectionProfile profile } && _viewModel is not null)
-            await _viewModel.OpenProfileInNewTabAsync(profile);
+            await _viewModel.OpenOrReconnectProfileAsync(profile);
     }
     private void KeyManager_Click(object sender, RoutedEventArgs e)
     {

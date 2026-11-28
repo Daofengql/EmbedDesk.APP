@@ -26,9 +26,17 @@ public sealed class LocalShellViewModel : ObservableObject, IAsyncDisposable, IR
     private string _customTitle = string.Empty;
     private bool _disposed;
     private readonly bool _hasExplicitDirectory;
+    private int _columns = 120;
+    private int _rows = 40;
 
     public LocalShellViewModel(int number = 1, string? workingDirectory = null, bool autoStart = true)
+        : this(number, workingDirectory, autoStart, null)
     {
+    }
+
+    internal LocalShellViewModel(int number, string? workingDirectory, bool autoStart, TerminalBufferViewModel? terminal)
+    {
+        Terminal = terminal ?? new();
         Number = Math.Max(1, number);
         _hasExplicitDirectory = workingDirectory is not null;
         InitialDirectory = workingDirectory is null ? Environment.CurrentDirectory
@@ -39,11 +47,11 @@ public sealed class LocalShellViewModel : ObservableObject, IAsyncDisposable, IR
             if (_customTitle.Length == 0) _customTitle = InitialDirectory;
         }
         if (autoStart) _ = StartAsync();
-        else Terminal.Add(DateTimeOffset.Now, true, Encoding.UTF8.GetBytes("标签已恢复，按 Enter 启动本地 Shell。\r\n"));
+        else if (terminal is null) Terminal.Add(DateTimeOffset.Now, true, Encoding.UTF8.GetBytes("标签已恢复，按 Enter 启动本地 Shell。\r\n"));
     }
     public int Number { get; }
     public string InitialDirectory { get; }
-    public TerminalBufferViewModel Terminal { get; } = new();
+    public TerminalBufferViewModel Terminal { get; }
     public bool IsRunning { get => _isRunning; private set => SetProperty(ref _isRunning, value); }
     public string ShellName { get => _shellName; private set => SetProperty(ref _shellName, value); }
     public bool IsFullscreen { get => _isFullscreen; set => SetProperty(ref _isFullscreen, value); }
@@ -81,7 +89,7 @@ public sealed class LocalShellViewModel : ObservableObject, IAsyncDisposable, IR
             var attributes = new SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf<SECURITY_ATTRIBUTES>(), bInheritHandle = true };
             if (!CreatePipe(out inputRead, out inputWrite, ref attributes, 0) || !CreatePipe(out outputRead, out outputWrite, ref attributes, 0)) ThrowWin32("CreatePipe");
             SetHandleInformation(inputWrite, HANDLE_FLAG_INHERIT, 0); SetHandleInformation(outputRead, HANDLE_FLAG_INHERIT, 0);
-            var result = CreatePseudoConsole(new COORD(120, 40), inputRead, outputWrite, 0, out _pseudoConsole);
+            var result = CreatePseudoConsole(new COORD((short)_columns, (short)_rows), inputRead, outputWrite, 0, out _pseudoConsole);
             if (result != 0) Marshal.ThrowExceptionForHR(result);
             InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref result);
             attributeList = Marshal.AllocHGlobal(result);
@@ -158,8 +166,10 @@ public sealed class LocalShellViewModel : ObservableObject, IAsyncDisposable, IR
         await _lifecycleGate.WaitAsync();
         try
         {
+            _columns = Math.Clamp(columns, 20, short.MaxValue);
+            _rows = Math.Clamp(rows, 5, short.MaxValue);
             if (_pseudoConsole != IntPtr.Zero)
-                ResizePseudoConsole(_pseudoConsole, new COORD((short)Math.Clamp(columns, 20, short.MaxValue), (short)Math.Clamp(rows, 5, short.MaxValue)));
+                ResizePseudoConsole(_pseudoConsole, new COORD((short)_columns, (short)_rows));
         }
         finally { _lifecycleGate.Release(); }
     }

@@ -7,12 +7,12 @@ using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Controls;
 using EmbedDesk.Core.Abstractions;
+using EmbedDesk.Core.Models;
 using EmbedDesk.Infrastructure.Networking;
 
 namespace EmbedDesk.App;
 
 public sealed record NetworkProbeSample(string Time, string Outcome, string Latency, string Detail);
-public sealed record TracerouteHop(int Hop, string Address, string HostName, string Latency, string Status);
 
 public partial class NetworkProbeToolWindow : Window, IDisposable
 {
@@ -24,13 +24,18 @@ public partial class NetworkProbeToolWindow : Window, IDisposable
     private int _pingInterfaceIndex;
     private bool _wasTrace;
     private readonly Action<NetworkProbePreferences>? _savePreferences;
+    private readonly IAppLogSink? _log;
 
     public NetworkProbeToolWindow(NetworkProbeToolMode mode = NetworkProbeToolMode.Icmp,
-        NetworkProbePreferences? preferences = null, Action<NetworkProbePreferences>? savePreferences = null)
+        NetworkProbePreferences? preferences = null, Action<NetworkProbePreferences>? savePreferences = null,
+        IAppLogSink? log = null, IpRouteInfoService? routeInfo = null)
     {
         _savePreferences = savePreferences;
+        _log = log;
+        _ipInfoService = routeInfo ?? new IpRouteInfoService();
         InitializeComponent();
         DataContext = this;
+        Hops.CollectionChanged += HopsChanged;
         FamilyBox.SelectedIndex = 0;
         PopulateInterfaces();
         if (preferences is not null)
@@ -126,7 +131,8 @@ public partial class NetworkProbeToolWindow : Window, IDisposable
         PacketSizeBox.IsEnabled = idle && ModeBox.SelectedIndex != 1;
         CountBox.IsEnabled = IntervalBox.IsEnabled = MaxHopsBox.IsEnabled = TimeoutBox.IsEnabled = ResolveNamesBox.IsEnabled = idle;
         PingOptions.Visibility = PingResults.Visibility = IsTrace ? Visibility.Collapsed : Visibility.Visible;
-        TraceOptions.Visibility = TraceResults.Visibility = IsTrace ? Visibility.Visible : Visibility.Collapsed;
+        TraceOptions.Visibility = TraceWorkspace.Visibility = IsTrace ? Visibility.Visible : Visibility.Collapsed;
+        UpdateRouteControls();
     }
 
     private async void Start_Click(object sender, RoutedEventArgs e)
@@ -163,9 +169,12 @@ public partial class NetworkProbeToolWindow : Window, IDisposable
         var local = (InterfaceBox.SelectedItem as NetworkInterfaceChoice)?.Address;
         using var lifetime = new CancellationTokenSource();
         _lifetime = lifetime;
+        CancelRouteLookup();
         UpdateControls();
         SummaryText.Text = "";
         StatusText.Text = $"正在{(trace ? "追踪" : "探测")} {host}…";
+        _log?.Add(trace ? "路由追踪" : "网络探测", $"开始 {ModeBox.Text}：{host}；地址族 {family}；" +
+            (trace ? $"最大 {maxHops} 跳，每跳超时 {timeout} ms，{packetSize} 字节，按系统路由" : $"端口 {port?.ToString() ?? "ICMP"}，{packetSize} 字节，次数 {count}，间隔 {interval} ms"));
         try
         {
             if (trace)
@@ -182,8 +191,13 @@ public partial class NetworkProbeToolWindow : Window, IDisposable
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { StatusText.Text = "已停止"; }
         catch (Exception ex) when (ex is SocketException or PingException or ArgumentException or TimeoutException)
-        { StatusText.Text = $"探测失败：{ex.Message}"; }
-        finally { _lifetime = null; UpdateControls(); }
+        { StatusText.Text = $"探测失败：{ex.Message}"; _log?.Add(trace ? "路由追踪" : "网络探测", StatusText.Text, TransportEventKind.Error); }
+        finally
+        {
+            _log?.Add(trace ? "路由追踪" : "网络探测", $"{host}：{StatusText.Text}；{SummaryText.Text}");
+            _lifetime = null;
+            if (!_closed) UpdateControls();
+        }
     }
 
     private void Stop_Click(object sender, RoutedEventArgs e) => _lifetime?.Cancel();
@@ -219,6 +233,7 @@ public partial class NetworkProbeToolWindow : Window, IDisposable
             destination.AddressFamily == AddressFamily.InterNetwork && destination.GetAddressBytes()[0] >= 224)
             throw new ArgumentException("请输入单播目标地址。");
         var names = new Dictionary<IPAddress, string>();
+        _log?.Add("路由追踪", $"{host} 解析为 {destination} ({destination.AddressFamily})");
         using var ping = new Ping();
         for (var hop = 1; hop <= maxHops; hop++)
         {
@@ -245,6 +260,7 @@ public partial class NetworkProbeToolWindow : Window, IDisposable
                 _ => reply.Status.ToString()
             };
             Hops.Add(new(hop, address?.ToString() ?? "*", name ?? "—", address is null ? "*" : $"{elapsed:0.0} ms", state));
+            _log?.Add("路由追踪", $"第 {hop} 跳：{address?.ToString() ?? "*"}；{name}；{(address is null ? "无 RTT" : $"{elapsed:0.0} ms")}；{state}");
             SummaryText.Text = $"已探测 {hop} 跳";
             if (reply.Status == IPStatus.Success) { StatusText.Text = $"已到达 {destination} · 共 {hop} 跳"; return; }
             if (reply.Status is not (IPStatus.TtlExpired or IPStatus.TimeExceeded or IPStatus.TimedOut))
@@ -257,6 +273,9 @@ public partial class NetworkProbeToolWindow : Window, IDisposable
     {
         _closed = true;
         _lifetime?.Cancel();
+        CancelRouteLookup();
+        Hops.CollectionChanged -= HopsChanged;
+        RouteMap.Dispose();
         GC.SuppressFinalize(this);
     }
 

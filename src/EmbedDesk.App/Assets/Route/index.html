@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>路由地图</title>
+  <link rel="stylesheet" href="route.css">
+  <script src="route.js" defer></script>
+</head>
+<body>
+  <svg id="map" viewBox="0 0 1000 500" role="img" aria-label="按追踪跳数连接的 IP 估算位置地图">
+    <g id="viewport"><g id="grid"></g><g id="land"></g><g id="lines"></g><g id="markers"></g></g>
+  </svg>
+  <div id="controls"><button id="plus" title="放大">＋</button><button id="minus" title="缩小">−</button><button id="fit">适配路径</button><button id="world">世界</button></div>
+  <div id="notice">正在加载离线底图…</div>
+  <div id="details" hidden></div>
+  <footer><span id="counts"></span><span>底图 Natural Earth · IP 信息 GeoJS · 位置与连线仅为估算</span></footer>
+</body>
+</html>

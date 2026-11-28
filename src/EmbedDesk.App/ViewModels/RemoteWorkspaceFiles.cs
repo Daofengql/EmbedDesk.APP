@@ -23,6 +23,7 @@ public sealed partial class RemoteWorkspaceViewModel
     private async Task OpenFileAsync(RemoteDirectoryEntryViewModel entry)
     {
         var session = _session;
+        var token = OperationToken;
         if (_disposed || session is null || !SupportsDirectoryManagement) return;
         if (entry.Size > PreviewSizeLimitBytes)
         {
@@ -40,10 +41,10 @@ public sealed partial class RemoteWorkspaceViewModel
             var cacheDirectory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "EmbedDesk", "previews");
             Directory.CreateDirectory(cacheDirectory);
             cachePath = System.IO.Path.Combine(cacheDirectory, Guid.NewGuid().ToString("N"));
-            await session.DownloadPreviewAsync(entry.FullPath, cachePath, PreviewSizeLimitBytes, _fileOperations.Token);
-            _fileOperations.Token.ThrowIfCancellationRequested();
+            await session.DownloadPreviewAsync(entry.FullPath, cachePath, PreviewSizeLimitBytes, token);
+            token.ThrowIfCancellationRequested();
             var document = await RemoteFileDocumentViewModel.LoadAsync(this, entry.FullPath, cachePath, SaveRemoteFileAsync);
-            if (_fileOperations.IsCancellationRequested) { document.Dispose(); return; }
+            if (token.IsCancellationRequested || !ReferenceEquals(session, _session)) { document.Dispose(); return; }
             _documents.Add(document);
             cachePath = null;
             DocumentOpened?.Invoke(this, document);
@@ -61,7 +62,7 @@ public sealed partial class RemoteWorkspaceViewModel
     private async Task SaveRemoteFileAsync(string localPath, string remotePath)
     {
         if (_session is null || !IsConnected) throw new IOException("连接已断开，请重新连接后保存。");
-        await _session.UploadFileAsync(localPath, remotePath, _fileOperations.Token);
+        await _session.UploadFileAsync(localPath, remotePath, OperationToken);
     }
 
     public void CloseDocument(RemoteFileDocumentViewModel document)

@@ -58,7 +58,7 @@ public partial class RemoteWorkspace : UserControl
     private void ToggleFullscreen_Click(object sender, RoutedEventArgs e)
     {
         if (_viewModel is null) return;
-        if (!_viewModel.IsWorkspaceReady && !_viewModel.IsTerminalFullscreen) return;
+        if (!_viewModel.IsTerminalAvailable && !_viewModel.IsTerminalFullscreen) return;
         _viewModel.IsTerminalFullscreen = !_viewModel.IsTerminalFullscreen;
     }
 
