@@ -48,7 +48,7 @@ public partial class NetworkToolsWorkspace : UserControl
             "LocalInfo" => new LocalInfoWindow(),
             "Hosts" => new HostsManagerWindow(settings is null ? AppDataPaths.SettingsDirectory : System.IO.Path.GetDirectoryName(settings.FilePath)!),
             "Stcp" when workspace is not null => new DeviceServicesWindow(workspace.Connections),
-            "LanFiles" => new LanFileShareWindow(),
+            "LanFiles" => new LanFileShareWindow(workspace?.LanFileService),
             "Downloads" => new DownloadManagerWindow(toolPreferences?.Downloads, settings is null ? null : new Action<DownloadToolPreferences>(settings.SaveDownloadToolPreferences), workspace?.DownloadManager),
             _ => throw new InvalidOperationException($"Unknown network tool: {tool}")
         };

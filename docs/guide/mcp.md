@@ -1,6 +1,6 @@
 # MCP 自动化接入
 
-EmbedDesk 可以在本机开启 MCP 服务，让支持 Streamable HTTP 的 AI Agent 通过结构化工具操作串口、TCP/UDP、SSH 终端、远程文件、S3 对象、下载管理器、VNC 桌面、iperf3、连接中心和网络设备，减少直接拼接 PowerShell 命令造成的参数、会话和资源错误。
+EmbedDesk 可以在本机开启 MCP 服务，让支持 Streamable HTTP 的 AI Agent 通过结构化工具操作串口、TCP/UDP、SSH 终端、远程文件、S3 对象、下载管理器、局域网文件、PID、摄像头、VNC 桌面、iperf3、连接中心和网络设备，减少直接拼接 PowerShell 命令造成的参数、会话和资源错误。
 
 MCP 默认关闭。应用运行在管理员权限下，开启前应确认目标 Agent、已启用的能力组和可访问的调试资源。
 
@@ -8,7 +8,7 @@ MCP 默认关闭。应用运行在管理员权限下，开启前应确认目标 
 
 1. 打开「设置」→「AI / MCP」。
 2. 勾选「启用本机 MCP 服务」，确认端口，默认 `38471`。
-3. 按需启用串口写入、网络写入、连接中心控制、终端输入、远程命令、远程文件、S3、下载管理、VNC、iperf3、内网发现、本机信息和主动探测。未勾选的能力不会出现在 `tools/list` 中，服务器也会再次校验。
+3. 按需启用串口写入、网络写入、连接中心控制、终端输入、远程命令、远程文件、S3、下载管理、局域网文件、PID、摄像头、VNC、iperf3、内网发现、本机信息和主动探测。未勾选的能力不会出现在 `tools/list` 中，服务器也会再次校验。
 4. 点击「立即应用」或保存设置。
 5. 点击「复制客户端配置」，粘贴到支持 Streamable HTTP 的 MCP 客户端。
 
@@ -60,15 +60,19 @@ MCP 只接受回环 Host 和回环来源，不通过连接中心中继或局域�
 | 状态 | `app_status`、`session_list`、`device_status` |
 | 连接中心 | `device_start`、`device_stop`、`device_approve`、`device_disconnect` |
 | 串口 | `serial_list_ports`、`serial_open`、`serial_read`、`serial_write`、`serial_set_control_lines`、`serial_close` |
-| TCP / UDP / MQTT | `transport_open`、`transport_read`、`transport_write`、`transport_close` |
+| TCP / UDP | `transport_open`、`transport_read`、`transport_write`、`transport_close` |
+| MQTT | `mqtt_open`、`mqtt_subscriptions`、`mqtt_subscribe`、`mqtt_unsubscribe`、`mqtt_publish`；读写仍使用 `transport_read` / `transport_close` |
 | SSH / Telnet 终端 | `terminal_profiles`、`terminal_open`、`terminal_read`、`terminal_write`、`terminal_resize`、`terminal_close` |
 | SSH 非交互命令 | `remote_exec` |
-| SSH 文件只读 | `remote_fs_list`、`remote_fs_read_text` |
-| SSH 文件写入 | `remote_fs_write_text`、`remote_fs_mkdir` |
+| SSH 文件只读 | `remote_fs_list`、`remote_fs_read_text`、`remote_fs_download_start`、`remote_fs_task_status`、`remote_fs_task_cancel` |
+| SSH 文件写入 | `remote_fs_write_text`、`remote_fs_mkdir`、`remote_fs_upload_start` |
 | VNC 桌面 | `desktop_profiles`、`desktop_open`、`desktop_screenshot`、`desktop_pointer`、`desktop_click`、`desktop_key`、`desktop_hotkey`、`desktop_text`、`desktop_close` |
 | iperf3 | `iperf3_run`、`iperf3_server_start`、`iperf3_server_status`、`iperf3_server_stop` |
 | S3 对象存储 | `s3_profiles`、`s3_list_buckets`、`s3_list_objects`、`s3_download_start`、`s3_upload_start`、`s3_task_status`、`s3_task_cancel` |
 | 下载管理器 | `download_add`、`download_list`、`download_pause`、`download_resume`、`download_cancel`、`download_clear_finished` |
+| 局域网文件 | `lan_files_start_server`、`lan_files_stop_server`、`lan_files_status`、`lan_files_discover`、`lan_files_list`、`lan_files_upload_start`、`lan_files_download_start`、`lan_files_task_status`、`lan_files_task_cancel` |
+| PID 调试 | `pid_open`、`pid_snapshot`、`pid_set_parameters`、`pid_set_target`、`pid_set_period`、`pid_control`、`pid_clear_samples`、`pid_export_csv`、`pid_close` |
+| 摄像头调试 | `camera_open`、`camera_status`、`camera_capture`、`camera_register_read`、`camera_register_write`、`camera_close` |
 | 网络发现与本机信息 | `net_list_local_ranges`、`net_discover_local`、`net_detect_nat`、`net_discover_upnp`、`system_info` |
 | 网络诊断 | `probe_ping`、`probe_tcp_ports`、`probe_trace`、`probe_dns`、`probe_tls` |
 | 高权限（默认关闭） | `serial_force_open`、`device_service_set`、`device_service_delete`、`device_virtual_serial_pairs`、`mapping_list`、`mapping_set`、`mapping_delete`、`hosts_status`、`hosts_apply`、`hosts_remove`、`s3_delete`、`remote_fs_delete`、`remote_fs_rename`、`media_list`、`media_write_image`、`media_format_fat32` |
@@ -93,6 +97,11 @@ MCP 创建的串口和网络会话会出现在对应调试助手标签中，用�
 `download_add` 将 HTTP/HTTPS 下载加入应用级下载管理器，并返回每条任务的任务 ID。MCP 创建任务时会显示同一个下载窗口；窗口关闭后，只要应用仍在运行，下载继续执行。
 
 `download_list` 返回真实下载进度、速度、状态、模式和最终目标路径。`download_pause`、`download_resume` 和 `download_cancel` 直接操作共享管理器；取消会删除该任务的临时分段文件。相同 `request_id` 的重复 `download_add` 返回第一次创建的任务，不会重复下载。
+## 局域网文件与调试助手
+
+局域网文件工具复用同一个应用级文件服务。`lan_files_start_server` 暴露用户指定目录，返回本次访问码与监听地址；`lan_files_stop_server` 释放服务。`lan_files_discover` 使用 UDP 发现，`lan_files_list` 浏览远端共享目录。上传和下载返回 `task_id`，通过 `lan_files_task_status` 轮询，通过 `lan_files_task_cancel` 取消；取消后断点数据保留，可再次选择同一路径继续。文件和访问码不加密，只用于可信局域网。
+
+PID 与摄像头工具直接控制可见的「调试助手」标签，而不是创建隐藏连接。`pid_open` 和 `camera_open` 支持串口、TCP 客户端、TCP 服务端和固定目标 UDP，复用现有调试连接面板。PID 返回五通道结构化目标、实际值、P/I/D、周期和采样数，并支持参数下发、目标值、周期、启动/停止/复位、清空和 CSV 导出。摄像头返回检测到的格式、帧/错误/字节计数，`camera_capture` 返回原生 PNG，寄存器读写等待开发板确认或超时。
 ## 能力取舍
 
 MCP 只承载需要访问真实资源、维持会话、占用设备、修改系统状态或执行特殊操作的能力。CIDR、HEX/Base64 转换、CRC 等模型可以直接完成且不接触外部资源的纯计算，不进入 MCP 工具目录，避免占用工具位和制造额外调用失败面。
@@ -122,10 +131,15 @@ iperf3 使用独立授权：`iperf3_run` 完成一次受控 TCP/UDP 客户端测
 }
 ```
 
-返回的每个分块包含 `sequence`、`timestamp`、`direction`（`rx` / `tx`），以及 Base64 与 UTF-8 文本表示。`next_sequence` 是下一次读取的游标。
+返回的每个分块包含 `sequence`、`timestamp`、`direction`（`rx` / `tx`）、可用的 `remoteEndpoint`，以及 Base64 与 UTF-8 文本表示。MQTT 消息的 `remoteEndpoint` 是实际主题。`next_sequence` 是下一次读取的游标。
 
 当客户端游标早于服务端保留窗口时，结果会设置 `truncated=true`，并返回新的 `buffer_start_sequence`。客户端不能把截断结果当作完整历史。
 
+## MQTT 完整配置
+
+`mqtt_open` 使用专门会话而不是简化的 `transport_open`。它支持多主题订阅、独立发布主题、QoS 0/1/2、retain、clean session、Keep Alive、MQTT 3.1.1/5.0、用户名密码、TLS CA、客户端证书，以及遗嘱主题、载荷、QoS 和 retain。凭据只在当前运行中传递，不写入普通设置。
+
+`mqtt_subscribe` / `mqtt_unsubscribe` 可在连接后动态调整主题；`mqtt_subscriptions` 返回当前主题和 QoS。接收到的每个 MQTT 消息都在 `transport_read` 分块中保留真实主题。`mqtt_publish` 支持显式主题、QoS 和 retain，`request_id` 防止自动重试造成重复发布。
 ## SSH 双向流
 
 `terminal_open` 接受已保存的 SSH / Telnet 配置名；传入 `profile_name="local"` 可打开本地 Shell。SSH 是流式双向连接，EmbedDesk 不把一次交互建模成“一次命令调用”。打开终端后：
@@ -156,6 +170,11 @@ terminal_read(session_id=ssh-session-…, after_sequence=42, wait_ms=2000)
 
 `remote_fs_mkdir` 可创建单个目录，已存在的目录按成功返回；目标若是文件则返回 `REMOTE_PATH_CONFLICT`。远程删除和重命名仅在独立高权限模式中通过 `remote_fs_delete` / `remote_fs_rename` 开放；权限修改仍未开放。
 
+## SSH 大文件任务
+
+超过文本写入上限的文件使用 `remote_fs_upload_start` / `remote_fs_download_start`，返回 `task_id`。`remote_fs_task_status` 读取方向、进度、字节数、总长度和终态；`remote_fs_task_cancel` 取消任务。上传默认拒绝已存在的远端路径，下载默认拒绝覆盖本地文件，只有 `overwrite=true` 才允许替换。
+
+下载先写目标目录下的临时文件，完成后再发布为最终文件名，失败或取消不会把半成品当作成功文件。SSH.NET 上传/下载进度直接来自传输层。相同 `request_id` 的重试返回第一次任务，不会因为目标文件此时已存在而重复传输。
 ## 写入幂等
 
 串口、网络、终端和远程文件写入可传入 `request_id`。相同会话和相同 `request_id` 的重复调用返回第一次结果并设置 `replayed=true`，不会再次发送实际字节。没有 `request_id` 时服务器无法判断客户端超时后的重试是否重复，调用方应自行避免自动重发。

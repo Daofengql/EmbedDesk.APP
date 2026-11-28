@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using EmbedDesk.Core.Abstractions;
@@ -187,6 +188,28 @@ public partial class DebugToolConnectionPanel : UserControl
         }
     }
 
+    internal async Task StartForAutomationAsync(DebugToolEndpoint endpoint)
+    {
+        if (_serial is null) throw new InvalidOperationException("调试串口服务不可用。");
+        if (IsActive) throw new InvalidOperationException("调试连接已经启动。");
+        ApplyEndpoint(endpoint);
+        Starting?.Invoke();
+        _connection = new DebugToolConnection(_serial);
+        _cancel = new CancellationTokenSource();
+        SettingsPanel.IsEnabled = ConnectButton.IsEnabled = false;
+        StopButton.IsEnabled = true;
+        SetStatus("连接中");
+        _run = RunAsync(_connection, endpoint, _cancel);
+        for (var attempt = 0; attempt < 200; attempt++)
+        {
+            await Task.Delay(50);
+            if (Status.Contains("已连接", StringComparison.Ordinal) || Status.Contains("监听中", StringComparison.Ordinal)) return;
+            if (Status.Contains("失败", StringComparison.Ordinal) || Status.Contains("已断开", StringComparison.Ordinal) || !IsActive)
+                throw new IOException(StateText.Text.Length > 0 ? StateText.Text : "调试连接失败。");
+        }
+        await StopAsync();
+        throw new TimeoutException("调试连接在 10 秒内未就绪。");
+    }
     public async Task StopAsync()
     {
         _cancel?.Cancel();

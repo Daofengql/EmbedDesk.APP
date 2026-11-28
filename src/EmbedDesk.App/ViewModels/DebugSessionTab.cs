@@ -11,6 +11,7 @@ public sealed class DebugSessionTab : ObservableObject
     internal DebugSessionTab(string kind, string name, object owner, FrameworkElement content)
     { _kind = kind; _name = name; Owner = owner; Content = content; }
     public string Kind { get => _kind; internal set { if (SetProperty(ref _kind, value)) OnPropertyChanged(nameof(Title)); } }
+    internal string AutomationId { get; } = Guid.NewGuid().ToString("N");
     public object Owner { get; }
     public FrameworkElement Content { get; }
     public string Title => $"{Kind} · {Name}";

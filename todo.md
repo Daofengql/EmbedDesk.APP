@@ -2,7 +2,7 @@
 
 > 分析日期：2026-11-28  
 > 基线提交：`8606bf8 chore: checkpoint current working tree`  
-> 当前阶段：MCP 已覆盖本地会话、VNC、iperf3、连接中心、S3 与下载任务；按“特殊操作优先”原则继续扩展到局域网文件、调试助手和其余真实资源能力
+> 当前阶段：MCP 已覆盖本地会话、VNC、iperf3、连接中心、S3、下载、局域网文件、PID/摄像头、SSH 大文件和完整 MQTT；下一阶段补齐远程连接配置、日志/配置传输、录制回放和二进制编辑
 
 ## 实施完成情况（2026-11-29）
 
@@ -27,10 +27,15 @@
 - [x] 新增共享服务与串口映射能力：`device_service_set`、`device_service_delete`、`device_virtual_serial_pairs`，并将 com0com 串口映射接入 `mapping_set`；这些操作同时要求连接中心控制和高权限模式。
 - [x] 新增内网发现、NAT、UPnP 发现和本机系统信息：`net_list_local_ranges`、`net_discover_local`、`net_detect_nat`、`net_discover_upnp`、`system_info`。
 - [x] 明确纯计算类能力不进入 MCP：CIDR、HEX/Base64、CRC 等由模型直接完成，避免占用工具位。
-- [ ] PID / 摄像头结构化工具。
+- [x] PID 与摄像头已接入 MCP：可见调试标签、结构化 PID 采样/参数控制/CSV、摄像头状态/PNG 帧/寄存器读写。
 - [x] S3 已接入 MCP：配置/桶/对象列表、任务化上传与下载、状态轮询、取消和受高权限控制的删除；凭据不从 MCP 参数传入。
 - [x] 下载管理器已接入 MCP：应用级共享任务、可见下载窗口、添加/列表/暂停/继续/取消/清理及 `request_id` 重放。
-- [ ] 局域网文件和 SSH 大文件传输任务化。
+- [x] 局域网文件已接入 MCP：共享服务、UDP 发现、目录浏览和可续传任务化上传/下载。
+- [x] SSH 大文件传输已任务化：进度、取消、`request_id` 复用，以及下载临时文件原子发布。
+- [x] MQTT 完整配置已接入 MCP：多主题、独立发布主题、QoS、retain、clean session、Keep Alive、MQTT 4/5、TLS CA/客户端证书、遗嘱消息和逐消息主题。
+- [ ] 远程连接配置、SSH 密钥和隧道管理。
+- [ ] 运行日志与配置导入/导出 MCP 工具。
+- [ ] `.edbgtrace` 录制回放和二进制编辑器 MCP 控制。
 - [ ] 响应体上限、超时/取消和 UI 并发交错专项测试。
 
 ## 1. 总体结论

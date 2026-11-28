@@ -8,8 +8,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
 using System.Windows.Threading;
+using EmbedDesk.App.Controls;
 using EmbedDesk.App.RemoteDesktop;
 using EmbedDesk.App.ViewModels;
+using EmbedDesk.Infrastructure.Diagnostics;
 using EmbedDesk.Core.Abstractions;
 using EmbedDesk.Core.Models;
 using EmbedDesk.Infrastructure.Connections;
@@ -33,7 +35,9 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     private readonly ConcurrentDictionary<string, McpWriteResult> _completedWrites = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Lazy<Task<McpWriteResult>>> _pendingWrites = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> _completedWriteOrder = new();
-    private readonly ConcurrentDictionary<string, McpRemoteFileWriteResult> _completedFileWrites = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, McpRemoteFileWriteResult> _completedFileWrites = new(StringComparer.Ordinal);    private readonly ConcurrentDictionary<string, McpMqttPublishResult> _completedMqttPublishes = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Lazy<Task<McpMqttPublishResult>>> _pendingMqttPublishes = new(StringComparer.Ordinal);
+    private readonly ConcurrentQueue<string> _completedMqttPublishOrder = new();
     private readonly ConcurrentDictionary<string, Lazy<Task<McpRemoteFileWriteResult>>> _pendingFileWrites = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> _completedFileWriteOrder = new();
     private readonly ConcurrentDictionary<string, object> _completedHighRisk = new(StringComparer.Ordinal);
@@ -47,7 +51,13 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     private readonly ConcurrentQueue<string> _s3TaskOrder = new();
     private readonly object _s3StartSync = new();    private readonly ConcurrentDictionary<string, Guid[]> _downloadRequests = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> _downloadRequestOrder = new();
-    private readonly object _downloadStartSync = new();
+    private readonly object _downloadStartSync = new();    private readonly ConcurrentDictionary<string, LanFileTaskEntry> _lanFileTasks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _lanTaskRequests = new(StringComparer.Ordinal);
+    private readonly ConcurrentQueue<string> _lanTaskOrder = new();
+    private readonly object _lanTaskStartSync = new();    private readonly ConcurrentDictionary<string, DebugAutomationSession> _debugSessions = new(StringComparer.Ordinal);    private readonly ConcurrentDictionary<string, RemoteFileTaskEntry> _remoteFileTasks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _remoteFileTaskRequests = new(StringComparer.Ordinal);
+    private readonly ConcurrentQueue<string> _remoteFileTaskOrder = new();
+    private readonly object _remoteFileTaskStartSync = new();
     private readonly HostsFileService _hosts;
     private readonly string _settingsDirectory;
     private bool _disposed;
@@ -67,14 +77,15 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         var sessions = CollectTrackedSessions();
         var desktopCount = _model.RemoteDebug?.DesktopSessions.Count(session => !session.IsDisposed) ?? 0;
         var iperfCount = _iperfServers.Count;
+        var debugCount = RefreshDebugSessionsOnUi().Count;
         return new McpAppStatus(
             true,
             typeof(WpfMcpAutomationHost).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
             $"http://127.0.0.1:{_settings.Port}/mcp",
-            sessions.Count + desktopCount + iperfCount,
+            sessions.Count + desktopCount + iperfCount + debugCount,
             new McpCapabilitySummary(true, _settings.AllowSerialWrites, true, _settings.AllowTransportWrites, _settings.AllowDeviceControl,
                 true, _settings.AllowTerminalWrites, _settings.AllowRemoteExec, _settings.AllowActiveProbes, _settings.AllowRemoteFiles,
-                _settings.AllowRemoteFileWrites, _settings.AllowHighRiskOperations, _settings.AllowDesktopScreenshots, _settings.AllowDesktopInput, _settings.AllowIperf3, _settings.AllowNetworkDiscovery, _settings.AllowSystemInfo, _settings.AllowS3, _settings.AllowDownloads),
+                _settings.AllowRemoteFileWrites, _settings.AllowHighRiskOperations, _settings.AllowDesktopScreenshots, _settings.AllowDesktopInput, _settings.AllowIperf3, _settings.AllowNetworkDiscovery, _settings.AllowSystemInfo, _settings.AllowS3, _settings.AllowDownloads, _settings.AllowLanFiles, _settings.AllowPidTools, _settings.AllowCameraTools),
             _settings.AllowHighRiskOperations
                 ? "Loopback-only, bearer-token protected. High-risk tools can bypass native confirmation for explicitly scoped operations."
                 : "Loopback-only, bearer-token protected. Destructive device and media operations require high-risk mode.");
@@ -85,10 +96,515 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         var sessions = CollectTrackedSessions().Select(session => session.ToInfo()).ToList();
         if (_model.RemoteDebug is { } remote)
             sessions.AddRange(remote.DesktopSessions.Where(session => !session.IsDisposed).Select(ToDesktopSessionInfo));
-        sessions.AddRange(_iperfServers.Values.Select(handle => handle.ToSessionInfo()));
+        sessions.AddRange(_iperfServers.Values.Select(handle => handle.ToSessionInfo()));        sessions.AddRange(RefreshDebugSessionsOnUi().Select(session =>
+        {
+            var info = ToDebugSessionInfo(session);
+            return new McpSessionInfo(info.SessionId, info.Kind, info.State, info.Title, info.Endpoint, 0, true,
+                info.Kind == "pid" ? _settings.AllowPidTools : _settings.AllowCameraTools);
+        }));
         return sessions.OrderBy(session => session.SessionId, StringComparer.Ordinal).ToArray();
     });
 
+    public Task<McpDebugSessionInfo> OpenPidAsync(string transport, string host, int port, string portName,
+        int baudRate, int dataBits, string parity, string stopBits, string flowControl, string name,
+        CancellationToken cancellationToken = default)
+    {
+        RequirePidTools();
+        var endpoint = BuildDebugEndpoint(transport, host, port, portName, baudRate, dataBits, parity, stopBits, flowControl);
+        return OnUiAsync(async () =>
+        {
+            var workspace = _model.DebugAssistant ?? throw new McpException("DEBUG_WORKSPACE_UNAVAILABLE: The debug assistant is not mounted.");
+            var tab = await workspace.OpenPidForAutomationAsync(endpoint,
+                string.IsNullOrWhiteSpace(name) ? "Agent PID" : name.Trim(), cancellationToken);
+            var session = TrackDebugSession("pid", tab);
+            return ToDebugSessionInfo(session);
+        });
+    }
+
+    public Task<McpPidSnapshot> GetPidSnapshotAsync(string sessionId, CancellationToken cancellationToken = default)
+    {
+        RequirePidTools();
+        return OnUiAsync(() => FindPid(sessionId).PidView.SnapshotAutomation(sessionId));
+    }
+
+    public Task<McpDebugCommandResult> SetPidParametersAsync(string sessionId, int channel,
+        float p, float i, float d, CancellationToken cancellationToken = default)
+    {
+        RequirePidTools();
+        return OnUiAsync(() => FindPid(sessionId).PidView.SetAutomationParametersAsync(sessionId, channel, p, i, d));
+    }
+
+    public Task<McpDebugCommandResult> SetPidTargetAsync(string sessionId, int channel, int target,
+        CancellationToken cancellationToken = default)
+    {
+        RequirePidTools();
+        return OnUiAsync(() => FindPid(sessionId).PidView.SetAutomationTargetAsync(sessionId, channel, target));
+    }
+
+    public Task<McpDebugCommandResult> SetPidPeriodAsync(string sessionId, int channel, uint period,
+        CancellationToken cancellationToken = default)
+    {
+        RequirePidTools();
+        return OnUiAsync(() => FindPid(sessionId).PidView.SetAutomationPeriodAsync(sessionId, channel, period));
+    }
+
+    public Task<McpDebugCommandResult> ControlPidAsync(string sessionId, int channel, string action,
+        CancellationToken cancellationToken = default)
+    {
+        RequirePidTools();
+        return OnUiAsync(() => FindPid(sessionId).PidView.ControlAutomationAsync(sessionId, channel, action));
+    }
+
+    public Task<McpDebugCommandResult> ClearPidSamplesAsync(string sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        RequirePidTools();
+        return OnUiAsync(() => FindPid(sessionId).PidView.ClearAutomation(sessionId));
+    }
+
+    public Task<McpDebugCommandResult> ExportPidCsvAsync(string sessionId, string path, bool includeFiltered,
+        CancellationToken cancellationToken = default)
+    {
+        RequirePidTools();
+        if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("path is required.");
+        var fullPath = Path.GetFullPath(path.Trim());
+        var parent = Path.GetDirectoryName(fullPath);
+        if (string.IsNullOrWhiteSpace(parent) || !Directory.Exists(parent))
+            throw new McpException("PID_EXPORT_DIRECTORY_NOT_FOUND: The CSV destination directory does not exist.");
+        return OnUiAsync(async () =>
+        {
+            var pid = FindPid(sessionId);
+            await pid.PidView.ExportCsvAsync(fullPath, includeFiltered, cancellationToken);
+            return new McpDebugCommandResult(sessionId, "export_csv", true, fullPath);
+        });
+    }
+
+    public Task ClosePidAsync(string sessionId, CancellationToken cancellationToken = default)
+    {
+        RequirePidTools();
+        return OnUiTaskAsync(async () =>
+        {
+            var pid = FindPid(sessionId);
+            await CloseDebugSessionAsync(pid);
+        });
+    }
+
+    public Task<McpDebugSessionInfo> OpenCameraAsync(string transport, string host, int port, string portName,
+        int baudRate, int dataBits, string parity, string stopBits, string flowControl, string name,
+        CancellationToken cancellationToken = default)
+    {
+        RequireCameraTools();
+        var endpoint = BuildDebugEndpoint(transport, host, port, portName, baudRate, dataBits, parity, stopBits, flowControl);
+        return OnUiAsync(async () =>
+        {
+            var workspace = _model.DebugAssistant ?? throw new McpException("DEBUG_WORKSPACE_UNAVAILABLE: The debug assistant is not mounted.");
+            var tab = await workspace.OpenCameraForAutomationAsync(endpoint,
+                string.IsNullOrWhiteSpace(name) ? "Agent Camera" : name.Trim(), cancellationToken);
+            var session = TrackDebugSession("camera", tab);
+            return ToDebugSessionInfo(session);
+        });
+    }
+
+    public Task<McpCameraStatus> GetCameraStatusAsync(string sessionId, CancellationToken cancellationToken = default)
+    {
+        RequireCameraTools();
+        return OnUiAsync(() => FindCamera(sessionId).CameraView.SnapshotAutomation(sessionId));
+    }
+
+    public Task<McpCameraFrame> CaptureCameraFrameAsync(string sessionId, int device, int waitMs,
+        CancellationToken cancellationToken = default)
+    {
+        RequireCameraTools();
+        return OnUiAsync(() => FindCamera(sessionId).CameraView.CaptureAutomationAsync(sessionId, device, waitMs, cancellationToken));
+    }
+
+    public Task<McpDebugRegisterResult> ReadCameraRegisterAsync(string sessionId, int device, uint address,
+        int addressWidth, int valueWidth, CancellationToken cancellationToken = default)
+    {
+        RequireCameraTools();
+        return OnUiAsync(() => FindCamera(sessionId).CameraView.RegisterAutomationAsync(sessionId, device, true,
+            address, 0, addressWidth, valueWidth, cancellationToken));
+    }
+
+    public Task<McpDebugRegisterResult> WriteCameraRegisterAsync(string sessionId, int device, uint address,
+        uint value, int addressWidth, int valueWidth, CancellationToken cancellationToken = default)
+    {
+        RequireCameraTools();
+        return OnUiAsync(() => FindCamera(sessionId).CameraView.RegisterAutomationAsync(sessionId, device, false,
+            address, value, addressWidth, valueWidth, cancellationToken));
+    }
+
+    public Task CloseCameraAsync(string sessionId, CancellationToken cancellationToken = default)
+    {
+        RequireCameraTools();
+        return OnUiTaskAsync(async () =>
+        {
+            var camera = FindCamera(sessionId);
+            await CloseDebugSessionAsync(camera);
+        });
+    }
+
+    private DebugAutomationSession TrackDebugSession(string kind, DebugSessionTab tab)
+    {
+        var session = new DebugAutomationSession(kind + "-" + tab.AutomationId, kind, tab);
+        _debugSessions[session.SessionId] = session;
+        return session;
+    }
+
+    private List<DebugAutomationSession> RefreshDebugSessionsOnUi()
+    {
+        if (_model.DebugAssistant is not { } workspace) return [];
+        var live = new Dictionary<string, DebugAutomationSession>(StringComparer.Ordinal);
+        foreach (var tab in workspace.Tabs.Where(tab => !tab.IsClosing))
+        {
+            string? kind = tab.Owner switch { PidDebugView => "pid", CameraDebugView => "camera", _ => null };
+            if (kind is null) continue;
+            var session = new DebugAutomationSession(kind + "-" + tab.AutomationId, kind, tab);
+            live[session.SessionId] = session;
+        }
+        foreach (var stale in _debugSessions.Keys.Where(id => !live.ContainsKey(id)).ToArray()) _debugSessions.TryRemove(stale, out _);
+        foreach (var pair in live) _debugSessions[pair.Key] = pair.Value;
+        return live.Values.ToList();
+    }
+
+    private DebugAutomationSession FindPid(string sessionId)
+    {
+        _ = RefreshDebugSessionsOnUi();
+        if (!_debugSessions.TryGetValue(sessionId, out var session) || session.Kind != "pid")
+            throw new McpException("SESSION_CLOSED: The PID tab no longer exists.");
+        return session;
+    }
+
+    private DebugAutomationSession FindCamera(string sessionId)
+    {
+        _ = RefreshDebugSessionsOnUi();
+        if (!_debugSessions.TryGetValue(sessionId, out var session) || session.Kind != "camera")
+            throw new McpException("SESSION_CLOSED: The camera tab no longer exists.");
+        return session;
+    }
+
+    private async Task CloseDebugSessionAsync(DebugAutomationSession session)
+    {
+        if (_model.DebugAssistant is not { } workspace) return;
+        await workspace.CloseAutomationSessionAsync(session.Tab);
+        _debugSessions.TryRemove(session.SessionId, out _);
+    }
+
+    private static McpDebugSessionInfo ToDebugSessionInfo(DebugAutomationSession session)
+    {
+        var transport = session.Tab.Owner switch
+        {
+            PidDebugView pid => pid.ConnectionPanel.CaptureEndpoint(),
+            CameraDebugView camera => camera.ConnectionPanel.CaptureEndpoint(),
+            _ => null
+        };
+        var endpoint = transport?.Transport == DebugToolTransport.Serial
+            ? transport.Serial?.PortName ?? "serial"
+            : transport is null ? string.Empty : $"{transport.Host}:{transport.Port}";
+        return new McpDebugSessionInfo(session.SessionId, session.Kind, session.Tab.Status, session.Tab.Title,
+            transport?.Transport.ToString().ToLowerInvariant() ?? string.Empty, endpoint);
+    }
+
+    private static DebugToolEndpoint BuildDebugEndpoint(string transport, string host, int port,
+        string portName, int baudRate, int dataBits, string parity, string stopBits, string flowControl)
+    {
+        var type = (transport ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "serial" => DebugToolTransport.Serial,
+            "tcp" or "tcp-client" or "tcpclient" => DebugToolTransport.TcpClient,
+            "tcp-server" or "tcpserver" => DebugToolTransport.TcpServer,
+            "udp" or "udp-target" or "udptarget" => DebugToolTransport.UdpTarget,
+            _ => throw new ArgumentException("transport must be serial, tcp-client, tcp-server or udp-target.")
+        };
+        if (type == DebugToolTransport.Serial)
+        {
+            if (string.IsNullOrWhiteSpace(portName)) throw new ArgumentException("port_name is required for serial debug tools.");
+            if (baudRate is < 50 or > 4_000_000 || dataBits is < 5 or > 8)
+                throw new ArgumentOutOfRangeException(nameof(baudRate), "Invalid serial parameters.");
+            return new(type, string.Empty, 0, new SerialPortSettings
+            {
+                PortName = portName.Trim(), BaudRate = baudRate, DataBits = dataBits,
+                Parity = ParseParity(parity), StopBits = ParseStopBits(stopBits), Handshake = ParseFlowControl(flowControl)
+            });
+        }
+        if (string.IsNullOrWhiteSpace(host)) throw new ArgumentException("host is required for network debug tools.");
+        if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
+        return new(type, host.Trim(), port);
+    }
+
+    private void RequirePidTools()
+    {
+        if (!_settings.AllowPidTools)
+            throw new McpException("PID_DISABLED: Enable PID debug tools in EmbedDesk MCP settings before using this tool.");
+    }
+
+    private void RequireCameraTools()
+    {
+        if (!_settings.AllowCameraTools)
+            throw new McpException("CAMERA_DISABLED: Enable camera debug tools in EmbedDesk MCP settings before using this tool.");
+    }
+    public async Task<McpLanServerInfo> StartLanFileServerAsync(string root, string name, int port,
+        CancellationToken cancellationToken = default)
+    {
+        RequireLanFiles();
+        RequireHighRisk();
+        if (string.IsNullOrWhiteSpace(root)) throw new ArgumentException("root is required.");
+        name = (name ?? string.Empty).Trim();
+        if (name.Length is 0 or > 64) throw new ArgumentException("name must be 1-64 characters.");
+        await _model.LanFileService.StartServerAsync(Path.GetFullPath(root.Trim()), name, port, cancellationToken);
+        await OnUiAsync(ShowLanFileWindowOnUi);
+        return ToLanServerInfo();
+    }
+
+    public async Task<McpLanServerInfo> StopLanFileServerAsync(CancellationToken cancellationToken = default)
+    {
+        RequireLanFiles();
+        await _model.LanFileService.StopServerAsync();
+        return ToLanServerInfo();
+    }
+
+    public Task<McpLanServerInfo> GetLanFileServerStatusAsync(CancellationToken cancellationToken = default)
+    {
+        RequireLanFiles();
+        return Task.FromResult(ToLanServerInfo());
+    }
+
+    public async Task<IReadOnlyList<McpLanServerDiscovery>> DiscoverLanFileServersAsync(int timeoutMs,
+        CancellationToken cancellationToken = default)
+    {
+        RequireLanFiles();
+        var timeout = TimeSpan.FromMilliseconds(Math.Clamp(timeoutMs, 500, 30000));
+        var servers = await _model.LanFileService.DiscoverAsync(timeout, cancellationToken);
+        return servers.Select(server => new McpLanServerDiscovery(server.Name, server.Address, server.Port, server.Endpoint)).ToArray();
+    }
+
+    public async Task<IReadOnlyList<McpLanFileEntry>> ListLanFilesAsync(string address, string accessCode,
+        string relativePath, CancellationToken cancellationToken = default)
+    {
+        RequireLanFiles();
+        address = NormalizeLanAddress(address);
+        accessCode = RequireLanAccessCode(accessCode);
+        relativePath ??= string.Empty;
+        var entries = await _model.LanFileService.ListRemoteAsync(address, accessCode, relativePath, cancellationToken);
+        return entries.Select(entry => new McpLanFileEntry(entry.Name, entry.IsDirectory, entry.Length)).ToArray();
+    }
+
+    public Task<McpLanTaskInfo> StartLanUploadAsync(string address, string accessCode, string relativePath,
+        string localPath, bool overwrite, int workers, string? requestId,
+        CancellationToken cancellationToken = default)
+    {
+        RequireLanFiles();
+        if (!_settings.AllowRemoteFileWrites)
+            throw new McpException("REMOTE_FILE_WRITES_DISABLED: Enable remote file writes in MCP settings before uploading through LAN files.");
+        address = NormalizeLanAddress(address);
+        accessCode = RequireLanAccessCode(accessCode);
+        relativePath = NormalizeLanRelativePath(relativePath, allowEmpty: false);
+        localPath = NormalizeLocalTransferPath(localPath, forUpload: true);
+        if (workers is < 1 or > 3) throw new ArgumentOutOfRangeException(nameof(workers));
+        var total = new FileInfo(localPath).Length;
+        return Task.FromResult(StartLanTask("upload", "upload", address, relativePath, localPath, requestId, total,
+            (progress, status, token) => _model.LanFileService.UploadParallelAsync(address, accessCode, relativePath,
+                localPath, overwrite, progress, token, status, workers)));
+    }
+
+    public Task<McpLanTaskInfo> StartLanDownloadAsync(string address, string accessCode, string relativePath,
+        string localPath, string? requestId, CancellationToken cancellationToken = default)
+    {
+        RequireLanFiles();
+        address = NormalizeLanAddress(address);
+        accessCode = RequireLanAccessCode(accessCode);
+        relativePath = NormalizeLanRelativePath(relativePath, allowEmpty: false);
+        localPath = NormalizeLocalTransferPath(localPath, forUpload: false);
+        return Task.FromResult(StartLanTask("download", "download", address, relativePath, localPath, requestId, 0,
+            (progress, status, token) => _model.LanFileService.DownloadAsync(address, accessCode, relativePath,
+                localPath, progress, token, status)));
+    }
+
+    public Task<McpLanTaskInfo> GetLanTaskStatusAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        RequireLanFiles();
+        if (string.IsNullOrWhiteSpace(taskId)) throw new ArgumentException("task_id is required.");
+        if (!_lanFileTasks.TryGetValue(taskId.Trim(), out var task))
+            throw new McpException("LAN_TASK_NOT_FOUND: The LAN file transfer task no longer exists.");
+        return Task.FromResult(SnapshotLanTask(task));
+    }
+
+    public Task<McpLanTaskInfo> CancelLanTaskAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        RequireLanFiles();
+        if (string.IsNullOrWhiteSpace(taskId)) throw new ArgumentException("task_id is required.");
+        if (!_lanFileTasks.TryGetValue(taskId.Trim(), out var task))
+            throw new McpException("LAN_TASK_NOT_FOUND: The LAN file transfer task no longer exists.");
+        lock (task.Sync)
+        {
+            if (task.State is "completed" or "canceled" or "failed") return Task.FromResult(SnapshotLanTask(task));
+            task.State = "canceling";
+            task.UpdatedAt = DateTimeOffset.UtcNow;
+            task.Cancellation.Cancel();
+        }
+        return Task.FromResult(SnapshotLanTask(task));
+    }
+
+    private McpLanServerInfo ToLanServerInfo() => new(_model.LanFileService.IsRunning, _model.LanFileService.Name,
+        _model.LanFileService.Root, _model.LanFileService.Port,
+        _model.LanFileService.IsRunning ? _model.LanFileService.AccessCode : string.Empty,
+        _model.LanFileService.EndpointAddresses);
+
+    private void ShowLanFileWindowOnUi()
+    {
+        var existing = Application.Current?.Windows.OfType<LanFileShareWindow>().FirstOrDefault();
+        if (existing is not null)
+        {
+            existing.SyncServiceState();
+            existing.RestoreFromBackground();
+            return;
+        }
+        var window = new LanFileShareWindow(_model.LanFileService);
+        if (Application.Current?.MainWindow is { } main && !ReferenceEquals(main, window)) window.Owner = main;
+        window.Show();
+        window.SyncServiceState();
+    }
+
+    private McpLanTaskInfo StartLanTask(string direction, string operation, string address, string remotePath,
+        string localPath, string? requestId, long totalBytes,
+        Func<IProgress<long>, IProgress<string>, CancellationToken, Task> action)
+    {
+        lock (_lanTaskStartSync)
+        {
+            var requestKey = string.IsNullOrWhiteSpace(requestId) ? null : operation + "\0" + requestId.Trim();
+            if (requestKey is not null && _lanTaskRequests.TryGetValue(requestKey, out var existingId)
+                && _lanFileTasks.TryGetValue(existingId, out var existing))
+                return SnapshotLanTask(existing) with { Replayed = true };
+
+            var task = new LanFileTaskEntry("lan-task-" + Guid.NewGuid().ToString("N"), direction,
+                address, remotePath, localPath, totalBytes);
+            _lanFileTasks[task.TaskId] = task;
+            _lanTaskOrder.Enqueue(task.TaskId);
+            if (requestKey is not null) _lanTaskRequests[requestKey] = task.TaskId;
+            task.Work = Task.Run(() => RunLanTaskAsync(task, action));
+            PruneLanTasks();
+            return SnapshotLanTask(task);
+        }
+    }
+
+    private static async Task RunLanTaskAsync(LanFileTaskEntry task,
+        Func<IProgress<long>, IProgress<string>, CancellationToken, Task> action)
+    {
+        lock (task.Sync) { task.State = "running"; task.UpdatedAt = DateTimeOffset.UtcNow; }
+        var progress = new ActionProgress<long>(value =>
+        {
+            lock (task.Sync)
+            {
+                task.BytesTransferred = Math.Max(0, value);
+                task.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+        });
+        var status = new ActionProgress<string>(value =>
+        {
+            lock (task.Sync) { task.Detail = value ?? string.Empty; task.UpdatedAt = DateTimeOffset.UtcNow; }
+        });
+        try
+        {
+            await action(progress, status, task.Cancellation.Token);
+            lock (task.Sync)
+            {
+                if (task.TotalBytes <= 0) task.TotalBytes = task.BytesTransferred;
+                task.State = "completed";
+                task.Detail = "传输完成";
+                task.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+        }
+        catch (OperationCanceledException) when (task.Cancellation.IsCancellationRequested)
+        {
+            lock (task.Sync) { task.State = "canceled"; task.Detail = "传输已取消，断点数据保留"; task.UpdatedAt = DateTimeOffset.UtcNow; }
+        }
+        catch (Exception ex)
+        {
+            lock (task.Sync) { task.State = "failed"; task.Error = ex.Message; task.UpdatedAt = DateTimeOffset.UtcNow; }
+        }
+    }
+
+    private static McpLanTaskInfo SnapshotLanTask(LanFileTaskEntry task)
+    {
+        lock (task.Sync)
+        {
+            var percent = task.TotalBytes > 0
+                ? (int)Math.Clamp(task.BytesTransferred * 100d / task.TotalBytes, 0, 100)
+                : 0;
+            return new McpLanTaskInfo(task.TaskId, task.Direction, task.State, task.Address, task.RemotePath,
+                task.LocalPath, task.BytesTransferred, task.TotalBytes, percent,
+                task.Error.Length > 0 ? task.Error : task.Detail, task.StartedAt, task.UpdatedAt, false);
+        }
+    }
+
+    private void PruneLanTasks()
+    {
+        if (_lanFileTasks.Count <= 128) return;
+        var remove = _lanFileTasks.Values.Where(task =>
+        {
+            lock (task.Sync) return task.State is "completed" or "canceled" or "failed";
+        }).OrderBy(task => task.StartedAt).Take(_lanFileTasks.Count - 128).ToArray();
+        foreach (var task in remove)
+        {
+            _lanFileTasks.TryRemove(task.TaskId, out _);
+            foreach (var request in _lanTaskRequests.Where(pair => pair.Value == task.TaskId).ToArray())
+                _lanTaskRequests.TryRemove(request.Key, out _);
+            task.Cancellation.Dispose();
+        }
+        while (_lanTaskOrder.TryDequeue(out var id) && !_lanFileTasks.ContainsKey(id)) { }
+    }
+
+    private void RequireLanFiles()
+    {
+        if (!_settings.AllowLanFiles)
+            throw new McpException("LAN_FILES_DISABLED: Enable LAN file tools in EmbedDesk MCP settings before using this tool.");
+    }
+
+    private static string NormalizeLanAddress(string address)
+    {
+        var normalized = (address ?? string.Empty).Trim().TrimEnd('/');
+        if (!Uri.TryCreate(normalized, UriKind.Absolute, out var uri)
+            || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length > 0 || uri.AbsolutePath != "/")
+            throw new ArgumentException("address must be an absolute HTTP or HTTPS service address.");
+        return normalized;
+    }
+
+    private static string RequireLanAccessCode(string accessCode)
+    {
+        var normalized = (accessCode ?? string.Empty).Trim();
+        if (normalized.Length is < 8 or > 128 || normalized.Any(char.IsControl))
+            throw new ArgumentException("access_code is required.");
+        return normalized;
+    }
+
+    private static string NormalizeLanRelativePath(string path, bool allowEmpty)
+    {
+        var normalized = (path ?? string.Empty).Trim().Replace('\\', '/').Trim('/');
+        if (!allowEmpty && normalized.Length == 0) throw new ArgumentException("relative_path is required.");
+        if (normalized.Length > 2048 || normalized.Split('/').Any(part => part is "." or ".." || part.Contains(':'))
+            || normalized.Any(char.IsControl))
+            throw new ArgumentException("relative_path contains an invalid segment.");
+        return normalized;
+    }
+
+    private static string NormalizeLocalTransferPath(string path, bool forUpload)
+    {
+        if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("local_path is required.");
+        var full = Path.GetFullPath(path.Trim());
+        if (full.Any(char.IsControl)) throw new ArgumentException("local_path contains control characters.");
+        if (forUpload)
+        {
+            if (!File.Exists(full)) throw new McpException("LAN_LOCAL_FILE_NOT_FOUND: The upload source does not exist.");
+        }
+        else
+        {
+            if (Directory.Exists(full)) throw new McpException("LAN_LOCAL_PATH_CONFLICT: local_path identifies a directory.");
+            var parent = Path.GetDirectoryName(full);
+            if (string.IsNullOrWhiteSpace(parent) || !Directory.Exists(parent))
+                throw new McpException("LAN_LOCAL_DIRECTORY_NOT_FOUND: The download destination directory does not exist.");
+        }
+        return full;
+    }
     public Task<IReadOnlyList<McpS3Profile>> ListS3ProfilesAsync(CancellationToken cancellationToken = default)
     {
         RequireS3();
@@ -681,6 +1197,104 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         return _tracked[vm.AutomationId].ToInfo();
     }
 
+    public async Task<McpSessionInfo> OpenMqttAsync(string host, int port, string clientId, string username, string password,
+        bool useTls, string caCertificatePath, string clientCertificatePath, string clientCertificatePassword,
+        IReadOnlyList<McpMqttSubscription> subscriptions, string publishTopic, int qualityOfService, bool retain,
+        bool cleanSession, int keepAliveSeconds, int protocolVersion, string willTopic, string willPayload,
+        int willQualityOfService, bool willRetain, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(host)) throw new ArgumentException("host is required.");
+        if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
+        if (qualityOfService is < 0 or > 2 || willQualityOfService is < 0 or > 2)
+            throw new ArgumentOutOfRangeException(nameof(qualityOfService), "MQTT QoS must be 0, 1 or 2.");
+        if (protocolVersion is not (4 or 5)) throw new ArgumentOutOfRangeException(nameof(protocolVersion));
+        var normalizedSubscriptions = (subscriptions ?? []).Where(item => !string.IsNullOrWhiteSpace(item.Topic))
+            .Select(item => new McpMqttSubscription(item.Topic.Trim(), item.QualityOfService)).ToArray();
+        if (normalizedSubscriptions.Length == 0) throw new ArgumentException("At least one subscription topic is required.");
+        if (normalizedSubscriptions.Any(item => item.QualityOfService is < 0 or > 2))
+            throw new ArgumentOutOfRangeException(nameof(subscriptions), "MQTT QoS must be 0, 1 or 2.");
+        var caPath = NormalizeOptionalExistingFile(caCertificatePath, "ca_certificate_path");
+        var clientCertPath = NormalizeOptionalExistingFile(clientCertificatePath, "client_certificate_path");
+        var vm = await OnUiAsync(async () =>
+        {
+            var options = new TransportOptions
+            {
+                Protocol = TransportProtocol.Mqtt,
+                Mode = TransportMode.Client,
+                LocalHost = "127.0.0.1",
+                LocalPort = 0,
+                RemoteHost = host.Trim(),
+                RemotePort = port,
+                AutoReconnect = true,
+                MqttClientId = clientId?.Trim() ?? string.Empty,
+                MqttUsername = username ?? string.Empty,
+                MqttPassword = password ?? string.Empty,
+                MqttUseTls = useTls,
+                MqttTopic = normalizedSubscriptions[0].Topic,
+                MqttSubscribeTopics = normalizedSubscriptions.Select(item => item.Topic).ToArray(),
+                MqttPublishTopic = string.IsNullOrWhiteSpace(publishTopic) ? normalizedSubscriptions[0].Topic : publishTopic.Trim(),
+                MqttQualityOfService = qualityOfService,
+                MqttRetain = retain,
+                MqttCleanSession = cleanSession,
+                MqttKeepAliveSeconds = keepAliveSeconds,
+                MqttProtocolVersion = protocolVersion,
+                MqttCaCertificatePath = caPath,
+                MqttClientCertificatePath = clientCertPath,
+                MqttClientCertificatePassword = clientCertificatePassword ?? string.Empty,
+                MqttWillTopic = willTopic?.Trim() ?? string.Empty,
+                MqttWillPayload = willPayload ?? string.Empty,
+                MqttWillQualityOfService = willQualityOfService,
+                MqttWillRetain = willRetain
+            };
+            var created = _model.AddNetworkSession(options);
+            try { await created.StartAsync(cancellationToken); return created; }
+            catch { await _model.RemoveNetworkSessionAsync(created); throw; }
+        });
+        await EnsureTrackedAsync();
+        return _tracked[vm.AutomationId].ToInfo();
+    }
+
+    public Task<IReadOnlyList<McpMqttSubscription>> ListMqttSubscriptionsAsync(string sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        var mqtt = FindMqtt(sessionId);
+        return Task.FromResult<IReadOnlyList<McpMqttSubscription>>(mqtt.Subscriptions
+            .Select(item => new McpMqttSubscription(item.Topic, item.QualityOfService)).ToArray());
+    }
+
+    public async Task<IReadOnlyList<McpMqttSubscription>> SubscribeMqttAsync(string sessionId,
+        IReadOnlyList<McpMqttSubscription> subscriptions, CancellationToken cancellationToken = default)
+    {
+        var mqtt = FindMqtt(sessionId);
+        var normalized = (subscriptions ?? []).Select(item => new MqttSubscription(item.Topic?.Trim() ?? string.Empty,
+            item.QualityOfService)).ToArray();
+        await mqtt.SubscribeAsync(normalized, cancellationToken);
+        return await ListMqttSubscriptionsAsync(sessionId, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<McpMqttSubscription>> UnsubscribeMqttAsync(string sessionId,
+        IReadOnlyList<string> topics, CancellationToken cancellationToken = default)
+    {
+        var mqtt = FindMqtt(sessionId);
+        await mqtt.UnsubscribeAsync(topics ?? [], cancellationToken);
+        return await ListMqttSubscriptionsAsync(sessionId, cancellationToken);
+    }
+
+    public async Task<McpMqttPublishResult> PublishMqttAsync(string sessionId, string topic, string data,
+        string encoding, int qualityOfService, bool retain, string? requestId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowTransportWrites) throw new InvalidOperationException("Network transport writes are disabled in MCP settings.");
+        if (string.IsNullOrWhiteSpace(topic)) throw new ArgumentException("topic is required.");
+        if (qualityOfService is < 0 or > 2) throw new ArgumentOutOfRangeException(nameof(qualityOfService));
+        var mqtt = FindMqtt(sessionId);
+        var bytes = DecodePayload(data, encoding, appendCrLf: false);
+        return await PublishMqttOnceAsync(sessionId, requestId, async () =>
+        {
+            await mqtt.PublishAsync(topic.Trim(), bytes, qualityOfService, retain, cancellationToken);
+            return new McpMqttPublishResult(sessionId, topic.Trim(), qualityOfService, retain, bytes.Length, requestId, false);
+        });
+    }
     public async Task<McpReadPage> ReadTransportAsync(string sessionId, long afterSequence, int maxBytes, int waitMs, CancellationToken cancellationToken = default)
     {
         await EnsureTrackedAsync();
@@ -833,6 +1447,184 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         return new McpRemoteDirectoryResult(sessionId, path.Trim(), true);
     }
 
+    public async Task<McpRemoteTransferTask> StartRemoteFileUploadAsync(string sessionId, string localPath,
+        string remotePath, bool overwrite, string? requestId, CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowRemoteFiles || !_settings.AllowRemoteFileWrites)
+            throw new McpException("REMOTE_FILE_WRITES_DISABLED: Remote file read and write capabilities are required.");
+        if (TryGetReplayedRemoteFileTask("upload", requestId, out var replayedUpload)) return replayedUpload;
+        if (string.IsNullOrWhiteSpace(localPath)) throw new ArgumentException("local_path is required.");
+        var fullLocalPath = Path.GetFullPath(localPath.Trim());
+        if (!File.Exists(fullLocalPath)) throw new McpException("REMOTE_UPLOAD_SOURCE_NOT_FOUND: The local upload source does not exist.");
+        var normalizedRemote = NormalizeRemoteMutationPath(remotePath);
+        var remote = await OnUiAsync(() => FindRemote(sessionId));
+        var session = remote.Session ?? throw new McpException("SESSION_CLOSED: The SSH session no longer exists.");
+        var (parent, name) = SplitRemotePath(normalizedRemote);
+        if (!overwrite && await FindRemoteEntryAsync(session, parent, name, cancellationToken) is not null)
+            throw new McpException("REMOTE_FILE_EXISTS: The remote destination already exists. Set overwrite=true to replace it.");
+        var total = new FileInfo(fullLocalPath).Length;
+        return StartRemoteFileTask("upload", sessionId, normalizedRemote, fullLocalPath, requestId, total,
+            (progress, token) => session.UploadFileAsync(fullLocalPath, normalizedRemote, progress, token));
+    }
+
+    public async Task<McpRemoteTransferTask> StartRemoteFileDownloadAsync(string sessionId, string remotePath,
+        string localPath, bool overwrite, string? requestId, CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowRemoteFiles)
+            throw new McpException("REMOTE_FILES_DISABLED: Remote file reading is disabled in MCP settings.");
+        if (TryGetReplayedRemoteFileTask("download", requestId, out var replayedDownload)) return replayedDownload;
+        if (string.IsNullOrWhiteSpace(localPath)) throw new ArgumentException("local_path is required.");
+        var fullLocalPath = Path.GetFullPath(localPath.Trim());
+        var localDirectory = Path.GetDirectoryName(fullLocalPath);
+        if (string.IsNullOrWhiteSpace(localDirectory) || !Directory.Exists(localDirectory))
+            throw new McpException("REMOTE_DOWNLOAD_DIRECTORY_NOT_FOUND: The local destination directory does not exist.");
+        if (!overwrite && File.Exists(fullLocalPath))
+            throw new McpException("REMOTE_LOCAL_FILE_EXISTS: The local destination already exists. Set overwrite=true to replace it.");
+        var normalizedRemote = NormalizeRemoteMutationPath(remotePath);
+        var remote = await OnUiAsync(() => FindRemote(sessionId));
+        var session = remote.Session ?? throw new McpException("SESSION_CLOSED: The SSH session no longer exists.");
+        var (parent, name) = SplitRemotePath(normalizedRemote);
+        var entry = await FindRemoteEntryAsync(session, parent, name, cancellationToken)
+            ?? throw new McpException("REMOTE_FILE_NOT_FOUND: The remote file does not exist.");
+        if (entry.IsDirectory) throw new McpException("REMOTE_PATH_CONFLICT: The remote path is a directory.");
+        var temporary = Path.Combine(localDirectory, $".embeddesk-{Guid.NewGuid():N}.download");
+        return StartRemoteFileTask("download", sessionId, normalizedRemote, fullLocalPath, requestId, entry.Size,
+            async (progress, token) =>
+            {
+                try
+                {
+                    await session.DownloadFileAsync(normalizedRemote, temporary, progress, token);
+                    File.Move(temporary, fullLocalPath, overwrite);
+                }
+                finally
+                {
+                    try { if (File.Exists(temporary)) File.Delete(temporary); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            });
+    }
+
+    public Task<McpRemoteTransferTask> GetRemoteFileTaskStatusAsync(string taskId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowRemoteFiles) throw new McpException("REMOTE_FILES_DISABLED: Remote file reading is disabled in MCP settings.");
+        if (string.IsNullOrWhiteSpace(taskId)) throw new ArgumentException("task_id is required.");
+        if (!_remoteFileTasks.TryGetValue(taskId.Trim(), out var task))
+            throw new McpException("REMOTE_FILE_TASK_NOT_FOUND: The SSH transfer task no longer exists.");
+        return Task.FromResult(SnapshotRemoteFileTask(task));
+    }
+
+    public Task<McpRemoteTransferTask> CancelRemoteFileTaskAsync(string taskId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowRemoteFiles) throw new McpException("REMOTE_FILES_DISABLED: Remote file reading is disabled in MCP settings.");
+        if (string.IsNullOrWhiteSpace(taskId)) throw new ArgumentException("task_id is required.");
+        if (!_remoteFileTasks.TryGetValue(taskId.Trim(), out var task))
+            throw new McpException("REMOTE_FILE_TASK_NOT_FOUND: The SSH transfer task no longer exists.");
+        lock (task.Sync)
+        {
+            if (task.State is "completed" or "canceled" or "failed") return Task.FromResult(SnapshotRemoteFileTask(task));
+            task.State = "canceling";
+            task.UpdatedAt = DateTimeOffset.UtcNow;
+            task.Cancellation.Cancel();
+        }
+        return Task.FromResult(SnapshotRemoteFileTask(task));
+    }
+
+    private bool TryGetReplayedRemoteFileTask(string direction, string? requestId, out McpRemoteTransferTask result)
+    {
+        result = null!;
+        if (string.IsNullOrWhiteSpace(requestId)) return false;
+        var key = direction + "\0" + requestId.Trim();
+        if (!_remoteFileTaskRequests.TryGetValue(key, out var taskId)
+            || !_remoteFileTasks.TryGetValue(taskId, out var task)) return false;
+        result = SnapshotRemoteFileTask(task) with { Replayed = true };
+        return true;
+    }
+    private McpRemoteTransferTask StartRemoteFileTask(string direction, string sessionId, string remotePath,
+        string localPath, string? requestId, long totalBytes,
+        Func<IProgress<long>, CancellationToken, Task> action)
+    {
+        lock (_remoteFileTaskStartSync)
+        {
+            var requestKey = string.IsNullOrWhiteSpace(requestId) ? null : direction + "\0" + requestId.Trim();
+            if (requestKey is not null && _remoteFileTaskRequests.TryGetValue(requestKey, out var existingId)
+                && _remoteFileTasks.TryGetValue(existingId, out var existing))
+                return SnapshotRemoteFileTask(existing) with { Replayed = true };
+            var task = new RemoteFileTaskEntry("ssh-transfer-" + Guid.NewGuid().ToString("N"), direction,
+                sessionId, remotePath, localPath, totalBytes);
+            _remoteFileTasks[task.TaskId] = task;
+            _remoteFileTaskOrder.Enqueue(task.TaskId);
+            if (requestKey is not null) _remoteFileTaskRequests[requestKey] = task.TaskId;
+            task.Work = Task.Run(() => RunRemoteFileTaskAsync(task, action));
+            PruneRemoteFileTasks();
+            return SnapshotRemoteFileTask(task);
+        }
+    }
+
+    private static async Task RunRemoteFileTaskAsync(RemoteFileTaskEntry task,
+        Func<IProgress<long>, CancellationToken, Task> action)
+    {
+        lock (task.Sync) { task.State = "running"; task.UpdatedAt = DateTimeOffset.UtcNow; }
+        var progress = new ActionProgress<long>(value =>
+        {
+            lock (task.Sync)
+            {
+                task.BytesTransferred = Math.Max(0, value);
+                task.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+        });
+        try
+        {
+            await action(progress, task.Cancellation.Token);
+            lock (task.Sync)
+            {
+                if (task.TotalBytes <= 0) task.TotalBytes = task.BytesTransferred;
+                task.State = "completed";
+                task.Detail = "传输完成";
+                task.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+        }
+        catch (OperationCanceledException) when (task.Cancellation.IsCancellationRequested)
+        {
+            lock (task.Sync) { task.State = "canceled"; task.Detail = "传输已取消"; task.UpdatedAt = DateTimeOffset.UtcNow; }
+        }
+        catch (Exception ex)
+        {
+            lock (task.Sync) { task.State = "failed"; task.Error = ex.Message; task.UpdatedAt = DateTimeOffset.UtcNow; }
+        }
+    }
+
+    private static McpRemoteTransferTask SnapshotRemoteFileTask(RemoteFileTaskEntry task)
+    {
+        lock (task.Sync)
+        {
+            var percent = task.TotalBytes > 0
+                ? (int)Math.Clamp(task.BytesTransferred * 100d / task.TotalBytes, 0, 100)
+                : 0;
+            return new McpRemoteTransferTask(task.TaskId, task.Direction, task.State, task.SessionId,
+                task.RemotePath, task.LocalPath, task.BytesTransferred, task.TotalBytes, percent,
+                task.Error.Length > 0 ? task.Error : task.Detail, task.StartedAt, task.UpdatedAt, false);
+        }
+    }
+
+    private void PruneRemoteFileTasks()
+    {
+        if (_remoteFileTasks.Count <= 128) return;
+        var remove = _remoteFileTasks.Values.Where(task =>
+        {
+            lock (task.Sync) return task.State is "completed" or "canceled" or "failed";
+        }).OrderBy(task => task.StartedAt).Take(_remoteFileTasks.Count - 128).ToArray();
+        foreach (var task in remove)
+        {
+            _remoteFileTasks.TryRemove(task.TaskId, out _);
+            foreach (var request in _remoteFileTaskRequests.Where(pair => pair.Value == task.TaskId).ToArray())
+                _remoteFileTaskRequests.TryRemove(request.Key, out _);
+            task.Cancellation.Dispose();
+        }
+        while (_remoteFileTaskOrder.TryDequeue(out var id) && !_remoteFileTasks.ContainsKey(id)) { }
+    }
     public Task<IReadOnlyList<McpMappingRuleInfo>> ListMappingsAsync(CancellationToken cancellationToken = default)
     {
         RequireHighRisk();
@@ -1488,6 +2280,54 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         return full;
     }
 
+    private sealed record DebugAutomationSession(string SessionId, string Kind, DebugSessionTab Tab)
+    {
+        internal PidDebugView PidView => (PidDebugView)Tab.Owner;
+        internal CameraDebugView CameraView => (CameraDebugView)Tab.Owner;
+    }
+    private sealed class RemoteFileTaskEntry(string taskId, string direction, string sessionId, string remotePath,
+        string localPath, long totalBytes)
+    {
+        internal object Sync { get; } = new();
+        internal string TaskId { get; } = taskId;
+        internal string Direction { get; } = direction;
+        internal string SessionId { get; } = sessionId;
+        internal string RemotePath { get; } = remotePath;
+        internal string LocalPath { get; } = localPath;
+        internal string State { get; set; } = "queued";
+        internal string Detail { get; set; } = "等待传输";
+        internal string Error { get; set; } = string.Empty;
+        internal long BytesTransferred { get; set; }
+        internal long TotalBytes { get; set; } = totalBytes;
+        internal DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
+        internal DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+        internal CancellationTokenSource Cancellation { get; } = new();
+        internal Task Work { get; set; } = Task.CompletedTask;
+    }
+    private sealed class LanFileTaskEntry(string taskId, string direction, string address, string remotePath,
+        string localPath, long totalBytes)
+    {
+        internal object Sync { get; } = new();
+        internal string TaskId { get; } = taskId;
+        internal string Direction { get; } = direction;
+        internal string Address { get; } = address;
+        internal string RemotePath { get; } = remotePath;
+        internal string LocalPath { get; } = localPath;
+        internal string State { get; set; } = "queued";
+        internal string Detail { get; set; } = "等待传输";
+        internal string Error { get; set; } = string.Empty;
+        internal long BytesTransferred { get; set; }
+        internal long TotalBytes { get; set; } = totalBytes;
+        internal DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
+        internal DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+        internal CancellationTokenSource Cancellation { get; } = new();
+        internal Task Work { get; set; } = Task.CompletedTask;
+    }
+
+    private sealed class ActionProgress<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
+    }
     private sealed record S3ProfileSnapshot(string Name, string Endpoint, string Region, string AccessKeyId,
         string SecretAccessKey, string CredentialTarget);
     private sealed record S3ConnectionContext(string ProfileName, string Endpoint, string Region, S3Credentials Credentials);
@@ -1660,6 +2500,42 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         "ipv6" or "6" => AddressFamily.InterNetworkV6,
         _ => AddressFamily.Unspecified
     };
+    private IMqttTransportSession FindMqtt(string sessionId)
+    {
+        var network = FindTransport(sessionId);
+        return network.Session as IMqttTransportSession
+            ?? throw new McpException("MQTT_SESSION_REQUIRED: The selected transport session is not MQTT.");
+    }
+
+    private static string NormalizeOptionalExistingFile(string path, string parameterName)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+        var full = Path.GetFullPath(path.Trim());
+        if (!File.Exists(full)) throw new McpException($"MQTT_CERTIFICATE_NOT_FOUND: {parameterName} does not exist.");
+        return full;
+    }
+
+    private async Task<McpMqttPublishResult> PublishMqttOnceAsync(string sessionId, string? requestId,
+        Func<Task<McpMqttPublishResult>> operation)
+    {
+        if (string.IsNullOrWhiteSpace(requestId)) return await operation();
+        var key = sessionId + "\0" + requestId.Trim();
+        if (_completedMqttPublishes.TryGetValue(key, out var completed)) return completed with { Replayed = true };
+        var lazy = _pendingMqttPublishes.GetOrAdd(key, ignored => new Lazy<Task<McpMqttPublishResult>>(async () =>
+        {
+            try
+            {
+                var result = await operation();
+                _completedMqttPublishes[key] = result;
+                _completedMqttPublishOrder.Enqueue(key);
+                while (_completedMqttPublishes.Count > 1024 && _completedMqttPublishOrder.TryDequeue(out var oldest))
+                    _completedMqttPublishes.TryRemove(oldest, out _);
+                return result;
+            }
+            finally { _pendingMqttPublishes.TryRemove(key, out _); }
+        }, LazyThreadSafetyMode.ExecutionAndPublication));
+        return await lazy.Value;
+    }
     private async Task<McpWriteResult> WriteOnceAsync(string sessionId, string? requestId, Func<Task<McpWriteResult>> operation)
     {
         if (string.IsNullOrWhiteSpace(requestId)) return await operation();
@@ -1832,6 +2708,14 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         foreach (var task in s3Tasks) task.Cancellation.Cancel();
         await Task.WhenAll(s3Tasks.Select(task => task.Work));
         foreach (var task in s3Tasks) task.Cancellation.Dispose();
+        var lanTasks = _lanFileTasks.Values.ToArray();
+        foreach (var task in lanTasks) task.Cancellation.Cancel();
+        await Task.WhenAll(lanTasks.Select(task => task.Work));
+        foreach (var task in lanTasks) task.Cancellation.Dispose();
+        var sshFileTasks = _remoteFileTasks.Values.ToArray();
+        foreach (var task in sshFileTasks) task.Cancellation.Cancel();
+        await Task.WhenAll(sshFileTasks.Select(task => task.Work));
+        foreach (var task in sshFileTasks) task.Cancellation.Dispose();
         var servers = _iperfServers.Values.ToArray();
         _iperfServers.Clear();
         await Task.WhenAll(servers.Select(handle => handle.StopAsync()));
@@ -1929,9 +2813,11 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     {
         private readonly object _writeGate = new();
         private WriteRegistration? _pending;
+        private readonly IMqttTransportSession? _mqtt;
         public TrackedSession(string sessionId, object owner, TerminalBufferViewModel terminal)
         {
             SessionId = sessionId; Owner = owner; Terminal = terminal; Buffer = new();
+            _mqtt = (owner as NetworkSessionViewModel)?.Session as IMqttTransportSession;
         }
         public string SessionId { get; }
         public object Owner { get; }
@@ -1946,8 +2832,23 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
             LocalShellViewModel shell => shell.IsRunning ? "已连接" : "未启动",
             _ => "unknown"
         };
-        public void Attach() { Terminal.TrafficCaptured += OnCaptured; foreach (var entry in Terminal.Entries) Buffer.Append(entry.Timestamp, entry.IsReceived, entry.Data); }
-        public void Detach() => Terminal.TrafficCaptured -= OnCaptured;
+        public void Attach()
+        {
+            if (_mqtt is not null)
+            {
+                _mqtt.MessageReceived += OnTransportMessage;
+            }
+            else
+            {
+                Terminal.TrafficCaptured += OnCaptured;
+                foreach (var entry in Terminal.Entries) Buffer.Append(entry.Timestamp, entry.IsReceived, entry.Data);
+            }
+        }
+        public void Detach()
+        {
+            if (_mqtt is not null) _mqtt.MessageReceived -= OnTransportMessage;
+            else Terminal.TrafficCaptured -= OnCaptured;
+        }
         public WriteRegistration BeginWrite(byte[] data) { var registration = new WriteRegistration(data); lock (_writeGate) _pending = registration; return registration; }
         public void AppendManualTx(byte[] data, WriteRegistration registration)
         {
@@ -1960,6 +2861,21 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
             }
         }
         public void CancelWrite(WriteRegistration registration) { lock (_writeGate) if (ReferenceEquals(_pending, registration)) _pending = null; }
+        private void OnTransportMessage(object? sender, TransportMessage message)
+        {
+            if (message.Kind is not (TransportEventKind.Received or TransportEventKind.Sent)) return;
+            var received = message.Kind == TransportEventKind.Received;
+            lock (_writeGate)
+            {
+                if (message.Data.IsEmpty) return;
+                var range = Buffer.Append(message.Timestamp, received, message.Data, message.RemoteEndPoint);
+                if (!received && _pending is { } pending && message.Data.Span.SequenceEqual(pending.Data))
+                {
+                    pending.Completion.TrySetResult(range);
+                    _pending = null;
+                }
+            }
+        }
         private void OnCaptured(DateTimeOffset timestamp, bool received, ReadOnlyMemory<byte> data)
         {
             lock (_writeGate)

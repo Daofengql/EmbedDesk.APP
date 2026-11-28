@@ -21,6 +21,9 @@ public sealed class McpServerSettings
     public bool AllowSystemInfo { get; set; }
     public bool AllowS3 { get; set; }
     public bool AllowDownloads { get; set; }
+    public bool AllowLanFiles { get; set; }
+    public bool AllowPidTools { get; set; }
+    public bool AllowCameraTools { get; set; }
 
     public McpServerSettings Clone() => new()
     {
@@ -41,7 +44,10 @@ public sealed class McpServerSettings
         AllowNetworkDiscovery = AllowNetworkDiscovery,
         AllowSystemInfo = AllowSystemInfo,
         AllowS3 = AllowS3,
-        AllowDownloads = AllowDownloads
+        AllowDownloads = AllowDownloads,
+        AllowLanFiles = AllowLanFiles,
+        AllowPidTools = AllowPidTools,
+        AllowCameraTools = AllowCameraTools
     };
 
     public void Normalize()
@@ -77,7 +83,10 @@ public sealed record McpCapabilitySummary(
     bool NetworkDiscovery,
     bool SystemInfo,
     bool S3,
-    bool Downloads);
+    bool Downloads,
+    bool LanFiles,
+    bool PidTools,
+    bool CameraTools);
 
 public sealed record McpSessionInfo(
     string SessionId,
@@ -102,6 +111,7 @@ public sealed record McpReadChunk(
     long Sequence,
     DateTimeOffset Timestamp,
     string Direction,
+    string? RemoteEndpoint,
     string DataBase64,
     string Text,
     int ByteCount);
@@ -258,6 +268,26 @@ public sealed record McpDownloadTask(string TaskId, string Name, string Destinat
     long TotalBytes, double BytesPerSecond, string Status, string Mode, string Detail);
 public sealed record McpDownloadAddResult(IReadOnlyList<McpDownloadTask> Tasks, string? RequestId, bool Replayed);
 public sealed record McpDownloadClearResult(int Removed, int Remaining);
+public sealed record McpLanServerInfo(bool Running, string Name, string Root, int Port, string AccessCode,
+    IReadOnlyList<string> Endpoints);
+public sealed record McpLanServerDiscovery(string Name, string Address, int Port, string Endpoint);
+public sealed record McpLanFileEntry(string Name, bool IsDirectory, long Length);
+public sealed record McpDebugSessionInfo(string SessionId, string Kind, string State, string Title, string Transport, string Endpoint);
+public sealed record McpPidChannel(int Channel, int Target, double Actual, float P, float I, float D, uint Period, bool? Running, int Samples);
+public sealed record McpPidSnapshot(string SessionId, string State, long Samples, long Invalid, IReadOnlyList<McpPidChannel> Channels);
+public sealed record McpCameraFormat(int Device, int Width, int Height, byte Kind);
+public sealed record McpCameraStatus(string SessionId, string State, long Frames, long Errors, long Bytes, bool JpegMode, IReadOnlyList<McpCameraFormat> Formats);
+public sealed record McpCameraFrame(string SessionId, int Device, int Width, int Height, long FrameSequence, string MimeType, byte[] Data);
+public sealed record McpDebugCommandResult(string SessionId, string Command, bool Sent, string Detail);
+public sealed record McpDebugRegisterResult(string SessionId, int Device, string Operation, string Value, string Detail);
+public sealed record McpMqttSubscription(string Topic, int QualityOfService);
+public sealed record McpMqttPublishResult(string SessionId, string Topic, int QualityOfService, bool Retain, int BytesWritten, string? RequestId, bool Replayed);
+public sealed record McpRemoteTransferTask(string TaskId, string Direction, string State, string SessionId,
+    string RemotePath, string LocalPath, long BytesTransferred, long TotalBytes, int Percent, string Detail,
+    DateTimeOffset StartedAt, DateTimeOffset UpdatedAt, bool Replayed);
+public sealed record McpLanTaskInfo(string TaskId, string Direction, string State, string Address, string RemotePath,
+    string LocalPath, long BytesTransferred, long TotalBytes, int Percent, string Detail,
+    DateTimeOffset StartedAt, DateTimeOffset UpdatedAt, bool Replayed);
 
 public sealed record McpSerialOwner(int ProcessId, string ProcessName, int HandleCount);
 

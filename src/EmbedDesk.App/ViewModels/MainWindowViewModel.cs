@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using EmbedDesk.App.Controls;
 using EmbedDesk.Core.Abstractions;
 using EmbedDesk.Core.Models;
 using EmbedDesk.Infrastructure.Connections;
@@ -57,6 +58,7 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
         _remoteSerialClient = remoteSerialClient;
         _appSettings = new AppSettingsStore(remoteSettingsDirectory);
         DownloadManager = new HttpDownloadManager(_appSettings.GetNetworkToolPreferences().Downloads.Concurrency);
+        LanFileService = new LanFileService();
         WorkspaceState = new WorkspaceStateStore(remoteSettingsDirectory);
         Logs = new ObservableCollection<LogEntryViewModel>();
         RemoteDebug = remoteDebugService is null ? null : new RemoteDebugWorkspaceViewModel(remoteDebugService, remoteSettingsDirectory, _appSettings, startup, WorkspaceState, this);
@@ -109,6 +111,8 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
     public RemoteDebugWorkspaceViewModel? RemoteDebug { get; }
     public ConnectionCenterViewModel Connections { get; }
     public HttpDownloadManager DownloadManager { get; }
+    public LanFileService LanFileService { get; }
+    internal DebugAssistantWorkspace? DebugAssistant { get; set; }
     internal AppSettingsStore AppSettings => _appSettings;
     internal EmbedDesk.Mcp.McpServerSettings McpSettings
     {
@@ -322,6 +326,7 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
         if (RemoteDebug is not null) await RemoteDebug.DisposeAsync();
         if (_ownsSerialPortService && _serialPortService is IDisposable serialPorts) serialPorts.Dispose();
         await DownloadManager.DisposeAsync();
+        await LanFileService.DisposeAsync();
         _appSettings.Dispose();
         WorkspaceState.Dispose();
     }

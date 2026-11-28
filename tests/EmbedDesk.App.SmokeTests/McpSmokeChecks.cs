@@ -14,6 +14,10 @@ using EmbedDesk.Core.Models;
 using EmbedDesk.Infrastructure.Bridging;
 using EmbedDesk.Infrastructure.Networking;
 using EmbedDesk.Mcp;
+using MQTTnet;
+using MQTTnet.Client;
+using MQTTnet.Protocol;
+using MQTTnet.Server;
 
 namespace EmbedDesk.App.SmokeTests;
 
@@ -35,12 +39,17 @@ internal static class McpSmokeChecks
             Enabled = true, Port = port, AllowSerialWrites = true,
             AllowTransportWrites = true, AllowDeviceControl = true, AllowTerminalWrites = true,
             AllowRemoteExec = true, AllowRemoteFiles = true, AllowRemoteFileWrites = true, AllowActiveProbes = true, AllowHighRiskOperations = true,
-            AllowDesktopScreenshots = true, AllowDesktopInput = true, AllowIperf3 = true, AllowNetworkDiscovery = true, AllowSystemInfo = true, AllowS3 = true, AllowDownloads = true
+            AllowDesktopScreenshots = true, AllowDesktopInput = true, AllowIperf3 = true, AllowNetworkDiscovery = true, AllowSystemInfo = true, AllowS3 = true, AllowDownloads = true, AllowLanFiles = true, AllowPidTools = true, AllowCameraTools = true
         };
         await model.InitializeAsync();
         await using var vncFixture = new VncMcpFixture();
         await using var s3Fixture = new S3ObjectStorageChecks.S3ObjectFixture();
         await using var downloadServer = new DownloadManagerChecks.DownloadServer();
+        var mqttPort = FreePort();
+        using var mqttServer = new MqttFactory().CreateMqttServer(new MqttServerOptionsBuilder().WithDefaultEndpoint().WithDefaultEndpointPort(mqttPort).Build());
+        await mqttServer.StartAsync();
+        await using var pidFixture = new PidDebugFixture();
+        await using var cameraFixture = new CameraDebugFixture();
         model.RemoteDebug!.Profiles.Add(new RemoteConnectionProfile
         {
             Name = "MCP VNC", Protocol = RemoteProtocol.Vnc, Host = "127.0.0.1", Port = vncFixture.Port
@@ -56,6 +65,15 @@ internal static class McpSmokeChecks
             WindowStartupLocation = WindowStartupLocation.Manual, Left = -2000, Top = -2000
         };
         desktopHost.Show();
+        var debugWorkspace = new DebugAssistantWorkspace { DataContext = model };
+        var debugHost = new Window
+        {
+            Content = debugWorkspace, Width = 900, Height = 650, ShowInTaskbar = false,
+            WindowStyle = WindowStyle.ToolWindow, WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -2000, Top = -2000
+        };
+        debugHost.Show();
+        model.DebugAssistant = debugWorkspace;
         var hostsPath = Path.Combine(directory, "hosts");
         await File.WriteAllTextAsync(hostsPath, "127.0.0.1 localhost\r\n");
         await using var automation = new WpfMcpAutomationHost(model, settings, Path.Combine(directory, "workspace"), hostsPath);
@@ -155,6 +173,34 @@ internal static class McpSmokeChecks
             });
             Require(mkdir.GetProperty("created").GetBoolean() && fakeRemote.Directories.Contains("/tmp/mcp-directory"),
                 "MCP remote_fs_mkdir creates a remote directory");
+            var sshSource = Path.Combine(directory, "ssh-large-source.bin");
+            var sshDestination = Path.Combine(directory, "ssh-large-download.bin");
+            var sshPayload = Encoding.UTF8.GetBytes("EmbedDesk MCP SSH task transfer payload");
+            await File.WriteAllBytesAsync(sshSource, sshPayload);
+            var sshUpload = await CallAsync(client, host.Endpoint, token, 150, "remote_fs_upload_start", new
+            {
+                session_id = terminalId, local_path = sshSource, remote_path = "/tmp/mcp-large.bin", request_id = "ssh-upload-once"
+            });
+            var sshUploadId = sshUpload.GetProperty("taskId").GetString() ?? throw new InvalidOperationException("SSH upload returned no task id");
+            var sshUploadStatus = await WaitForRemoteFileTaskAsync(client, host.Endpoint, token, sshUploadId, 151);
+            Require(sshUploadStatus.GetProperty("state").GetString() == "completed"
+                && fakeRemote.Files.TryGetValue("/tmp/mcp-large.bin", out var uploaded) && uploaded.SequenceEqual(sshPayload),
+                "MCP SSH upload task completes through the live session");
+            var sshDownload = await CallAsync(client, host.Endpoint, token, 152, "remote_fs_download_start", new
+            {
+                session_id = terminalId, remote_path = "/tmp/mcp-large.bin", local_path = sshDestination, request_id = "ssh-download-once"
+            });
+            var sshDownloadId = sshDownload.GetProperty("taskId").GetString() ?? throw new InvalidOperationException("SSH download returned no task id");
+            var sshDownloadStatus = await WaitForRemoteFileTaskAsync(client, host.Endpoint, token, sshDownloadId, 153);
+            Require(sshDownloadStatus.GetProperty("state").GetString() == "completed"
+                && (await File.ReadAllBytesAsync(sshDestination)).SequenceEqual(sshPayload),
+                "MCP SSH download task publishes the complete local file");
+            var sshReplay = await CallAsync(client, host.Endpoint, token, 154, "remote_fs_upload_start", new
+            {
+                session_id = terminalId, local_path = sshSource, remote_path = "/tmp/mcp-large.bin", request_id = "ssh-upload-once"
+            });
+            Require(sshReplay.GetProperty("replayed").GetBoolean() && sshReplay.GetProperty("taskId").GetString() == sshUploadId,
+                "MCP SSH upload request_id reuses the existing task");
             var mappingList = await CallAsync(client, host.Endpoint, token, 40, "mapping_list", new { });
             Require(mappingList.GetProperty("result").GetArrayLength() == 0,
                 "MCP mapping_list exposes saved mapping rules through high-risk mode");
@@ -324,6 +370,66 @@ internal static class McpSmokeChecks
                 "MCP transport_read receives TCP RX chunks");
             await CallEmptyAsync(client, host.Endpoint, token, 19, "transport_close", new { session_id = transportId });
             Require(model.Sessions.All(item => item.AutomationId != transportId), "MCP transport_close removes the network session");
+            var mqttOpened = await CallAsync(client, host.Endpoint, token, 160, "mqtt_open", new
+            {
+                host = "127.0.0.1", port = mqttPort, client_id = "mcp-smoke-" + Guid.NewGuid().ToString("N"),
+                subscriptions = new[]
+                {
+                    new { topic = "mcp/one", qualityOfService = 1 },
+                    new { topic = "mcp/two", qualityOfService = 2 }
+                },
+                publish_topic = "mcp/one", quality_of_service = 1, retain = false,
+                clean_session = true, keep_alive_seconds = 30, protocol_version = 4
+            });
+            var mqttSessionId = mqttOpened.GetProperty("sessionId").GetString() ?? throw new InvalidOperationException("mqtt_open returned no session id");
+            var mqttSubscriptions = await CallAsync(client, host.Endpoint, token, 161, "mqtt_subscriptions", new { session_id = mqttSessionId });
+            var mqttSubscriptionArray = mqttSubscriptions.ValueKind == JsonValueKind.Array ? mqttSubscriptions
+                : mqttSubscriptions.TryGetProperty("result", out var mqttSubscriptionsResult) ? mqttSubscriptionsResult : default;
+            Require(mqttSubscriptionArray.ValueKind == JsonValueKind.Array && mqttSubscriptionArray.GetArrayLength() == 2,
+                "MCP MQTT session opens with multiple topic subscriptions");
+            var publisher = new MqttFactory().CreateMqttClient();
+            await publisher.ConnectAsync(new MqttClientOptionsBuilder().WithTcpServer("127.0.0.1", mqttPort).Build());
+            await publisher.PublishStringAsync("mcp/two", "incoming-topic", MqttQualityOfServiceLevel.AtLeastOnce);
+            await Task.Delay(150);
+            var mqttRead = await CallAsync(client, host.Endpoint, token, 162, "transport_read", new
+            {
+                session_id = mqttSessionId, after_sequence = 0, max_bytes = 65536, wait_ms = 500
+            });
+            Require(mqttRead.GetProperty("chunks").EnumerateArray().Any(item =>
+                    item.GetProperty("direction").GetString() == "rx"
+                    && item.GetProperty("remoteEndpoint").GetString() == "mcp/two"
+                    && item.GetProperty("text").GetString() == "incoming-topic"),
+                "MCP MQTT read preserves the received topic per message");
+            var mqttPublish = await CallAsync(client, host.Endpoint, token, 163, "mqtt_publish", new
+            {
+                session_id = mqttSessionId, topic = "mcp/one", data = "outgoing-qos1",
+                quality_of_service = 1, request_id = "mqtt-publish-once"
+            });
+            Require(mqttPublish.GetProperty("topic").GetString() == "mcp/one"
+                && mqttPublish.GetProperty("qualityOfService").GetInt32() == 1,
+                "MCP MQTT publish supports QoS and retains the topic");
+            var mqttReplay = await CallAsync(client, host.Endpoint, token, 164, "mqtt_publish", new
+            {
+                session_id = mqttSessionId, topic = "mcp/one", data = "outgoing-qos1",
+                quality_of_service = 1, request_id = "mqtt-publish-once"
+            });
+            Require(mqttReplay.GetProperty("replayed").GetBoolean(), "MCP MQTT request_id prevents duplicate publication");
+            var mqttSubscribe = await CallAsync(client, host.Endpoint, token, 165, "mqtt_subscribe", new
+            {
+                session_id = mqttSessionId,
+                subscriptions = new[] { new { topic = "mcp/three", qualityOfService = 0 } }
+            });
+            var mqttSubscribeArray = mqttSubscribe.ValueKind == JsonValueKind.Array ? mqttSubscribe : mqttSubscribe.GetProperty("result");
+            Require(mqttSubscribeArray.GetArrayLength() == 3, "MCP MQTT dynamically adds subscriptions");
+            var mqttUnsubscribe = await CallAsync(client, host.Endpoint, token, 166, "mqtt_unsubscribe", new
+            {
+                session_id = mqttSessionId, topics = new[] { "mcp/one" }
+            });
+            var mqttUnsubscribeArray = mqttUnsubscribe.ValueKind == JsonValueKind.Array ? mqttUnsubscribe : mqttUnsubscribe.GetProperty("result");
+            Require(mqttUnsubscribeArray.GetArrayLength() == 2, "MCP MQTT dynamically removes subscriptions");
+            await publisher.DisconnectAsync();
+            publisher.Dispose();
+            await CallEmptyAsync(client, host.Endpoint, token, 167, "transport_close", new { session_id = mqttSessionId });
             var ranges = await CallAsync(client, host.Endpoint, token, 81, "net_list_local_ranges", new { });
             Require(ranges.TryGetProperty("result", out var rangeItems) && rangeItems.ValueKind == JsonValueKind.Array,
                 "MCP lists local network ranges");
@@ -428,16 +534,150 @@ internal static class McpSmokeChecks
             var clearedDownloads = await CallAsync(client, host.Endpoint, token, 918, "download_clear_finished", new { });
             Require(clearedDownloads.GetProperty("removed").GetInt32() >= 1,
                 "MCP download_clear_finished removes terminal download records");
+            var lanRoot = Path.Combine(directory, "lan-root");
+            var lanDownloadDirectory = Path.Combine(directory, "lan-downloads");
+            Directory.CreateDirectory(lanRoot);
+            Directory.CreateDirectory(lanDownloadDirectory);
+            var lanServer = await CallAsync(client, host.Endpoint, token, 919, "lan_files_start_server", new
+            {
+                root = lanRoot, name = "MCP LAN Files", port = 0
+            });
+            var lanPort = lanServer.GetProperty("port").GetInt32();
+            var lanAccessCode = lanServer.GetProperty("accessCode").GetString() ?? throw new InvalidOperationException("LAN server returned no access code");
+            var lanAddress = $"http://127.0.0.1:{lanPort}";
+            Require(lanServer.GetProperty("running").GetBoolean() && lanPort > 0,
+                "MCP starts the shared LAN file server and returns its endpoint");
+            var lanSource = Path.Combine(directory, "lan-source.bin");
+            var lanDestination = Path.Combine(lanDownloadDirectory, "lan-destination.bin");
+            var lanPayload = Encoding.UTF8.GetBytes("EmbedDesk MCP LAN file payload");
+            await File.WriteAllBytesAsync(lanSource, lanPayload);
+            var lanUpload = await CallAsync(client, host.Endpoint, token, 920, "lan_files_upload_start", new
+            {
+                address = lanAddress, access_code = lanAccessCode, relative_path = "mcp-upload.bin",
+                local_path = lanSource, workers = 3, request_id = "lan-upload-once"
+            });
+            var lanUploadId = lanUpload.GetProperty("taskId").GetString() ?? throw new InvalidOperationException("LAN upload returned no task id");
+            var lanUploadStatus = await WaitForLanTaskAsync(client, host.Endpoint, token, lanUploadId, 921);
+            Require(lanUploadStatus.GetProperty("state").GetString() == "completed",
+                "MCP LAN upload task completes with resumable chunk transfer");
+            var lanEntries = await CallAsync(client, host.Endpoint, token, 922, "lan_files_list", new
+            {
+                address = lanAddress, access_code = lanAccessCode, relative_path = ""
+            });
+            var lanEntryArray = lanEntries.ValueKind == JsonValueKind.Array ? lanEntries : lanEntries.TryGetProperty("result", out var lanList) ? lanList : default;
+            Require(lanEntryArray.ValueKind == JsonValueKind.Array
+                && lanEntryArray.EnumerateArray().Any(item => item.GetProperty("name").GetString() == "mcp-upload.bin"),
+                "MCP LAN list returns the uploaded file");
+            var lanDownload = await CallAsync(client, host.Endpoint, token, 923, "lan_files_download_start", new
+            {
+                address = lanAddress, access_code = lanAccessCode, relative_path = "mcp-upload.bin",
+                local_path = lanDestination, request_id = "lan-download-once"
+            });
+            var lanDownloadId = lanDownload.GetProperty("taskId").GetString() ?? throw new InvalidOperationException("LAN download returned no task id");
+            var lanDownloadStatus = await WaitForLanTaskAsync(client, host.Endpoint, token, lanDownloadId, 924);
+            Require(lanDownloadStatus.GetProperty("state").GetString() == "completed"
+                && (await File.ReadAllBytesAsync(lanDestination)).SequenceEqual(lanPayload),
+                "MCP LAN download task preserves the file bytes");
+            var stoppedLan = await CallAsync(client, host.Endpoint, token, 925, "lan_files_stop_server", new { });
+            Require(!stoppedLan.GetProperty("running").GetBoolean(),
+                "MCP stops the shared LAN file server");
+            var pidOpened = await CallAsync(client, host.Endpoint, token, 926, "pid_open", new
+            {
+                transport = "tcp-client", host = "127.0.0.1", port = pidFixture.Port, name = "MCP PID"
+            });
+            var pidSessionId = pidOpened.GetProperty("sessionId").GetString() ?? throw new InvalidOperationException("pid_open returned no session id");
+            await Task.Delay(200);
+            var pidSnapshot = await CallAsync(client, host.Endpoint, token, 927, "pid_snapshot", new { session_id = pidSessionId });
+            var pidChannel = pidSnapshot.GetProperty("channels").EnumerateArray().First();
+            Require(pidChannel.GetProperty("target").GetInt32() == 1234
+                && Math.Abs(pidChannel.GetProperty("actual").GetDouble() - 1200) < 0.01,
+                "MCP PID snapshot returns structured target and actual samples");
+            _ = await CallAsync(client, host.Endpoint, token, 928, "pid_set_parameters", new
+            {
+                session_id = pidSessionId, channel = 1, p = 2.5, i = 0.25, d = 0.01
+            });
+            _ = await CallAsync(client, host.Endpoint, token, 929, "pid_set_target", new { session_id = pidSessionId, channel = 1, target = 1500 });
+            _ = await CallAsync(client, host.Endpoint, token, 930, "pid_set_period", new { session_id = pidSessionId, channel = 1, period = 100 });
+            _ = await CallAsync(client, host.Endpoint, token, 931, "pid_control", new { session_id = pidSessionId, channel = 1, action = "start" });
+            await Task.Delay(150);
+            Require(pidFixture.Commands.Any(command => command.Address == 1 && command.Command == 16)
+                && pidFixture.Commands.Any(command => command.Address == 1 && command.Command == 17)
+                && pidFixture.Commands.Any(command => command.Address == 1 && command.Command == 21)
+                && pidFixture.Commands.Any(command => command.Address == 1 && command.Command == 18),
+                "MCP PID tools send parameters, target, period and start commands to the device");
+            var pidCsv = Path.Combine(directory, "pid-export.csv");
+            _ = await CallAsync(client, host.Endpoint, token, 932, "pid_export_csv", new { session_id = pidSessionId, path = pidCsv });
+            Require(File.Exists(pidCsv) && (await File.ReadAllTextAsync(pidCsv)).Contains("channel", StringComparison.Ordinal),
+                "MCP PID CSV export writes retained samples");
+            _ = await CallAsync(client, host.Endpoint, token, 933, "pid_clear_samples", new { session_id = pidSessionId });
+            _ = await CallResultAsync(client, host.Endpoint, token, 934, "pid_close", new { session_id = pidSessionId });
+
+            var cameraOpened = await CallAsync(client, host.Endpoint, token, 935, "camera_open", new
+            {
+                transport = "tcp-client", host = "127.0.0.1", port = cameraFixture.Port, name = "MCP Camera"
+            });
+            var cameraSessionId = cameraOpened.GetProperty("sessionId").GetString() ?? throw new InvalidOperationException("camera_open returned no session id");
+            await Task.Delay(250);
+            var cameraStatus = await CallAsync(client, host.Endpoint, token, 936, "camera_status", new { session_id = cameraSessionId });
+            Require(cameraStatus.GetProperty("frames").GetInt64() >= 1
+                && cameraStatus.GetProperty("formats").GetArrayLength() >= 1,
+                "MCP camera status returns decoded frame and format counters");
+            var captured = await CallAsync(client, host.Endpoint, token, 937, "camera_capture", new
+            {
+                session_id = cameraSessionId, device = 0, wait_ms = 2000
+            });
+            var cameraPng = Convert.FromBase64String(captured.GetProperty("data").GetString() ?? "");
+            Require(cameraPng.Length > 8 && cameraPng[0] == 0x89 && cameraPng[1] == 0x50 && cameraPng[2] == 0x4E && cameraPng[3] == 0x47,
+                "MCP camera capture returns a native PNG frame");
+            var registerWrite = await CallAsync(client, host.Endpoint, token, 938, "camera_register_write", new
+            {
+                session_id = cameraSessionId, device = 0, address = 16, value = 66, address_width = 1, value_width = 1
+            });
+            Require(registerWrite.GetProperty("value").GetString()?.Contains("写入成功", StringComparison.Ordinal) == true,
+                "MCP camera register write waits for device acknowledgement");
+            var registerRead = await CallAsync(client, host.Endpoint, token, 939, "camera_register_read", new
+            {
+                session_id = cameraSessionId, device = 0, address = 16, address_width = 1, value_width = 1
+            });
+            Require(registerRead.GetProperty("value").GetString()?.Contains("读取成功", StringComparison.Ordinal) == true,
+                "MCP camera register read returns the device response");
+            _ = await CallResultAsync(client, host.Endpoint, token, 940, "camera_close", new { session_id = cameraSessionId });
         }
         finally
         {
             desktopHost.Close();
+            debugHost.Close();
             await host.DisposeAsync();
             await automation.DisposeAsync();
             foreach (var window in Application.Current.Windows.OfType<DownloadManagerWindow>().ToArray()) window.Close();
+            foreach (var window in Application.Current.Windows.OfType<LanFileShareWindow>().ToArray()) window.Close();
             await model.DisposeAsync();
             try { Directory.Delete(directory, true); } catch { }
         }
+    }
+    private static async Task<JsonElement> WaitForRemoteFileTaskAsync(HttpClient client, string endpoint, string token,
+        string taskId, int requestId)
+    {
+        for (var attempt = 0; attempt < 200; attempt++)
+        {
+            await Task.Delay(25);
+            var status = await CallAsync(client, endpoint, token, requestId, "remote_fs_task_status", new { task_id = taskId });
+            var state = status.GetProperty("state").GetString();
+            if (state is "completed" or "canceled" or "failed") return status;
+        }
+        throw new TimeoutException("SSH file task did not reach a terminal state.");
+    }
+    private static async Task<JsonElement> WaitForLanTaskAsync(HttpClient client, string endpoint, string token,
+        string taskId, int requestId)
+    {
+        for (var attempt = 0; attempt < 400; attempt++)
+        {
+            await Task.Delay(25);
+            var status = await CallAsync(client, endpoint, token, requestId, "lan_files_task_status", new { task_id = taskId });
+            var state = status.GetProperty("state").GetString();
+            if (state is "completed" or "canceled" or "failed") return status;
+        }
+        throw new TimeoutException("LAN file task did not reach a terminal state.");
     }
     private static async Task<JsonElement> WaitForDownloadAsync(HttpClient client, string endpoint, string token,
         string taskId, int requestId)
@@ -547,6 +787,112 @@ internal static class McpSmokeChecks
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
+    private sealed record DebugFixtureCommand(byte Address, byte Command, byte[] Payload);
+
+    private sealed class PidDebugFixture : IAsyncDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+        private readonly Task _worker;
+        public PidDebugFixture()
+        {
+            _listener.Start(); Port = ((IPEndPoint)_listener.LocalEndpoint).Port; _worker = RunAsync(_stop.Token);
+        }
+        public int Port { get; }
+        public ConcurrentQueue<DebugFixtureCommand> Commands { get; } = new();
+        private async Task RunAsync(CancellationToken token)
+        {
+            try
+            {
+                using var peer = await _listener.AcceptTcpClientAsync(token);
+                using var stream = peer.GetStream();
+                var target = new byte[4]; BinaryPrimitives.WriteInt32LittleEndian(target, 1234);
+                var actual = new byte[4]; BinaryPrimitives.WriteInt32LittleEndian(actual, 1200);
+                var pid = new byte[12];
+                BinaryPrimitives.WriteSingleLittleEndian(pid, 1.0f);
+                BinaryPrimitives.WriteSingleLittleEndian(pid.AsSpan(4), 0.1f);
+                BinaryPrimitives.WriteSingleLittleEndian(pid.AsSpan(8), 0.01f);
+                var period = new byte[4]; BinaryPrimitives.WriteUInt32LittleEndian(period, 200);
+                var initial = new[] {
+                    DebugToolPacketReader.Encode(false, 1, 1, target),
+                    DebugToolPacketReader.Encode(false, 1, 2, actual),
+                    DebugToolPacketReader.Encode(false, 1, 3, pid),
+                    DebugToolPacketReader.Encode(false, 1, 4, []),
+                    DebugToolPacketReader.Encode(false, 1, 6, period)
+                };
+                await stream.WriteAsync(initial.SelectMany(item => item).ToArray(), token);
+                var reader = new DebugToolPacketReader(false, false);
+                var buffer = new byte[4096];
+                while (!token.IsCancellationRequested)
+                {
+                    var read = await stream.ReadAsync(buffer, token);
+                    if (read == 0) break;
+                    reader.Feed(buffer.AsSpan(0, read), packet =>
+                        Commands.Enqueue(new DebugFixtureCommand(packet.Address, packet.Command, packet.Payload)));
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException or SocketException or ObjectDisposedException) { }
+        }
+        public async ValueTask DisposeAsync()
+        {
+            _stop.Cancel(); _listener.Stop(); try { await _worker; } catch { } _stop.Dispose();
+        }
+    }
+
+    private sealed class CameraDebugFixture : IAsyncDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+        private readonly SemaphoreSlim _send = new(1, 1);
+        private readonly Task _worker;
+        public CameraDebugFixture()
+        {
+            _listener.Start(); Port = ((IPEndPoint)_listener.LocalEndpoint).Port; _worker = RunAsync(_stop.Token);
+        }
+        public int Port { get; }
+        private async Task RunAsync(CancellationToken token)
+        {
+            try
+            {
+                using var peer = await _listener.AcceptTcpClientAsync(token);
+                using var stream = peer.GetStream();
+                var format = new byte[] { 5, 2, 0, 2, 0 };
+                var rgb = new byte[] { 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255 };
+                await WriteAsync(stream, DebugToolPacketReader.Encode(true, 0, 1, format), token);
+                await WriteAsync(stream, DebugToolPacketReader.Encode(true, 0, 2, rgb), token);
+                var reader = new DebugToolPacketReader(true, false);
+                var buffer = new byte[4096];
+                while (!token.IsCancellationRequested)
+                {
+                    var read = await stream.ReadAsync(buffer, token);
+                    if (read == 0) break;
+                    var replies = new List<byte[]>();
+                    reader.Feed(buffer.AsSpan(0, read), packet =>
+                    {
+                        if (packet.Command == 0x10)
+                            replies.Add(DebugToolPacketReader.Encode(true, packet.Address, 0, [0]));
+                        else if (packet.Command == 0x11 && packet.Payload.Length >= 2)
+                        {
+                            var sequence = BinaryPrimitives.ReadUInt16LittleEndian(packet.Payload);
+                            replies.Add(DebugToolPacketReader.Encode(true, packet.Address, 0x11, [0, (byte)sequence, (byte)(sequence >> 8), 0x42]));
+                        }
+                    });
+                    foreach (var reply in replies) await WriteAsync(stream, reply, token);
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException or SocketException or ObjectDisposedException) { }
+        }
+        private async Task WriteAsync(NetworkStream stream, byte[] data, CancellationToken token)
+        {
+            await _send.WaitAsync(token);
+            try { await stream.WriteAsync(data, token); }
+            finally { _send.Release(); }
+        }
+        public async ValueTask DisposeAsync()
+        {
+            _stop.Cancel(); _listener.Stop(); try { await _worker; } catch { } _send.Dispose(); _stop.Dispose();
+        }
+    }
     private sealed class VncMcpFixture : IAsyncDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);

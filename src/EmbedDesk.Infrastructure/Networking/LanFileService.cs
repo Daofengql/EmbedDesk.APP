@@ -32,6 +32,8 @@ public sealed partial class LanFileService : IAsyncDisposable
     private string _root = string.Empty, _name = "EmbedDesk 文件服务";
     private int _sequence;
     public bool IsRunning => _listener is not null;
+    public string Root => _root;
+    public string Name => _name;
     public int Port { get; private set; }
     public string AccessCode { get; private set; } = string.Empty;
     public IReadOnlyList<string> EndpointAddresses => LocalAddresses().Select(a => $"http://{a}:{Port}").ToArray();

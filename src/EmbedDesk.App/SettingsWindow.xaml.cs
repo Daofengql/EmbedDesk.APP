@@ -67,6 +67,9 @@ public partial class SettingsWindow : Window
         McpSystemInfo.IsChecked = mcpSettings.AllowSystemInfo;
         McpS3.IsChecked = mcpSettings.AllowS3;
         McpDownloads.IsChecked = mcpSettings.AllowDownloads;
+        McpLanFiles.IsChecked = mcpSettings.AllowLanFiles;
+        McpPidTools.IsChecked = mcpSettings.AllowPidTools;
+        McpCameraTools.IsChecked = mcpSettings.AllowCameraTools;
         McpDesktopScreenshots.IsChecked = mcpSettings.AllowDesktopScreenshots;
         McpDesktopInput.IsChecked = mcpSettings.AllowDesktopInput;
         McpHighRisk.IsChecked = mcpSettings.AllowHighRiskOperations;
@@ -371,6 +374,9 @@ public partial class SettingsWindow : Window
             AllowSystemInfo = McpSystemInfo.IsChecked == true,
             AllowS3 = McpS3.IsChecked == true,
             AllowDownloads = McpDownloads.IsChecked == true,
+            AllowLanFiles = McpLanFiles.IsChecked == true,
+            AllowPidTools = McpPidTools.IsChecked == true,
+            AllowCameraTools = McpCameraTools.IsChecked == true,
             AllowDesktopScreenshots = McpDesktopScreenshots.IsChecked == true,
             AllowDesktopInput = McpDesktopInput.IsChecked == true,
             AllowHighRiskOperations = McpHighRisk.IsChecked == true
@@ -394,6 +400,9 @@ public partial class SettingsWindow : Window
         McpSystemInfo.IsChecked = enabled;
         McpS3.IsChecked = enabled;
         McpDownloads.IsChecked = enabled;
+        McpLanFiles.IsChecked = enabled;
+        McpPidTools.IsChecked = enabled;
+        McpCameraTools.IsChecked = enabled;
         McpDesktopScreenshots.IsChecked = enabled;
         McpDesktopInput.IsChecked = enabled;
         McpActiveProbes.IsChecked = enabled;

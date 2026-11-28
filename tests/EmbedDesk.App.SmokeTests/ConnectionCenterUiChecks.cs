@@ -88,7 +88,7 @@ internal static class ConnectionCenterUiChecks
         CheckRelayEditorAlignment(settings);
         for (var index = 0; index < tabs.Items.Count; index++) { tabs.SelectedIndex = index; await CaptureAsync(settings, "settings-" + index, 680, 570); if (index == 0) CheckRelayEditorAlignment(settings); }
         DeviceConnectionsChecks.Require(settings.FindName("McpHarnessTargetBox") is ComboBox && settings.FindName("InstallMcpHarnessButton") is Button && settings.FindName("RemoveMcpHarnessButton") is Button, "MCP settings expose harness detection and install controls");
-        var capabilityBoxes = new[] { "McpSerialWrites", "McpTransportWrites", "McpDeviceControl", "McpTerminalWrites", "McpRemoteExec", "McpIperf3", "McpDownloads", "McpNetworkDiscovery", "McpRemoteFiles", "McpRemoteFileWrites", "McpDesktopScreenshots", "McpDesktopInput", "McpActiveProbes", "McpS3", "McpSystemInfo" }
+        var capabilityBoxes = new[] { "McpSerialWrites", "McpTransportWrites", "McpDeviceControl", "McpTerminalWrites", "McpRemoteExec", "McpIperf3", "McpDownloads", "McpLanFiles", "McpNetworkDiscovery", "McpPidTools", "McpCameraTools", "McpRemoteFiles", "McpRemoteFileWrites", "McpDesktopScreenshots", "McpDesktopInput", "McpActiveProbes", "McpS3", "McpSystemInfo" }
             .Select(name => (CheckBox)settings.FindName(name)).ToArray();
         ((Button)settings.FindName("McpSelectAllCapabilities")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var selectedAll = capabilityBoxes.All(box => box.IsChecked == true);

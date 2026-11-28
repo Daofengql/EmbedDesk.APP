@@ -32,7 +32,7 @@ public sealed class McpStreamBuffer
         get { lock (_gate) return _chunks.Count == 0 ? _nextSequence : _chunks[0].Sequence; }
     }
 
-    public (long SequenceStart, long NextSequence) Append(DateTimeOffset timestamp, bool received, ReadOnlyMemory<byte> data)
+    public (long SequenceStart, long NextSequence) Append(DateTimeOffset timestamp, bool received, ReadOnlyMemory<byte> data, string? remoteEndpoint = null)
     {
         if (data.IsEmpty) return (LastSequence, LastSequence + 1);
         long start = 0, next = 0;
@@ -45,7 +45,7 @@ public sealed class McpStreamBuffer
                 var sequence = _nextSequence++;
                 if (start == 0) start = sequence;
                 next = sequence + 1;
-                _chunks.Add(new BufferedChunk(sequence, timestamp, received, data.Slice(offset, count).ToArray()));
+                _chunks.Add(new BufferedChunk(sequence, timestamp, received, remoteEndpoint, data.Slice(offset, count).ToArray()));
                 _bytes += count;
             }
             while (_bytes > _capacityBytes && _chunks.Count > 1)
@@ -109,6 +109,7 @@ public sealed class McpStreamBuffer
                 chunk.Sequence,
                 chunk.Timestamp,
                 chunk.Received ? "rx" : "tx",
+                chunk.RemoteEndpoint,
                 Convert.ToBase64String(chunk.Data),
                 Encoding.UTF8.GetString(chunk.Data),
                 chunk.Data.Length));
@@ -123,5 +124,5 @@ public sealed class McpStreamBuffer
 
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    private sealed record BufferedChunk(long Sequence, DateTimeOffset Timestamp, bool Received, byte[] Data);
+    private sealed record BufferedChunk(long Sequence, DateTimeOffset Timestamp, bool Received, string? RemoteEndpoint, byte[] Data);
 }

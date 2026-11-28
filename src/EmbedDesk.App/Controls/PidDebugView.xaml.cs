@@ -9,6 +9,8 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using EmbedDesk.Core.Abstractions;
 using EmbedDesk.Core.Models;
+using EmbedDesk.Infrastructure.Diagnostics;
+using EmbedDesk.Mcp;
 using Microsoft.Win32;
 
 namespace EmbedDesk.App.Controls;
@@ -241,6 +243,73 @@ public partial class PidDebugView : UserControl
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
+    internal Task ConnectForAutomationAsync(DebugToolEndpoint endpoint) => Connection.StartForAutomationAsync(endpoint);
+
+    internal McpPidSnapshot SnapshotAutomation(string sessionId)
+    {
+        lock (_sync)
+        {
+            return new McpPidSnapshot(sessionId, Connection.Status, _samples, _invalid,
+                _channels.Select((channel, index) => new McpPidChannel(index + 1, channel.Target, channel.Actual,
+                    channel.P, channel.I, channel.D, channel.Period, channel.Running, channel.Samples.Count)).ToArray());
+        }
+    }
+
+    internal async Task<McpDebugCommandResult> SetAutomationParametersAsync(string sessionId, int channelNumber,
+        float p, float i, float d)
+    {
+        ValidateChannel(channelNumber);
+        if (!float.IsFinite(p) || !float.IsFinite(i) || !float.IsFinite(d))
+            throw new ArgumentException("PID values must be finite.");
+        var payload = new byte[12];
+        BinaryPrimitives.WriteSingleLittleEndian(payload, p);
+        BinaryPrimitives.WriteSingleLittleEndian(payload.AsSpan(4), i);
+        BinaryPrimitives.WriteSingleLittleEndian(payload.AsSpan(8), d);
+        await Connection.SendAsync(DebugToolPacketReader.Encode(false, (byte)channelNumber, 16, payload));
+        return new McpDebugCommandResult(sessionId, "set_parameters", true, "PID 参数指令已发送；以设备回传状态为准。");
+    }
+
+    internal async Task<McpDebugCommandResult> SetAutomationTargetAsync(string sessionId, int channelNumber, int target)
+    {
+        ValidateChannel(channelNumber);
+        var payload = new byte[4]; BinaryPrimitives.WriteInt32LittleEndian(payload, target);
+        await Connection.SendAsync(DebugToolPacketReader.Encode(false, (byte)channelNumber, 17, payload));
+        return new McpDebugCommandResult(sessionId, "set_target", true, "目标值指令已发送；以设备回传状态为准。");
+    }
+
+    internal async Task<McpDebugCommandResult> SetAutomationPeriodAsync(string sessionId, int channelNumber, uint period)
+    {
+        ValidateChannel(channelNumber);
+        if (period == 0) throw new ArgumentOutOfRangeException(nameof(period), "period must be greater than zero.");
+        var payload = new byte[4]; BinaryPrimitives.WriteUInt32LittleEndian(payload, period);
+        await Connection.SendAsync(DebugToolPacketReader.Encode(false, (byte)channelNumber, 21, payload));
+        return new McpDebugCommandResult(sessionId, "set_period", true, "周期指令已发送；以设备回传状态为准。");
+    }
+
+    internal async Task<McpDebugCommandResult> ControlAutomationAsync(string sessionId, int channelNumber, string action)
+    {
+        ValidateChannel(channelNumber);
+        var command = action?.Trim().ToLowerInvariant() switch
+        {
+            "start" => (byte)18,
+            "stop" => (byte)19,
+            "reset" => (byte)20,
+            _ => throw new ArgumentException("action must be start, stop or reset.")
+        };
+        await Connection.SendAsync(DebugToolPacketReader.Encode(false, (byte)channelNumber, command, []));
+        return new McpDebugCommandResult(sessionId, action!, true, "控制指令已发送；以设备回传状态为准。");
+    }
+
+    internal McpDebugCommandResult ClearAutomation(string sessionId)
+    {
+        Clear();
+        return new McpDebugCommandResult(sessionId, "clear_samples", true, "本地曲线采样已清空。");
+    }
+
+    private static void ValidateChannel(int channelNumber)
+    {
+        if (channelNumber is < 1 or > 5) throw new ArgumentOutOfRangeException(nameof(channelNumber), "channel must be 1-5.");
+    }
     public Task ShutdownAsync() => _shutdown ??= ShutdownCoreAsync();
     private async Task ShutdownCoreAsync()
     {

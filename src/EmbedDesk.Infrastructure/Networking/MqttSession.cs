@@ -1,8 +1,10 @@
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using EmbedDesk.Core.Abstractions;
 using EmbedDesk.Core.Models;
 using MQTTnet;
 using MQTTnet.Client;
+using MQTTnet.Formatter;
 using MQTTnet.Protocol;
 
 namespace EmbedDesk.Infrastructure.Networking;
@@ -12,7 +14,7 @@ namespace EmbedDesk.Infrastructure.Networking;
 /// the configured topic as both the subscription and publish topic so the
 /// regular receive/send panes remain useful for broker loopback tests.
 /// </summary>
-internal sealed class MqttSession : ITransportSession
+internal sealed class MqttSession : IMqttTransportSession
 {
     private readonly object _gate = new();
     private readonly TransportOptions _options;
@@ -20,11 +22,16 @@ internal sealed class MqttSession : ITransportSession
     private CancellationTokenSource? _lifetime;
     private Task? _worker;
     private IMqttClient? _client;
+    private readonly List<MqttSubscription> _subscriptions;
     private TransportSessionState _state = TransportSessionState.Created;
 
     public MqttSession(TransportOptions options)
     {
         _options = options;
+        var topics = options.MqttSubscribeTopics.Count > 0 ? options.MqttSubscribeTopics : [options.MqttTopic];
+        var qos = ValidateQualityOfService(options.MqttQualityOfService);
+        _subscriptions = topics.Where(topic => !string.IsNullOrWhiteSpace(topic)).Distinct(StringComparer.Ordinal)
+            .Select(topic => new MqttSubscription(topic.Trim(), qos)).ToList();
         Id = Guid.NewGuid().ToString("N");
     }
 
@@ -33,6 +40,7 @@ internal sealed class MqttSession : ITransportSession
     public string? BoundLocalEndpoint { get; private set; }
     public TransportSessionState State { get { lock (_gate) return _state; } }
     public event EventHandler<TransportMessage>? MessageReceived;
+    public IReadOnlyList<MqttSubscription> Subscriptions { get { lock (_gate) return _subscriptions.ToArray(); } }
 
     public Task StartAsync(CancellationToken cancellationToken = default)
     {
@@ -77,21 +85,70 @@ internal sealed class MqttSession : ITransportSession
         SetState(TransportSessionState.Stopped);
     }
 
-    public async Task SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
+    public Task SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
     {
+        var topic = string.IsNullOrWhiteSpace(_options.MqttPublishTopic) ? _options.MqttTopic : _options.MqttPublishTopic;
+        return PublishAsync(topic, data, _options.MqttQualityOfService, _options.MqttRetain, cancellationToken);
+    }
+
+    public async Task PublishAsync(string topic, ReadOnlyMemory<byte> data, int qualityOfService, bool retain,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(topic)) throw new ArgumentException("topic is required.", nameof(topic));
         if (data.IsEmpty) return;
+        var qos = ValidateQualityOfService(qualityOfService);
         IMqttClient? client;
         lock (_gate) client = _client;
         if (client?.IsConnected != true) throw new InvalidOperationException("MQTT 尚未连接到代理服务器。");
         var message = _factory.CreateApplicationMessageBuilder()
-            .WithTopic(_options.MqttTopic)
+            .WithTopic(topic.Trim())
             .WithPayload(data.ToArray())
-            .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtMostOnce)
+            .WithQualityOfServiceLevel((MqttQualityOfServiceLevel)qos)
+            .WithRetainFlag(retain)
             .Build();
         await client.PublishAsync(message, cancellationToken);
-        Publish(TransportEventKind.Sent, _options.MqttTopic, data, null, null);
+        Publish(TransportEventKind.Sent, topic.Trim(), data, null, null);
     }
 
+    public async Task SubscribeAsync(IReadOnlyList<MqttSubscription> subscriptions,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(subscriptions);
+        if (subscriptions.Count == 0) return;
+        var normalized = subscriptions.Select(item => new MqttSubscription(item.Topic.Trim(),
+            ValidateQualityOfService(item.QualityOfService))).ToArray();
+        if (normalized.Any(item => item.Topic.Length == 0)) throw new ArgumentException("Subscription topics cannot be empty.");
+        IMqttClient? client;
+        lock (_gate) client = _client;
+        if (client?.IsConnected != true) throw new InvalidOperationException("MQTT 尚未连接到代理服务器。");
+        var builder = _factory.CreateSubscribeOptionsBuilder();
+        foreach (var subscription in normalized)
+            builder.WithTopicFilter(subscription.Topic, (MqttQualityOfServiceLevel)subscription.QualityOfService,
+                false, false, MqttRetainHandling.SendAtSubscribe);
+        await client.SubscribeAsync(builder.Build(), cancellationToken);
+        lock (_gate)
+        {
+            foreach (var subscription in normalized)
+            {
+                var index = _subscriptions.FindIndex(item => string.Equals(item.Topic, subscription.Topic, StringComparison.Ordinal));
+                if (index >= 0) _subscriptions[index] = subscription; else _subscriptions.Add(subscription);
+            }
+        }
+    }
+
+    public async Task UnsubscribeAsync(IReadOnlyList<string> topics, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(topics);
+        var normalized = topics.Select(topic => topic.Trim()).Where(topic => topic.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+        if (normalized.Length == 0) return;
+        IMqttClient? client;
+        lock (_gate) client = _client;
+        if (client?.IsConnected != true) throw new InvalidOperationException("MQTT 尚未连接到代理服务器。");
+        var builder = _factory.CreateUnsubscribeOptionsBuilder();
+        foreach (var topic in normalized) builder.WithTopicFilter(topic);
+        await client.UnsubscribeAsync(builder.Build(), cancellationToken);
+        lock (_gate) _subscriptions.RemoveAll(item => normalized.Contains(item.Topic, StringComparer.Ordinal));
+    }
     public Task SendToAsync(ReadOnlyMemory<byte> data, string remoteEndpoint, CancellationToken cancellationToken = default)
         => SendAsync(data, cancellationToken);
 
@@ -128,10 +185,16 @@ internal sealed class MqttSession : ITransportSession
                 if (result.ResultCode != MqttClientConnectResultCode.Success)
                     throw new InvalidOperationException($"MQTT 连接被代理拒绝：{result.ResultCode} {result.ReasonString}".Trim());
                 BoundLocalEndpoint = Endpoint;
-                var subscription = _factory.CreateSubscribeOptionsBuilder()
-                    .WithTopicFilter(_options.MqttTopic, MqttQualityOfServiceLevel.AtMostOnce, false, false, MqttRetainHandling.SendAtSubscribe)
-                    .Build();
-                await client.SubscribeAsync(subscription, cancellationToken);
+                MqttSubscription[] subscriptions;
+                lock (_gate) subscriptions = _subscriptions.ToArray();
+                if (subscriptions.Length > 0)
+                {
+                    var subscribeBuilder = _factory.CreateSubscribeOptionsBuilder();
+                    foreach (var subscription in subscriptions)
+                        subscribeBuilder.WithTopicFilter(subscription.Topic,
+                            (MqttQualityOfServiceLevel)subscription.QualityOfService, false, false, MqttRetainHandling.SendAtSubscribe);
+                    await client.SubscribeAsync(subscribeBuilder.Build(), cancellationToken);
+                }
                 SetState(TransportSessionState.Connected);
                 Publish(TransportEventKind.Connected, Endpoint, ReadOnlyMemory<byte>.Empty, null, null);
                 await ended.Task.WaitAsync(cancellationToken);
@@ -171,12 +234,54 @@ internal sealed class MqttSession : ITransportSession
         var builder = _factory.CreateClientOptionsBuilder()
             .WithClientId(string.IsNullOrWhiteSpace(_options.MqttClientId) ? $"embeddesk-{Guid.NewGuid():N}" : _options.MqttClientId)
             .WithTcpServer(_options.RemoteHost, _options.RemotePort)
-            .WithCleanSession();
-        if (!string.IsNullOrWhiteSpace(_options.MqttUsername)) builder.WithCredentials(_options.MqttUsername, _options.MqttPassword ?? string.Empty);
-        if (_options.MqttUseTls) builder.WithTlsOptions(_ => { });
+            .WithCleanSession(_options.MqttCleanSession)
+            .WithKeepAlivePeriod(TimeSpan.FromSeconds(Math.Clamp(_options.MqttKeepAliveSeconds, 1, 65535)))
+            .WithProtocolVersion((MqttProtocolVersion)ValidateProtocolVersion(_options.MqttProtocolVersion));
+        if (!string.IsNullOrWhiteSpace(_options.MqttUsername))
+            builder.WithCredentials(_options.MqttUsername, _options.MqttPassword ?? string.Empty);
+        if (!string.IsNullOrWhiteSpace(_options.MqttWillTopic))
+            builder.WithWillTopic(_options.MqttWillTopic.Trim())
+                .WithWillPayload(_options.MqttWillPayload)
+                .WithWillQualityOfServiceLevel((MqttQualityOfServiceLevel)ValidateQualityOfService(_options.MqttWillQualityOfService))
+                .WithWillRetain(_options.MqttWillRetain);
+        if (_options.MqttUseTls)
+        {
+            builder.WithTlsOptions(tls =>
+            {
+                tls.UseTls();
+                if (!string.IsNullOrWhiteSpace(_options.MqttCaCertificatePath))
+                {
+                    var ca = LoadCertificate(_options.MqttCaCertificatePath, string.Empty);
+                    tls.WithTrustChain(new X509Certificate2Collection(ca));
+                }
+                if (!string.IsNullOrWhiteSpace(_options.MqttClientCertificatePath))
+                {
+                    var clientCertificate = LoadCertificate(_options.MqttClientCertificatePath,
+                        _options.MqttClientCertificatePassword);
+                    tls.WithClientCertificates([clientCertificate]);
+                }
+                tls.WithTargetHost(_options.RemoteHost);
+            });
+        }
         return builder.Build();
     }
 
+    private static int ValidateQualityOfService(int value) => value is >= 0 and <= 2
+        ? value : throw new ArgumentOutOfRangeException(nameof(value), "MQTT QoS must be 0, 1 or 2.");
+
+    private static int ValidateProtocolVersion(int value) => value is 4 or 5
+        ? value : throw new ArgumentOutOfRangeException(nameof(value), "MQTT protocol version must be 4 or 5.");
+
+    private static X509Certificate2 LoadCertificate(string path, string password)
+    {
+        path = Path.GetFullPath(path);
+        if (!File.Exists(path)) throw new FileNotFoundException("MQTT certificate file was not found.", path);
+        var extension = Path.GetExtension(path);
+        if (extension.Equals(".pem", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".crt", StringComparison.OrdinalIgnoreCase))
+            return X509Certificate2.CreateFromPemFile(path);
+        return new X509Certificate2(path, password, X509KeyStorageFlags.EphemeralKeySet);
+    }
     private string Endpoint => $"{_options.RemoteHost}:{_options.RemotePort}";
 
     private void SetState(TransportSessionState state)

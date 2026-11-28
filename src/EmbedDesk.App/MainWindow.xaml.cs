@@ -45,6 +45,7 @@ public partial class MainWindow : Window
         StateChanged += (_, _) => SaveWindowPreferences(viewModel.AppSettings);
         WindowTheme.ApplyDarkTitleBar(this);
         DataContext = viewModel;
+        viewModel.DebugAssistant = DebugAssistant;
         SourceInitialized += (_, _) =>
         {
             _directoryDrop = new NativeDirectoryDropTarget(

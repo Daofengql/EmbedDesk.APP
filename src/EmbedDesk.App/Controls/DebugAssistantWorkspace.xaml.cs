@@ -368,6 +368,37 @@ public partial class DebugAssistantWorkspace : UserControl
 
     private void ShowWorkspaceError(string message) { WorkspaceMessage.Text = message; WorkspaceMessageBorder.Visibility = Visibility.Visible; }
 
+    internal async Task<DebugSessionTab> OpenPidForAutomationAsync(DebugToolEndpoint endpoint, string name,
+        CancellationToken cancellationToken = default)
+    {
+        if (_vm is null) throw new InvalidOperationException("调试助手未初始化。");
+        cancellationToken.ThrowIfCancellationRequested();
+        var tab = AddPidSession() ?? throw new InvalidOperationException("无法创建 PID 会话。");
+        var view = (PidDebugView)tab.Owner;
+        await ApplyConnectionAsync(tab, endpoint);
+        await view.ConnectForAutomationAsync(endpoint);
+        tab.Kind = "PID";
+        tab.Name = name;
+        tab.HasCustomName = true;
+        return tab;
+    }
+
+    internal async Task<DebugSessionTab> OpenCameraForAutomationAsync(DebugToolEndpoint endpoint, string name,
+        CancellationToken cancellationToken = default)
+    {
+        if (_vm is null) throw new InvalidOperationException("调试助手未初始化。");
+        cancellationToken.ThrowIfCancellationRequested();
+        var tab = AddCameraSession() ?? throw new InvalidOperationException("无法创建摄像头会话。");
+        var view = (CameraDebugView)tab.Owner;
+        await ApplyConnectionAsync(tab, endpoint);
+        await view.ConnectForAutomationAsync(endpoint);
+        tab.Kind = "摄像头";
+        tab.Name = name;
+        tab.HasCustomName = true;
+        return tab;
+    }
+
+    internal Task CloseAutomationSessionAsync(DebugSessionTab tab) => CloseTabAsync(tab, confirm: false);
     internal DebugSessionTab? AddPidSession()
     {
         if (_vm is null) return null;

@@ -1,4 +1,4 @@
-﻿using EmbedDesk.Core.Models;
+using EmbedDesk.Core.Models;
 
 namespace EmbedDesk.Core.Abstractions;
 
@@ -17,6 +17,14 @@ public interface ITransportSession : IAsyncDisposable
         => SendAsync(data, cancellationToken);
 }
 
+public interface IMqttTransportSession : ITransportSession
+{
+    IReadOnlyList<MqttSubscription> Subscriptions { get; }
+    Task PublishAsync(string topic, ReadOnlyMemory<byte> data, int qualityOfService, bool retain,
+        CancellationToken cancellationToken = default);
+    Task SubscribeAsync(IReadOnlyList<MqttSubscription> subscriptions, CancellationToken cancellationToken = default);
+    Task UnsubscribeAsync(IReadOnlyList<string> topics, CancellationToken cancellationToken = default);
+}
 public interface ITransportService
 {
     ITransportSession CreateSession(TransportOptions options);

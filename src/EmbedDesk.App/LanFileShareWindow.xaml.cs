@@ -12,7 +12,8 @@ using EmbedDesk.Infrastructure.Networking;
 namespace EmbedDesk.App;
 public partial class LanFileShareWindow : Window
 {
-    private readonly LanFileService _service = new();
+    private readonly LanFileService _service;
+    private readonly bool _ownsService;
     private CancellationTokenSource? _operationCancellation;
     private Task _operation = Task.CompletedTask;
     private Task? _shutdown;
@@ -57,9 +58,11 @@ public partial class LanFileShareWindow : Window
         { SourcePath = source; RemotePath = remote; Overwrite = overwrite; Name = Path.GetFileName(source); Address = address; AccessCode = code; }
         internal void OnPropertyChanged(string name) => PropertyChanged?.Invoke(this, new(name));
     }
-    public LanFileShareWindow()
+    public LanFileShareWindow(LanFileService? service = null)
     {
-        InitializeComponent(); WindowTheme.ApplyDarkTitleBar(this); _service.Error += OnServerError; TransferList.ItemsSource = _transferItems; UpdatePathUi();
+        _ownsService = service is null;
+        _service = service ?? new LanFileService();
+        InitializeComponent(); WindowTheme.ApplyDarkTitleBar(this); _service.Error += OnServerError; TransferList.ItemsSource = _transferItems; UpdatePathUi(); SyncServiceState();
     }
     private void OnServerError(object? sender, string error) => Dispatcher.BeginInvoke(new Action(() => { if (!_cleaned) ErrorText.Text = error; }));
     private void ChooseRoot_Click(object sender, RoutedEventArgs e)
@@ -344,7 +347,9 @@ public partial class LanFileShareWindow : Window
         foreach (var item in _transferItems.Where(i => i.Running)) item.Cancellation.Cancel();
         await _operation; await Task.WhenAll(_transferItems.Select(i => i.Work));
         foreach (var item in _transferItems) item.Cancellation.Dispose();
-        _service.Error -= OnServerError; await _service.DisposeAsync(); _uploadSlots.Dispose(); _cleaned = true;
+        _service.Error -= OnServerError;
+        if (_ownsService) await _service.DisposeAsync();
+        _uploadSlots.Dispose(); _cleaned = true;
     }
     protected override async void OnClosing(CancelEventArgs e)
     {
@@ -365,5 +370,14 @@ public partial class LanFileShareWindow : Window
         base.OnClosing(e);
     }
     internal void KeepInBackground() { _backgroundService = true; Hide(); }
-    internal void RestoreFromBackground() { _backgroundService = false; Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); }
+    internal void RestoreFromBackground() { _backgroundService = false; SyncServiceState(); Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); }
+    internal void SyncServiceState()
+    {
+        if (_service.IsRunning)
+        {
+            Root.Text = _service.Root;
+            Modes.SelectedIndex = 0;
+        }
+        UpdateServerDetails();
+    }
 }

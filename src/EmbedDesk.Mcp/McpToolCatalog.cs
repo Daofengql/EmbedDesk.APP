@@ -41,6 +41,12 @@ public sealed class McpToolCatalog
             if (_settings.AllowTransportWrites)
                 Add(tools, nameof(McpAutomationTools.TransportWriteAsync), "transport_write", "Write bytes to a live transport session. Use remote_endpoint for server transports when targeting one peer.");
             Add(tools, nameof(McpAutomationTools.TransportCloseAsync), "transport_close", "Close a transport session.");
+            Add(tools, nameof(McpAutomationTools.MqttOpenAsync), "mqtt_open", "Open a full MQTT client session with multi-topic subscriptions, TLS, authentication and protocol options.");
+            Add(tools, nameof(McpAutomationTools.MqttSubscriptionsAsync), "mqtt_subscriptions", "List active MQTT subscriptions.", readOnly: true);
+            Add(tools, nameof(McpAutomationTools.MqttSubscribeAsync), "mqtt_subscribe", "Add or update MQTT topic subscriptions.");
+            if (_settings.AllowTransportWrites)
+                Add(tools, nameof(McpAutomationTools.MqttPublishAsync), "mqtt_publish", "Publish to an MQTT topic with QoS, retain and request_id protection.");
+            Add(tools, nameof(McpAutomationTools.MqttUnsubscribeAsync), "mqtt_unsubscribe", "Remove MQTT topic subscriptions.", destructive: true, idempotent: true);
 
             Add(tools, nameof(McpAutomationTools.DeviceStatusAsync), "device_status", "Return connection-center online state, published services, peers and mapping status.", readOnly: true);
             if (_settings.AllowDeviceControl)
@@ -66,14 +72,23 @@ public sealed class McpToolCatalog
             {
                 Add(tools, nameof(McpAutomationTools.RemoteFilesListAsync), "remote_fs_list", "List one directory in an open SSH session.", readOnly: true);
                 Add(tools, nameof(McpAutomationTools.RemoteFileReadTextAsync), "remote_fs_read_text", "Read a bounded UTF-8 text file from an open SSH session.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.RemoteFileDownloadStartAsync), "remote_fs_download_start", "Start a cancellable SSH file download with atomic local publication.");
             }
             if (_settings.AllowRemoteFileWrites)
             {
                 Add(tools, nameof(McpAutomationTools.RemoteFileWriteTextAsync), "remote_fs_write_text", "Upload bounded UTF-8, hex or base64 text to an SSH file. overwrite defaults to false and request_id makes retries safe. File deletion is not exposed.");
                 Add(tools, nameof(McpAutomationTools.RemoteDirectoryCreateAsync), "remote_fs_mkdir", "Create one directory in an open SSH session. Existing directories are idempotent; file deletion is not exposed.");
+                Add(tools, nameof(McpAutomationTools.RemoteFileUploadStartAsync), "remote_fs_upload_start", "Start a cancellable SSH file upload with optional overwrite.");
+            }
+            if (_settings.AllowRemoteFiles || _settings.AllowRemoteFileWrites)
+            {
+                Add(tools, nameof(McpAutomationTools.RemoteFileTaskStatusAsync), "remote_fs_task_status", "Read a task-managed SSH file transfer.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.RemoteFileTaskCancelAsync), "remote_fs_task_cancel", "Cancel a task-managed SSH file transfer.", destructive: true, idempotent: true);
             }
             if (_settings.AllowHighRiskOperations)
             {
+                if (_settings.AllowLanFiles)
+                    Add(tools, nameof(McpAutomationTools.LanStartServerAsync), "lan_files_start_server", "Expose one local directory through the LAN file server after high-risk confirmation.", destructive: true, idempotent: true);
                 Add(tools, nameof(McpAutomationTools.SerialForceOpenAsync), "serial_force_open", "Inspect foreign COM handles, release confirmed handles, and open the port in a visible serial tab. This bypasses the normal in-app manual risk confirmation.", destructive: true);
                 if (_settings.AllowDeviceControl)
                 {
@@ -141,6 +156,39 @@ public sealed class McpToolCatalog
                 Add(tools, nameof(McpAutomationTools.DownloadCancelAsync), "download_cancel", "Cancel one download and remove its partial temporary file.", destructive: true, idempotent: true);
                 Add(tools, nameof(McpAutomationTools.DownloadClearFinishedAsync), "download_clear_finished", "Remove completed, canceled and failed download records.", destructive: true, idempotent: true);
             }
+            if (_settings.AllowLanFiles)
+            {
+                Add(tools, nameof(McpAutomationTools.LanServerStatusAsync), "lan_files_status", "Return the current LAN file server state and endpoints.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.LanStopServerAsync), "lan_files_stop_server", "Stop the shared LAN file server.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.LanDiscoverAsync), "lan_files_discover", "Discover LAN file servers through UDP broadcast.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.LanListAsync), "lan_files_list", "List a directory on a LAN file server.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.LanDownloadStartAsync), "lan_files_download_start", "Start a resumable LAN file download task.");
+                if (_settings.AllowRemoteFileWrites)
+                    Add(tools, nameof(McpAutomationTools.LanUploadStartAsync), "lan_files_upload_start", "Start a resumable LAN file upload task.", destructive: true);
+                Add(tools, nameof(McpAutomationTools.LanTaskStatusAsync), "lan_files_task_status", "Read a LAN file transfer task.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.LanTaskCancelAsync), "lan_files_task_cancel", "Cancel a LAN file transfer while retaining resumable data.", destructive: true, idempotent: true);
+            }
+            if (_settings.AllowPidTools)
+            {
+                Add(tools, nameof(McpAutomationTools.PidOpenAsync), "pid_open", "Open a visible PID debug tab over serial, TCP or UDP and connect it.");
+                Add(tools, nameof(McpAutomationTools.PidSnapshotAsync), "pid_snapshot", "Read five-channel PID targets, actual values, parameters and sample counts.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.PidSetParametersAsync), "pid_set_parameters", "Send PID coefficients to one channel.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.PidSetTargetAsync), "pid_set_target", "Send a target value to one PID channel.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.PidSetPeriodAsync), "pid_set_period", "Send a control period to one PID channel.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.PidControlAsync), "pid_control", "Start, stop or reset one PID channel.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.PidClearAsync), "pid_clear_samples", "Clear locally retained PID samples.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.PidExportAsync), "pid_export_csv", "Export retained PID samples to a CSV file.");
+                Add(tools, nameof(McpAutomationTools.PidCloseAsync), "pid_close", "Close an MCP PID debug tab.", destructive: true, idempotent: true);
+            }
+            if (_settings.AllowCameraTools)
+            {
+                Add(tools, nameof(McpAutomationTools.CameraOpenAsync), "camera_open", "Open a visible camera debug tab over serial, TCP or UDP and connect it.");
+                Add(tools, nameof(McpAutomationTools.CameraStatusAsync), "camera_status", "Read camera frame, error and byte counters plus detected formats.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.CameraCaptureAsync), "camera_capture", "Capture the latest decoded camera frame as PNG.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.CameraRegisterReadAsync), "camera_register_read", "Read one camera register through the debug protocol.");
+                Add(tools, nameof(McpAutomationTools.CameraRegisterWriteAsync), "camera_register_write", "Write one camera register through the debug protocol.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.CameraCloseAsync), "camera_close", "Close an MCP camera debug tab.", destructive: true, idempotent: true);
+            }
             if (_settings.AllowNetworkDiscovery)
             {
                 Add(tools, nameof(McpAutomationTools.NetworkRangesAsync), "net_list_local_ranges", "List active local IPv4 ranges available for LAN discovery.", readOnly: true);
@@ -174,8 +222,8 @@ public sealed class McpToolCatalog
             Title = DescriptionFor(toolName),
             ReadOnly = readOnly,
             Destructive = readOnly ? false : destructive ? true : null,
-            Idempotent = idempotent || toolName is "serial_read" or "transport_read" or "terminal_read" or "app_status" or "session_list" or "device_status" or "device_virtual_serial_pairs" or "s3_profiles" or "s3_list_buckets" or "s3_list_objects" or "s3_task_status" or "download_list",
-            OpenWorld = toolName is "probe_ping" or "probe_tcp_ports" or "probe_trace" or "probe_dns" or "probe_tls" or "transport_open" or "iperf3_run" or "net_discover_local" or "net_detect_nat" or "net_discover_upnp" or "device_start" or "device_approve" or "device_disconnect" or "s3_profiles" or "s3_list_buckets" or "s3_list_objects" or "s3_download_start" or "s3_upload_start" or "s3_delete" or "download_add",
+            Idempotent = idempotent || toolName is "serial_read" or "transport_read" or "terminal_read" or "app_status" or "session_list" or "device_status" or "device_virtual_serial_pairs" or "s3_profiles" or "s3_list_buckets" or "s3_list_objects" or "s3_task_status" or "download_list" or "pid_snapshot" or "camera_status" or "camera_capture",
+            OpenWorld = toolName is "probe_ping" or "probe_tcp_ports" or "probe_trace" or "probe_dns" or "probe_tls" or "transport_open" or "iperf3_run" or "net_discover_local" or "net_detect_nat" or "net_discover_upnp" or "device_start" or "device_approve" or "device_disconnect" or "s3_profiles" or "s3_list_buckets" or "s3_list_objects" or "s3_download_start" or "s3_upload_start" or "s3_delete" or "download_add" or "pid_open" or "camera_open" or "camera_register_read" or "camera_register_write",
             UseStructuredContent = true
         }));
     }
@@ -194,6 +242,11 @@ public sealed class McpToolCatalog
         "transport_read" => "读取网络会话",
         "transport_write" => "写入网络会话",
         "transport_close" => "关闭网络会话",
+        "mqtt_open" => "打开 MQTT 会话",
+        "mqtt_subscriptions" => "MQTT 订阅列表",
+        "mqtt_subscribe" => "添加 MQTT 订阅",
+        "mqtt_unsubscribe" => "移除 MQTT 订阅",
+        "mqtt_publish" => "发布 MQTT 消息",
         "device_status" => "连接中心状态",
         "device_start" => "连接中心上线",
         "device_stop" => "连接中心下线",
@@ -213,6 +266,10 @@ public sealed class McpToolCatalog
         "remote_fs_read_text" => "读取远程文本",
         "remote_fs_write_text" => "写入远程文本",
         "remote_fs_mkdir" => "创建远程目录",
+        "remote_fs_upload_start" => "开始 SSH 文件上传",
+        "remote_fs_download_start" => "开始 SSH 文件下载",
+        "remote_fs_task_status" => "SSH 文件任务状态",
+        "remote_fs_task_cancel" => "取消 SSH 文件任务",
         "probe_ping" => "网络探测",
         "probe_tcp_ports" => "TCP 端口探测",
         "probe_trace" => "路由追踪",
@@ -262,6 +319,30 @@ public sealed class McpToolCatalog
         "download_resume" => "继续下载",
         "download_cancel" => "取消下载",
         "download_clear_finished" => "清理已结束下载",
+        "lan_files_start_server" => "启动局域网文件服务",
+        "lan_files_stop_server" => "停止局域网文件服务",
+        "lan_files_status" => "局域网文件服务状态",
+        "lan_files_discover" => "发现局域网文件服务",
+        "lan_files_list" => "局域网文件列表",
+        "lan_files_upload_start" => "开始局域网文件上传",
+        "lan_files_download_start" => "开始局域网文件下载",
+        "lan_files_task_status" => "局域网文件任务状态",
+        "lan_files_task_cancel" => "取消局域网文件任务",
+        "pid_open" => "打开 PID 调试",
+        "pid_snapshot" => "PID 结构化采样",
+        "pid_set_parameters" => "设置 PID 参数",
+        "pid_set_target" => "设置 PID 目标",
+        "pid_set_period" => "设置 PID 周期",
+        "pid_control" => "控制 PID",
+        "pid_clear_samples" => "清空 PID 采样",
+        "pid_export_csv" => "导出 PID CSV",
+        "pid_close" => "关闭 PID 调试",
+        "camera_open" => "打开摄像头调试",
+        "camera_status" => "摄像头状态",
+        "camera_capture" => "截取摄像头画面",
+        "camera_register_read" => "读取摄像头寄存器",
+        "camera_register_write" => "写入摄像头寄存器",
+        "camera_close" => "关闭摄像头调试",
         _ => toolName
     };
 }
@@ -353,6 +434,39 @@ public sealed class McpAutomationTools(IMcpAutomationHost mcpHost)
 
     [Description("Close a transport session.")]
     public Task TransportCloseAsync(string session_id, CancellationToken cancellationToken = default) => mcpHost.CloseTransportAsync(session_id, cancellationToken);
+    [Description("Open a full MQTT client session.")]
+    public Task<McpSessionInfo> MqttOpenAsync(string host = "127.0.0.1", int port = 1883,
+        string client_id = "", string username = "", string password = "", bool use_tls = false,
+        string ca_certificate_path = "", string client_certificate_path = "", string client_certificate_password = "",
+        IReadOnlyList<McpMqttSubscription>? subscriptions = null, string publish_topic = "", int quality_of_service = 0,
+        bool retain = false, bool clean_session = true, int keep_alive_seconds = 60, int protocol_version = 4,
+        string will_topic = "", string will_payload = "", int will_quality_of_service = 0, bool will_retain = false,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.OpenMqttAsync(host, port, client_id, username, password, use_tls, ca_certificate_path,
+            client_certificate_path, client_certificate_password,
+            subscriptions ?? [new McpMqttSubscription("embeddesk", quality_of_service)], publish_topic,
+            quality_of_service, retain, clean_session, keep_alive_seconds, protocol_version, will_topic,
+            will_payload, will_quality_of_service, will_retain, cancellationToken);
+
+    [Description("List MQTT subscriptions.")]
+    public Task<IReadOnlyList<McpMqttSubscription>> MqttSubscriptionsAsync(string session_id,
+        CancellationToken cancellationToken = default) => mcpHost.ListMqttSubscriptionsAsync(session_id, cancellationToken);
+
+    [Description("Add or update MQTT subscriptions.")]
+    public Task<IReadOnlyList<McpMqttSubscription>> MqttSubscribeAsync(string session_id,
+        IReadOnlyList<McpMqttSubscription> subscriptions, CancellationToken cancellationToken = default) =>
+        mcpHost.SubscribeMqttAsync(session_id, subscriptions, cancellationToken);
+
+    [Description("Remove MQTT subscriptions.")]
+    public Task<IReadOnlyList<McpMqttSubscription>> MqttUnsubscribeAsync(string session_id,
+        IReadOnlyList<string> topics, CancellationToken cancellationToken = default) =>
+        mcpHost.UnsubscribeMqttAsync(session_id, topics, cancellationToken);
+
+    [Description("Publish one MQTT message.")]
+    public Task<McpMqttPublishResult> MqttPublishAsync(string session_id, string topic, string data,
+        string encoding = "utf8", int quality_of_service = 0, bool retain = false, string? request_id = null,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.PublishMqttAsync(session_id, topic, data, encoding, quality_of_service, retain, request_id, cancellationToken);
 
     [Description("List saved SSH and Telnet profiles without credentials.")]
     public Task<IReadOnlyList<McpTerminalProfile>> TerminalProfilesAsync(CancellationToken cancellationToken = default) =>
@@ -402,6 +516,25 @@ public sealed class McpAutomationTools(IMcpAutomationHost mcpHost)
     public Task<McpRemoteDirectoryResult> RemoteDirectoryCreateAsync(string session_id, string path,
         CancellationToken cancellationToken = default) =>
         mcpHost.CreateRemoteDirectoryAsync(session_id, path, cancellationToken);
+    [Description("Start a task-managed SSH upload.")]
+    public Task<McpRemoteTransferTask> RemoteFileUploadStartAsync(string session_id, string local_path,
+        string remote_path, bool overwrite = false, string? request_id = null,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.StartRemoteFileUploadAsync(session_id, local_path, remote_path, overwrite, request_id, cancellationToken);
+
+    [Description("Start a task-managed SSH download.")]
+    public Task<McpRemoteTransferTask> RemoteFileDownloadStartAsync(string session_id, string remote_path,
+        string local_path, bool overwrite = false, string? request_id = null,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.StartRemoteFileDownloadAsync(session_id, remote_path, local_path, overwrite, request_id, cancellationToken);
+
+    [Description("Read an SSH file transfer task.")]
+    public Task<McpRemoteTransferTask> RemoteFileTaskStatusAsync(string task_id,
+        CancellationToken cancellationToken = default) => mcpHost.GetRemoteFileTaskStatusAsync(task_id, cancellationToken);
+
+    [Description("Cancel an SSH file transfer task.")]
+    public Task<McpRemoteTransferTask> RemoteFileTaskCancelAsync(string task_id,
+        CancellationToken cancellationToken = default) => mcpHost.CancelRemoteFileTaskAsync(task_id, cancellationToken);
 
     [Description("Force-release foreign COM handles and open a visible serial session.")]
     public Task<McpSerialForceOpenResult> SerialForceOpenAsync(string port_name, int baud_rate = 115200, int data_bits = 8,
@@ -620,6 +753,118 @@ public sealed class McpAutomationTools(IMcpAutomationHost mcpHost)
     [Description("Clear finished download task records.")]
     public Task<McpDownloadClearResult> DownloadClearFinishedAsync(CancellationToken cancellationToken = default) =>
         mcpHost.ClearFinishedDownloadsAsync(cancellationToken);
+    [Description("Start the LAN file server for one directory.")]
+    public Task<McpLanServerInfo> LanStartServerAsync(string root, string name = "EmbedDesk 文件服务",
+        int port = 0, CancellationToken cancellationToken = default) =>
+        mcpHost.StartLanFileServerAsync(root, name, port, cancellationToken);
+
+    [Description("Stop the LAN file server.")]
+    public Task<McpLanServerInfo> LanStopServerAsync(CancellationToken cancellationToken = default) =>
+        mcpHost.StopLanFileServerAsync(cancellationToken);
+
+    [Description("Read LAN file server status.")]
+    public Task<McpLanServerInfo> LanServerStatusAsync(CancellationToken cancellationToken = default) =>
+        mcpHost.GetLanFileServerStatusAsync(cancellationToken);
+
+    [Description("Discover LAN file servers.")]
+    public Task<IReadOnlyList<McpLanServerDiscovery>> LanDiscoverAsync(int timeout_ms = 2000,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.DiscoverLanFileServersAsync(timeout_ms, cancellationToken);
+
+    [Description("List a LAN file server directory.")]
+    public Task<IReadOnlyList<McpLanFileEntry>> LanListAsync(string address, string access_code,
+        string relative_path = "", CancellationToken cancellationToken = default) =>
+        mcpHost.ListLanFilesAsync(address, access_code, relative_path, cancellationToken);
+
+    [Description("Start a resumable LAN upload task.")]
+    public Task<McpLanTaskInfo> LanUploadStartAsync(string address, string access_code, string relative_path,
+        string local_path, bool overwrite = false, int workers = 3, string? request_id = null,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.StartLanUploadAsync(address, access_code, relative_path, local_path, overwrite, workers,
+            request_id, cancellationToken);
+
+    [Description("Start a resumable LAN download task.")]
+    public Task<McpLanTaskInfo> LanDownloadStartAsync(string address, string access_code, string relative_path,
+        string local_path, string? request_id = null, CancellationToken cancellationToken = default) =>
+        mcpHost.StartLanDownloadAsync(address, access_code, relative_path, local_path, request_id, cancellationToken);
+
+    [Description("Read a LAN file transfer task.")]
+    public Task<McpLanTaskInfo> LanTaskStatusAsync(string task_id, CancellationToken cancellationToken = default) =>
+        mcpHost.GetLanTaskStatusAsync(task_id, cancellationToken);
+
+    [Description("Cancel a LAN file transfer task.")]
+    public Task<McpLanTaskInfo> LanTaskCancelAsync(string task_id, CancellationToken cancellationToken = default) =>
+        mcpHost.CancelLanTaskAsync(task_id, cancellationToken);
+    [Description("Open a PID debug session.")]
+    public Task<McpDebugSessionInfo> PidOpenAsync(string transport = "serial", string host = "127.0.0.1",
+        int port = 0, string port_name = "", int baud_rate = 115200, int data_bits = 8,
+        string parity = "none", string stop_bits = "one", string flow_control = "none", string name = "Agent PID",
+        CancellationToken cancellationToken = default) =>
+        mcpHost.OpenPidAsync(transport, host, port, port_name, baud_rate, data_bits, parity, stop_bits,
+            flow_control, name, cancellationToken);
+
+    [Description("Read PID structured samples and channel state.")]
+    public Task<McpPidSnapshot> PidSnapshotAsync(string session_id, CancellationToken cancellationToken = default) =>
+        mcpHost.GetPidSnapshotAsync(session_id, cancellationToken);
+
+    [Description("Set PID coefficients.")]
+    public Task<McpDebugCommandResult> PidSetParametersAsync(string session_id, int channel, float p = 1,
+        float i = 0, float d = 0, CancellationToken cancellationToken = default) =>
+        mcpHost.SetPidParametersAsync(session_id, channel, p, i, d, cancellationToken);
+
+    [Description("Set a PID target value.")]
+    public Task<McpDebugCommandResult> PidSetTargetAsync(string session_id, int channel, int target,
+        CancellationToken cancellationToken = default) => mcpHost.SetPidTargetAsync(session_id, channel, target, cancellationToken);
+
+    [Description("Set a PID control period.")]
+    public Task<McpDebugCommandResult> PidSetPeriodAsync(string session_id, int channel, uint period,
+        CancellationToken cancellationToken = default) => mcpHost.SetPidPeriodAsync(session_id, channel, period, cancellationToken);
+
+    [Description("Start, stop or reset a PID channel.")]
+    public Task<McpDebugCommandResult> PidControlAsync(string session_id, int channel, string action,
+        CancellationToken cancellationToken = default) => mcpHost.ControlPidAsync(session_id, channel, action, cancellationToken);
+
+    [Description("Clear retained PID samples.")]
+    public Task<McpDebugCommandResult> PidClearAsync(string session_id, CancellationToken cancellationToken = default) =>
+        mcpHost.ClearPidSamplesAsync(session_id, cancellationToken);
+
+    [Description("Export retained PID samples as CSV.")]
+    public Task<McpDebugCommandResult> PidExportAsync(string session_id, string path, bool include_filtered = false,
+        CancellationToken cancellationToken = default) => mcpHost.ExportPidCsvAsync(session_id, path, include_filtered, cancellationToken);
+
+    [Description("Close a PID debug session.")]
+    public Task PidCloseAsync(string session_id, CancellationToken cancellationToken = default) =>
+        mcpHost.ClosePidAsync(session_id, cancellationToken);
+
+    [Description("Open a camera debug session.")]
+    public Task<McpDebugSessionInfo> CameraOpenAsync(string transport = "serial", string host = "127.0.0.1",
+        int port = 0, string port_name = "", int baud_rate = 115200, int data_bits = 8,
+        string parity = "none", string stop_bits = "one", string flow_control = "none", string name = "Agent Camera",
+        CancellationToken cancellationToken = default) =>
+        mcpHost.OpenCameraAsync(transport, host, port, port_name, baud_rate, data_bits, parity, stop_bits,
+            flow_control, name, cancellationToken);
+
+    [Description("Read camera structured status.")]
+    public Task<McpCameraStatus> CameraStatusAsync(string session_id, CancellationToken cancellationToken = default) =>
+        mcpHost.GetCameraStatusAsync(session_id, cancellationToken);
+
+    [Description("Capture the latest camera frame as PNG.")]
+    public Task<McpCameraFrame> CameraCaptureAsync(string session_id, int device = 0, int wait_ms = 2000,
+        CancellationToken cancellationToken = default) => mcpHost.CaptureCameraFrameAsync(session_id, device, wait_ms, cancellationToken);
+
+    [Description("Read one camera register.")]
+    public Task<McpDebugRegisterResult> CameraRegisterReadAsync(string session_id, int device, uint address,
+        int address_width = 1, int value_width = 1, CancellationToken cancellationToken = default) =>
+        mcpHost.ReadCameraRegisterAsync(session_id, device, address, address_width, value_width, cancellationToken);
+
+    [Description("Write one camera register.")]
+    public Task<McpDebugRegisterResult> CameraRegisterWriteAsync(string session_id, int device, uint address,
+        uint value, int address_width = 1, int value_width = 1, CancellationToken cancellationToken = default) =>
+        mcpHost.WriteCameraRegisterAsync(session_id, device, address, value, address_width, value_width, cancellationToken);
+
+    [Description("Close a camera debug session.")]
+    public Task CameraCloseAsync(string session_id, CancellationToken cancellationToken = default) =>
+        mcpHost.CloseCameraAsync(session_id, cancellationToken);
     [Description("Run an ICMP or TCP probe.")]
     public Task<McpProbeResult> ProbePingAsync(string host, int? tcp_port = null, string address_family = "any",
         string? local_address = null, int packet_size = 32, CancellationToken cancellationToken = default) =>

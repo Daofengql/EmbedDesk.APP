@@ -39,6 +39,8 @@ public sealed class McpServerTests
         Assert.Contains("app_status", tools);
         Assert.Contains("serial_read", tools);
         Assert.Contains("terminal_profiles", tools);
+        Assert.Contains("mqtt_open", tools);
+        Assert.DoesNotContain("mqtt_publish", tools);
         Assert.DoesNotContain("serial_write", tools);
         Assert.DoesNotContain("remote_fs_write_text", tools);
         Assert.DoesNotContain("probe_tcp_ports", tools);
@@ -53,6 +55,9 @@ public sealed class McpServerTests
         Assert.DoesNotContain("device_start", tools);
         Assert.DoesNotContain("s3_profiles", tools);
         Assert.DoesNotContain("download_add", tools);
+        Assert.DoesNotContain("lan_files_status", tools);
+        Assert.DoesNotContain("pid_open", tools);
+        Assert.DoesNotContain("camera_open", tools);
         Assert.DoesNotContain("device_service_set", tools);
 
         var call = await PostAsync(client, host.Endpoint, token,
@@ -68,7 +73,7 @@ public sealed class McpServerTests
     {
         var port = FreePort();
         var token = new string('r', 48);
-        var settings = new McpServerSettings { Enabled = true, Port = port, AllowRemoteFileWrites = true, AllowHighRiskOperations = true, AllowDeviceControl = true, AllowS3 = true, AllowDownloads = true, AllowDesktopScreenshots = true, AllowDesktopInput = true, AllowIperf3 = true, AllowNetworkDiscovery = true, AllowSystemInfo = true };
+        var settings = new McpServerSettings { Enabled = true, Port = port, AllowTransportWrites = true, AllowRemoteFileWrites = true, AllowHighRiskOperations = true, AllowDeviceControl = true, AllowS3 = true, AllowDownloads = true, AllowLanFiles = true, AllowPidTools = true, AllowCameraTools = true, AllowDesktopScreenshots = true, AllowDesktopInput = true, AllowIperf3 = true, AllowNetworkDiscovery = true, AllowSystemInfo = true };
         await using var host = new McpServerHost(new FakeAutomationHost(), settings, token);
         await host.StartAsync();
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
@@ -88,6 +93,13 @@ public sealed class McpServerTests
         Assert.Contains("s3_delete", tools);
         Assert.Contains("download_add", tools);
         Assert.Contains("download_list", tools);
+        Assert.Contains("lan_files_status", tools);
+        Assert.Contains("remote_fs_upload_start", tools);
+        Assert.Contains("mqtt_publish", tools);
+        Assert.Contains("remote_fs_task_status", tools);
+        Assert.Contains("lan_files_start_server", tools);
+        Assert.Contains("pid_open", tools);
+        Assert.Contains("camera_open", tools);
         Assert.Contains("hosts_apply", tools);
         Assert.Contains("remote_fs_delete", tools);
         Assert.Contains("media_format_fat32", tools);
@@ -200,7 +212,7 @@ public sealed class McpServerTests
     {
         public Task<McpAppStatus> GetStatusAsync(CancellationToken cancellationToken = default) => Task.FromResult(
             new McpAppStatus(true, "test", "http://127.0.0.1/mcp", 1,
-                new McpCapabilitySummary(true, false, true, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false), "test"));
+                new McpCapabilitySummary(true, false, true, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false), "test"));
 
         public Task<IReadOnlyList<McpSessionInfo>> ListSessionsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<McpSessionInfo>>([]);
@@ -229,6 +241,30 @@ public sealed class McpServerTests
         public Task<McpDownloadTask> ResumeDownloadAsync(string taskId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<McpDownloadTask> CancelDownloadAsync(string taskId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<McpDownloadClearResult> ClearFinishedDownloadsAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpLanServerInfo> StartLanFileServerAsync(string root, string name, int port, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpLanServerInfo> StopLanFileServerAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpLanServerInfo> GetLanFileServerStatusAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<McpLanServerDiscovery>> DiscoverLanFileServersAsync(int timeoutMs, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<McpLanServerDiscovery>>([]);
+        public Task<IReadOnlyList<McpLanFileEntry>> ListLanFilesAsync(string address, string accessCode, string relativePath, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<McpLanFileEntry>>([]);
+        public Task<McpLanTaskInfo> StartLanUploadAsync(string address, string accessCode, string relativePath, string localPath, bool overwrite, int workers, string? requestId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpLanTaskInfo> StartLanDownloadAsync(string address, string accessCode, string relativePath, string localPath, string? requestId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpLanTaskInfo> GetLanTaskStatusAsync(string taskId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpLanTaskInfo> CancelLanTaskAsync(string taskId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpDebugSessionInfo> OpenPidAsync(string transport, string host, int port, string portName, int baudRate, int dataBits, string parity, string stopBits, string flowControl, string name, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpPidSnapshot> GetPidSnapshotAsync(string sessionId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpDebugCommandResult> SetPidParametersAsync(string sessionId, int channel, float p, float i, float d, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpDebugCommandResult> SetPidTargetAsync(string sessionId, int channel, int target, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpDebugCommandResult> SetPidPeriodAsync(string sessionId, int channel, uint period, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpDebugCommandResult> ControlPidAsync(string sessionId, int channel, string action, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpDebugCommandResult> ClearPidSamplesAsync(string sessionId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpDebugCommandResult> ExportPidCsvAsync(string sessionId, string path, bool includeFiltered, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task ClosePidAsync(string sessionId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpDebugSessionInfo> OpenCameraAsync(string transport, string host, int port, string portName, int baudRate, int dataBits, string parity, string stopBits, string flowControl, string name, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpCameraStatus> GetCameraStatusAsync(string sessionId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpCameraFrame> CaptureCameraFrameAsync(string sessionId, int device, int waitMs, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpDebugRegisterResult> ReadCameraRegisterAsync(string sessionId, int device, uint address, int addressWidth, int valueWidth, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpDebugRegisterResult> WriteCameraRegisterAsync(string sessionId, int device, uint address, uint value, int addressWidth, int valueWidth, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task CloseCameraAsync(string sessionId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
         public Task<McpSessionInfo> OpenSerialAsync(string portName, int baudRate, int dataBits, string parity, string stopBits, string flowControl, bool dtr, bool rts, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<McpReadPage> ReadSerialAsync(string sessionId, long afterSequence, int maxBytes, int waitMs, CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -239,6 +275,11 @@ public sealed class McpServerTests
         public Task<McpReadPage> ReadTransportAsync(string sessionId, long afterSequence, int maxBytes, int waitMs, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<McpWriteResult> WriteTransportAsync(string sessionId, string data, string encoding, string? remoteEndpoint, string? requestId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task CloseTransportAsync(string sessionId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpSessionInfo> OpenMqttAsync(string host, int port, string clientId, string username, string password, bool useTls, string caCertificatePath, string clientCertificatePath, string clientCertificatePassword, IReadOnlyList<McpMqttSubscription> subscriptions, string publishTopic, int qualityOfService, bool retain, bool cleanSession, int keepAliveSeconds, int protocolVersion, string willTopic, string willPayload, int willQualityOfService, bool willRetain, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<McpMqttSubscription>> ListMqttSubscriptionsAsync(string sessionId, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<McpMqttSubscription>>([]);
+        public Task<IReadOnlyList<McpMqttSubscription>> SubscribeMqttAsync(string sessionId, IReadOnlyList<McpMqttSubscription> subscriptions, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<McpMqttSubscription>> UnsubscribeMqttAsync(string sessionId, IReadOnlyList<string> topics, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpMqttPublishResult> PublishMqttAsync(string sessionId, string topic, string data, string encoding, int qualityOfService, bool retain, string? requestId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<IReadOnlyList<McpTerminalProfile>> ListTerminalProfilesAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<McpTerminalProfile>>([]);
         public Task<McpSessionInfo> OpenTerminalAsync(string profileName, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<McpReadPage> ReadTerminalAsync(string sessionId, long afterSequence, int maxBytes, int waitMs, CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -250,6 +291,10 @@ public sealed class McpServerTests
         public Task<McpRemoteTextFile> ReadRemoteTextFileAsync(string sessionId, string path, int maxBytes, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<McpRemoteFileWriteResult> WriteRemoteTextFileAsync(string sessionId, string path, string text, string encoding, bool overwrite, string? requestId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<McpRemoteDirectoryResult> CreateRemoteDirectoryAsync(string sessionId, string path, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpRemoteTransferTask> StartRemoteFileUploadAsync(string sessionId, string localPath, string remotePath, bool overwrite, string? requestId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpRemoteTransferTask> StartRemoteFileDownloadAsync(string sessionId, string remotePath, string localPath, bool overwrite, string? requestId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpRemoteTransferTask> GetRemoteFileTaskStatusAsync(string taskId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<McpRemoteTransferTask> CancelRemoteFileTaskAsync(string taskId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<McpSerialForceOpenResult> ForceOpenSerialAsync(string portName, int baudRate, int dataBits, string parity, string stopBits, string flowControl, bool dtr, bool rts, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<IReadOnlyList<McpMappingRuleInfo>> ListMappingsAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<McpMappingRuleInfo>>([]);
         public Task<McpMappingRuleInfo> SetMappingAsync(string deviceId, string serviceId, string kind, int localPort, string virtualPort, string bridgePort, bool enabled, CancellationToken cancellationToken = default) => throw new NotSupportedException();

@@ -611,7 +611,11 @@ internal sealed class FakeRemoteDebugService : IRemoteDebugService
             return owner.Files.Where(pair => System.IO.Path.GetDirectoryName(pair.Key)?.Replace('\\', '/') == path.TrimEnd('/') || path == "/" && pair.Key.LastIndexOf('/') == 0)
                 .Select(pair => new RemoteDirectoryEntry(pair.Key.Split('/').Last(), pair.Key, false, pair.Value.Length, DateTimeOffset.UtcNow, "rw-r--r--")).ToArray();
         }
-        public Task DownloadFileAsync(string remotePath, string localPath, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public async Task DownloadFileAsync(string remotePath, string localPath, CancellationToken cancellationToken = default)
+        {
+            if (!owner.Files.TryGetValue(remotePath, out var bytes)) throw new System.IO.FileNotFoundException(remotePath);
+            await System.IO.File.WriteAllBytesAsync(localPath, bytes, cancellationToken);
+        }
         public async Task DownloadPreviewAsync(string remotePath, string localPath, long maxBytes, CancellationToken cancellationToken = default)
         {
             owner.PreviewDownloads.Add(remotePath);

@@ -47,6 +47,7 @@ public sealed class NetworkSessionViewModel : ObservableObject, IAsyncDisposable
         RemoveQueueItemCommand = new RelayCommand(() => { if (SelectedQueueItem is not null) SendQueue.Remove(SelectedQueueItem); });
     }
     public string AutomationId { get; } = Guid.NewGuid().ToString("N");
+    internal ITransportSession Session => _session;
     public string Id => _session.Id;
     internal TransportOptions Options => _session.Options;
     internal async Task ReconfigureAsync(ITransportSession replacement)

@@ -65,8 +65,23 @@ public sealed class TransportOptions
     public string? MqttUsername { get; init; }
     public string? MqttPassword { get; init; }
     public bool MqttUseTls { get; init; }
+    public IReadOnlyList<string> MqttSubscribeTopics { get; init; } = [];
+    public string MqttPublishTopic { get; init; } = string.Empty;
+    public int MqttQualityOfService { get; init; }
+    public bool MqttRetain { get; init; }
+    public bool MqttCleanSession { get; init; } = true;
+    public int MqttKeepAliveSeconds { get; init; } = 60;
+    public int MqttProtocolVersion { get; init; } = 4;
+    public string MqttCaCertificatePath { get; init; } = string.Empty;
+    public string MqttClientCertificatePath { get; init; } = string.Empty;
+    public string MqttClientCertificatePassword { get; init; } = string.Empty;
+    public string MqttWillTopic { get; init; } = string.Empty;
+    public string MqttWillPayload { get; init; } = string.Empty;
+    public int MqttWillQualityOfService { get; init; }
+    public bool MqttWillRetain { get; init; }
 }
 
+public sealed record MqttSubscription(string Topic, int QualityOfService);
 public sealed record TransportMessage(
     DateTimeOffset Timestamp,
     string SessionId,

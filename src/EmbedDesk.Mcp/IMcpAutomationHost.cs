@@ -35,6 +35,49 @@ public interface IMcpAutomationHost : IAsyncDisposable
     Task<McpDownloadTask> ResumeDownloadAsync(string taskId, CancellationToken cancellationToken = default);
     Task<McpDownloadTask> CancelDownloadAsync(string taskId, CancellationToken cancellationToken = default);
     Task<McpDownloadClearResult> ClearFinishedDownloadsAsync(CancellationToken cancellationToken = default);
+    Task<McpLanServerInfo> StartLanFileServerAsync(string root, string name, int port,
+        CancellationToken cancellationToken = default);
+    Task<McpLanServerInfo> StopLanFileServerAsync(CancellationToken cancellationToken = default);
+    Task<McpLanServerInfo> GetLanFileServerStatusAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpLanServerDiscovery>> DiscoverLanFileServersAsync(int timeoutMs,
+        CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpLanFileEntry>> ListLanFilesAsync(string address, string accessCode,
+        string relativePath, CancellationToken cancellationToken = default);
+    Task<McpLanTaskInfo> StartLanUploadAsync(string address, string accessCode, string relativePath,
+        string localPath, bool overwrite, int workers, string? requestId,
+        CancellationToken cancellationToken = default);
+    Task<McpLanTaskInfo> StartLanDownloadAsync(string address, string accessCode, string relativePath,
+        string localPath, string? requestId, CancellationToken cancellationToken = default);
+    Task<McpLanTaskInfo> GetLanTaskStatusAsync(string taskId, CancellationToken cancellationToken = default);
+    Task<McpLanTaskInfo> CancelLanTaskAsync(string taskId, CancellationToken cancellationToken = default);
+    Task<McpDebugSessionInfo> OpenPidAsync(string transport, string host, int port, string portName,
+        int baudRate, int dataBits, string parity, string stopBits, string flowControl, string name,
+        CancellationToken cancellationToken = default);
+    Task<McpPidSnapshot> GetPidSnapshotAsync(string sessionId, CancellationToken cancellationToken = default);
+    Task<McpDebugCommandResult> SetPidParametersAsync(string sessionId, int channel,
+        float p, float i, float d, CancellationToken cancellationToken = default);
+    Task<McpDebugCommandResult> SetPidTargetAsync(string sessionId, int channel, int target,
+        CancellationToken cancellationToken = default);
+    Task<McpDebugCommandResult> SetPidPeriodAsync(string sessionId, int channel, uint period,
+        CancellationToken cancellationToken = default);
+    Task<McpDebugCommandResult> ControlPidAsync(string sessionId, int channel, string action,
+        CancellationToken cancellationToken = default);
+    Task<McpDebugCommandResult> ClearPidSamplesAsync(string sessionId, CancellationToken cancellationToken = default);
+    Task<McpDebugCommandResult> ExportPidCsvAsync(string sessionId, string path, bool includeFiltered,
+        CancellationToken cancellationToken = default);
+    Task ClosePidAsync(string sessionId, CancellationToken cancellationToken = default);
+
+    Task<McpDebugSessionInfo> OpenCameraAsync(string transport, string host, int port, string portName,
+        int baudRate, int dataBits, string parity, string stopBits, string flowControl, string name,
+        CancellationToken cancellationToken = default);
+    Task<McpCameraStatus> GetCameraStatusAsync(string sessionId, CancellationToken cancellationToken = default);
+    Task<McpCameraFrame> CaptureCameraFrameAsync(string sessionId, int device, int waitMs,
+        CancellationToken cancellationToken = default);
+    Task<McpDebugRegisterResult> ReadCameraRegisterAsync(string sessionId, int device, uint address,
+        int addressWidth, int valueWidth, CancellationToken cancellationToken = default);
+    Task<McpDebugRegisterResult> WriteCameraRegisterAsync(string sessionId, int device, uint address,
+        uint value, int addressWidth, int valueWidth, CancellationToken cancellationToken = default);
+    Task CloseCameraAsync(string sessionId, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<McpSerialPortInfo>> ListSerialPortsAsync(CancellationToken cancellationToken = default);
     Task<McpSessionInfo> OpenSerialAsync(
@@ -61,6 +104,19 @@ public interface IMcpAutomationHost : IAsyncDisposable
         string sessionId, string data, string encoding, string? remoteEndpoint, string? requestId,
         CancellationToken cancellationToken = default);
     Task CloseTransportAsync(string sessionId, CancellationToken cancellationToken = default);
+    Task<McpSessionInfo> OpenMqttAsync(string host, int port, string clientId, string username, string password,
+        bool useTls, string caCertificatePath, string clientCertificatePath, string clientCertificatePassword,
+        IReadOnlyList<McpMqttSubscription> subscriptions, string publishTopic, int qualityOfService, bool retain,
+        bool cleanSession, int keepAliveSeconds, int protocolVersion, string willTopic, string willPayload,
+        int willQualityOfService, bool willRetain, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpMqttSubscription>> ListMqttSubscriptionsAsync(string sessionId,
+        CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpMqttSubscription>> SubscribeMqttAsync(string sessionId,
+        IReadOnlyList<McpMqttSubscription> subscriptions, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpMqttSubscription>> UnsubscribeMqttAsync(string sessionId,
+        IReadOnlyList<string> topics, CancellationToken cancellationToken = default);
+    Task<McpMqttPublishResult> PublishMqttAsync(string sessionId, string topic, string data, string encoding,
+        int qualityOfService, bool retain, string? requestId, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<McpTerminalProfile>> ListTerminalProfilesAsync(CancellationToken cancellationToken = default);
     Task<McpSessionInfo> OpenTerminalAsync(
@@ -87,6 +143,14 @@ public interface IMcpAutomationHost : IAsyncDisposable
         CancellationToken cancellationToken = default);
     Task<McpRemoteDirectoryResult> CreateRemoteDirectoryAsync(
         string sessionId, string path, CancellationToken cancellationToken = default);
+    Task<McpRemoteTransferTask> StartRemoteFileUploadAsync(string sessionId, string localPath,
+        string remotePath, bool overwrite, string? requestId, CancellationToken cancellationToken = default);
+    Task<McpRemoteTransferTask> StartRemoteFileDownloadAsync(string sessionId, string remotePath,
+        string localPath, bool overwrite, string? requestId, CancellationToken cancellationToken = default);
+    Task<McpRemoteTransferTask> GetRemoteFileTaskStatusAsync(string taskId,
+        CancellationToken cancellationToken = default);
+    Task<McpRemoteTransferTask> CancelRemoteFileTaskAsync(string taskId,
+        CancellationToken cancellationToken = default);
 
     Task<McpSerialForceOpenResult> ForceOpenSerialAsync(
         string portName, int baudRate, int dataBits, string parity, string stopBits, string flowControl,

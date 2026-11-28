@@ -9,7 +9,10 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using EmbedDesk.Core.Abstractions;
 using EmbedDesk.Core.Models;
+using EmbedDesk.Infrastructure.Diagnostics;
+using EmbedDesk.Mcp;
 using Microsoft.Win32;
+using ModelContextProtocol;
 
 namespace EmbedDesk.App.Controls;
 
@@ -218,6 +221,78 @@ public partial class CameraDebugView : UserControl
         finally { _pending = null; if (!_closing) RegisterPanel.IsEnabled = Connection.IsActive && !_jpegMode; }
     }
 
+    internal Task ConnectForAutomationAsync(DebugToolEndpoint endpoint) => Connection.StartForAutomationAsync(endpoint);
+
+    internal McpCameraStatus SnapshotAutomation(string sessionId)
+    {
+        lock (_imageLock)
+        {
+            var formats = _formats.Select((format, index) => format is null ? null :
+                new McpCameraFormat(index, format.Width, format.Height, format.Kind)).Where(item => item is not null).ToArray()!;
+            return new McpCameraStatus(sessionId, Connection.Status, _frames, _errors + _packets.RejectedPackets + _jpeg.RejectedFrames,
+                _bytes, _jpegMode, formats!);
+        }
+    }
+
+    internal async Task<McpCameraFrame> CaptureAutomationAsync(string sessionId, int device, int waitMs,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateDevice(device);
+        var deadline = DateTimeOffset.UtcNow.AddMilliseconds(Math.Clamp(waitMs, 0, 30000));
+        BitmapSource source;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_imageLock) source = _latest[device] ?? null!;
+            if (source is not null) break;
+            if (DateTimeOffset.UtcNow >= deadline)
+                throw new McpException("CAMERA_FRAME_NOT_AVAILABLE: No decoded camera frame is available for this device.");
+            await Task.Delay(50, cancellationToken);
+        }
+        using var output = new MemoryStream();
+        await Task.Run(() =>
+        {
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(source));
+            encoder.Save(output);
+        }, cancellationToken);
+        return new McpCameraFrame(sessionId, device, source.PixelWidth, source.PixelHeight,
+            Interlocked.Read(ref _frames), "image/png", output.ToArray());
+    }
+
+    internal async Task<McpDebugRegisterResult> RegisterAutomationAsync(string sessionId, int device, bool read,
+        uint address, uint value, int addressWidth, int valueWidth, CancellationToken cancellationToken = default)
+    {
+        ValidateDevice(device);
+        if (_jpegMode) throw new McpException("CAMERA_REGISTER_UNSUPPORTED: Register access is unavailable in JPEG streaming mode.");
+        if (addressWidth is < 1 or > 4 || valueWidth is < 1 or > 4)
+            throw new ArgumentOutOfRangeException(nameof(addressWidth), "address_width and value_width must be 1-4.");
+        if (addressWidth < 4 && address >= 1u << (addressWidth * 8))
+            throw new ArgumentOutOfRangeException(nameof(address), "address exceeds the selected byte width.");
+        if (!read && valueWidth < 4 && value >= 1u << (valueWidth * 8))
+            throw new ArgumentOutOfRangeException(nameof(value), "value exceeds the selected byte width.");
+        if (Volatile.Read(ref _pending) is not null) throw new McpException("CAMERA_REGISTER_BUSY: Another register request is pending.");
+        var pending = new RegisterRequest((byte)device, ++_sequence, valueWidth, read,
+            new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously));
+        var payload = new byte[read ? 2 + addressWidth : addressWidth + valueWidth];
+        if (read) BinaryPrimitives.WriteUInt16LittleEndian(payload, pending.Sequence);
+        for (var index = 0; index < addressWidth; index++) payload[(read ? 2 : 0) + index] = (byte)(address >> (8 * index));
+        if (!read) for (var index = 0; index < valueWidth; index++) payload[addressWidth + index] = (byte)(value >> (8 * index));
+        _pending = pending;
+        try
+        {
+            await Connection.SendAsync(DebugToolPacketReader.Encode(true, pending.Address, read ? (byte)0x11 : (byte)0x10, payload));
+            var result = await pending.Result.Task.WaitAsync(TimeSpan.FromSeconds(3), cancellationToken);
+            return new McpDebugRegisterResult(sessionId, device, read ? "read" : "write", result, result);
+        }
+        catch (TimeoutException) { throw new McpException("CAMERA_REGISTER_TIMEOUT: The device did not answer within 3 seconds."); }
+        finally { _pending = null; }
+    }
+
+    private static void ValidateDevice(int device)
+    {
+        if (device is < 0 or > 1) throw new ArgumentOutOfRangeException(nameof(device), "device must be 0 or 1.");
+    }
     public Task ShutdownAsync() => _shutdown ??= ShutdownCoreAsync();
     private async Task ShutdownCoreAsync()
     {

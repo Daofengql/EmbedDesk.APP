@@ -101,21 +101,24 @@
          <CheckBox x:Name="McpTransportWrites" Content="TCP / UDP / MQTT 写入" ToolTip="允许 TCP、UDP 和 MQTT 网络写入" Margin="0,0,0,5"/>
          <CheckBox x:Name="McpDeviceControl" Content="连接中心控制" ToolTip="允许连接中心上线、设备授权和断开控制" Margin="0,0,0,5"/>
          <CheckBox x:Name="McpTerminalWrites" Content="终端输入 / 调整尺寸" ToolTip="允许 SSH / Telnet 终端输入和调整尺寸" Margin="0,0,0,5"/>
-         <CheckBox x:Name="McpRemoteExec" Content="SSH 命令执行" ToolTip="允许 SSH 非交互命令执行" Margin="0,0,0,0"/>
+         <CheckBox x:Name="McpRemoteExec" Content="SSH 命令执行" ToolTip="允许 SSH 非交互命令执行" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpLanFiles" Content="局域网文件服务" ToolTip="允许局域网文件服务、发现、浏览和任务化传输" Margin="0,0,0,0"/>
         </StackPanel>
         <StackPanel Grid.Column="1" Margin="0,0,10,0">
          <CheckBox x:Name="McpRemoteFiles" Content="远程文件读取" ToolTip="允许远程目录列表和文本文件读取" Margin="0,0,0,5"/>
          <CheckBox x:Name="McpRemoteFileWrites" Content="远程文件写入" ToolTip="允许远程文本文件写入和创建目录" Margin="0,0,0,5"/>
          <CheckBox x:Name="McpDesktopScreenshots" Content="VNC 桌面截图" ToolTip="允许 VNC 桌面截图" Margin="0,0,0,5"/>
          <CheckBox x:Name="McpDesktopInput" Content="VNC 鼠标 / 键盘" ToolTip="允许 VNC 鼠标、键盘和文本输入" Margin="0,0,0,5"/>
-         <CheckBox x:Name="McpActiveProbes" Content="Ping / DNS / TLS 探测" ToolTip="允许 Ping、DNS、TLS 等主动网络探测" Margin="0,0,0,0"/>
+         <CheckBox x:Name="McpActiveProbes" Content="Ping / DNS / TLS 探测" ToolTip="允许 Ping、DNS、TLS 等主动网络探测" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpPidTools" Content="PID 结构化控制" ToolTip="允许打开 PID 调试、读取采样、设置通道参数和控制运行状态" Margin="0,0,0,0"/>
         </StackPanel>
         <StackPanel Grid.Column="2">
          <CheckBox x:Name="McpIperf3" Content="iperf3 测速 / 服务端" ToolTip="允许 iperf3 客户端测速和服务端测试" Margin="0,0,0,5"/>
          <CheckBox x:Name="McpDownloads" Content="下载任务控制" ToolTip="允许下载管理器创建和控制任务" Margin="0,0,0,5"/>
          <CheckBox x:Name="McpNetworkDiscovery" Content="内网 / NAT / UPnP" ToolTip="允许内网发现、NAT 和 UPnP 查询" Margin="0,0,0,5"/>
          <CheckBox x:Name="McpS3" Content="S3 对象与传输" ToolTip="允许 S3 对象浏览和文件传输" Margin="0,0,0,5"/>
-         <CheckBox x:Name="McpSystemInfo" Content="本机硬件信息" ToolTip="允许读取本机硬件与网络信息" Margin="0,0,0,0"/>
+         <CheckBox x:Name="McpSystemInfo" Content="本机硬件信息" ToolTip="允许读取本机硬件与网络信息" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpCameraTools" Content="摄像头画面与寄存器" ToolTip="允许打开摄像头调试、截取画面和读写寄存器" Margin="0,0,0,0"/>
         </StackPanel>       </Grid>      </StackPanel>
      </Border>
      <Border Background="#22F0C36D" BorderBrush="#FFF0C36D" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,8">

@@ -515,6 +515,17 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
         }, cancellationToken);
     }
 
+    public Task DownloadFileAsync(string remotePath, string localPath, IProgress<long>? progress,
+        CancellationToken cancellationToken = default)
+    {
+        return RunSftpAsync(async (sftp, token) =>
+        {
+            await using var stream = new FileStream(localPath, FileMode.Create, FileAccess.Write, FileShare.None, 64 * 1024, useAsync: true);
+            await sftp.DownloadFileAsync(remotePath, stream,
+                progress is null ? null : new Progress<DownloadFileProgressReport>(value => progress.Report((long)value.TotalBytesDownloaded)),
+                token);
+        }, cancellationToken);
+    }
     public Task UploadFileAsync(string localPath, string remotePath, CancellationToken cancellationToken = default)
     {
         return RunSftpAsync(async (sftp, token) =>
@@ -524,6 +535,17 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
         }, cancellationToken);
     }
 
+    public Task UploadFileAsync(string localPath, string remotePath, IProgress<long>? progress,
+        CancellationToken cancellationToken = default)
+    {
+        return RunSftpAsync(async (sftp, token) =>
+        {
+            await using var stream = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, useAsync: true);
+            await sftp.UploadFileAsync(stream, remotePath, true,
+                progress is null ? null : new Progress<UploadFileProgressReport>(value => progress.Report((long)value.TotalBytesUploaded)),
+                token);
+        }, cancellationToken);
+    }
     public Task DownloadPreviewAsync(string remotePath, string localPath, long maxBytes, CancellationToken cancellationToken = default)
     {
         return RunSftpAsync(async (sftp, token) =>
