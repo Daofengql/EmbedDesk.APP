@@ -21,13 +21,15 @@ internal static class AppSettingsChecks
         Directory.CreateDirectory(directory);
         try
         {
-            var builtIn = RelayServerCatalog.BuiltInServers.First();
+            var builtIn = RelayServerCatalog.BuiltInServers.Single();
+            Require(builtIn.Id == "free-relay-ca" && builtIn.Url == "https://embeddesk-free-relay-ca.silverdragon.cn",
+                "the built-in catalog contains only the SMU Canadian relay");
             using (var fresh = new AppSettingsStore(Path.Combine(directory, "fresh")))
             {
                 var preferences = fresh.Snapshot().ConnectionPreferences;
                 Require(preferences.RelayServers.SequenceEqual(RelayServerCatalog.BuiltInServers)
                     && preferences.DefaultRelayServerId == builtIn.Id && preferences.ServerUrl == builtIn.Url,
-                    "fresh settings automatically select the built-in free relay");
+                    "fresh settings automatically select the sole SMU relay");
             }
             var legacyDirectory = Path.Combine(directory, "legacy"); Directory.CreateDirectory(legacyDirectory);
             await File.WriteAllTextAsync(Path.Combine(legacyDirectory, "app-settings.json"),
@@ -41,16 +43,38 @@ internal static class AppSettingsChecks
                     "adding the catalog preserves legacy relay addresses and their default selection");
                 legacy.SaveNow();
             }
+            var retired = new RelayServerProfile
+            {
+                Id = "free-relay-1", Name = "Retired upstream relay",
+                Url = "https://embeddesk-free-relay-sgp.silverdragon.cn", BuiltIn = true
+            };
+            foreach (var (name, preferences) in new (string, ConnectionPreferences)[]
+            {
+                ("retired-legacy", new() { ServerUrl = retired.Url }),
+                ("retired-saved", new() { ServerUrl = retired.Url, RelayServers = [retired, builtIn], DefaultRelayServerId = retired.Id }),
+                ("retired-copy", new() { RelayServers = [retired with { Id = "retired-copy", Url = retired.Url.ToUpperInvariant() + "/", BuiltIn = false }], DefaultRelayServerId = "retired-copy" })
+            })
+            {
+                var retiredDirectory = Path.Combine(directory, name); Directory.CreateDirectory(retiredDirectory);
+                await File.WriteAllTextAsync(Path.Combine(retiredDirectory, "app-settings.json"),
+                    JsonSerializer.Serialize(new { SchemaVersion = 3, ConnectionPreferences = preferences }));
+                using var upgraded = new AppSettingsStore(retiredDirectory);
+                var migrated = upgraded.Snapshot().ConnectionPreferences;
+                Require(migrated.RelayServers.SequenceEqual(RelayServerCatalog.BuiltInServers)
+                    && migrated.DefaultRelayServerId == builtIn.Id && migrated.ServerUrl == builtIn.Url,
+                    "retired upstream presets and legacy URLs migrate to the sole SMU relay");
+            }
+            Require(!RelayServerCatalog.TryGetAdmissionToken(retired, out _), "the retired relay receives no catalog admission");
             using var store = new AppSettingsStore(Path.Combine(directory, "saved"));
             var custom = new RelayServerProfile { Name = "Saved custom relay", Url = "http://127.0.0.1:7081", BuiltIn = true };
-            store.Update(s => s.ConnectionPreferences = new() { RelayServers = [custom], DefaultRelayServerId = custom.Id });
+            store.Update(s => s.ConnectionPreferences = new() { RelayServers = [retired, custom], DefaultRelayServerId = custom.Id });
             store.SaveNow();
             using (var reload = new AppSettingsStore(Path.GetDirectoryName(store.FilePath)))
             {
                 var preferences = reload.Snapshot().ConnectionPreferences;
                 Require(preferences.DefaultRelayServerId == custom.Id && !preferences.RelayServers.Single(p => p.Id == custom.Id).BuiltIn
-                    && preferences.RelayServers.Count(p => p.Id == builtIn.Id) == 1,
-                    "saved custom defaults survive upgrades and only catalog nodes retain built-in status");
+                    && preferences.RelayServers.Count == 2 && preferences.RelayServers.Count(p => p.Id == builtIn.Id) == 1,
+                    "retiring the upstream preset preserves saved custom relays and their default selection");
             }
             await using var node = new DeviceNode(new FakeSerialService());
             await using var model = new ConnectionCenterViewModel(node, store);
@@ -86,6 +110,22 @@ internal static class AppSettingsChecks
             var normalized = store.Snapshot().ConnectionPreferences;
             Require(normalized.RelayServers.Count(p => p.Url == builtIn.Url) == 1 && normalized.DefaultRelayServerId == builtIn.Id,
                 "a saved copy of the public address merges into the catalog and preserves its default choice");
+            using (var mcpStore = new AppSettingsStore(Path.Combine(directory, "mcp-preferences")))
+            {
+                mcpStore.Update(s => s.Mcp = new EmbedDesk.Mcp.McpServerSettings
+                {
+                    Enabled = true, Port = 38472, AllowRemoteFiles = true,
+                    AllowRemoteFileWrites = true, AllowActiveProbes = true, AllowHighRiskOperations = true
+                });
+                mcpStore.SaveNow();
+            }
+            using (var mcpReload = new AppSettingsStore(Path.Combine(directory, "mcp-preferences")))
+            {
+                var mcp = mcpReload.Snapshot().Mcp;
+                Require(mcp.Enabled && mcp.Port == 38472 && mcp.AllowRemoteFiles
+                    && mcp.AllowRemoteFileWrites && mcp.AllowActiveProbes && mcp.AllowHighRiskOperations,
+                    "MCP settings survive snapshots and settings-file round trips");
+            }
             Console.WriteLine("PASS built-in relay catalog, existing settings migration and admission isolation without network traffic");
         }
         finally { Directory.Delete(directory, true); }

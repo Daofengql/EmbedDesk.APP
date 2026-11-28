@@ -9,11 +9,12 @@ namespace EmbedDesk.App;
 
 internal enum TrayMenuAction
 {
-    ShowWindow, ConnectionCenter, DebugAssistant, NewLocalShell, CopyDeviceId,
+    ShowWindow, ConnectionCenter, DebugAssistant, NewLocalShell, CopyDeviceId, McpServer,
     Downloads, LanFiles, Settings, Logs, Exit
 }
 
-internal readonly record struct TrayMenuState(bool IsOnline, int PeerCount, int ApprovalCount, string DeviceId);
+internal readonly record struct TrayMenuState(bool IsOnline, int PeerCount, int ApprovalCount, string DeviceId,
+    bool McpEnabled, bool McpRunning, bool McpBusy);
 
 // Retain the native tray menu's dismissal, keyboard navigation and screen-edge
 // placement, while drawing with the same palette and icons as the WPF windows.
@@ -59,6 +60,7 @@ internal sealed class TrayContextMenu : Forms.ContextMenuStrip
         Add(TrayMenuAction.DebugAssistant, "调试助手", "\uE958");
         Add(TrayMenuAction.NewLocalShell, "新建本地 Shell", "\uE756");
         Add(TrayMenuAction.CopyDeviceId, "复制设备 ID", "\uE8C8");
+        Add(TrayMenuAction.McpServer, "启用 MCP 服务", "\uE71B");
         Items.Add(new Forms.ToolStripSeparator());
         Add(TrayMenuAction.Downloads, "下载管理器", "\uE896");
         Add(TrayMenuAction.LanFiles, "局域网文件", "\uE8B7");
@@ -92,6 +94,11 @@ internal sealed class TrayContextMenu : Forms.ContextMenuStrip
         _actions[TrayMenuAction.ConnectionCenter].Text = state.ApprovalCount > 0
             ? $"连接中心（{state.ApprovalCount} 项待授权）" : "连接中心";
         _actions[TrayMenuAction.CopyDeviceId].Enabled = !string.IsNullOrWhiteSpace(state.DeviceId);
+        var mcp = _actions[TrayMenuAction.McpServer];
+        mcp.Text = state.McpBusy ? "正在切换 MCP…" : state.McpRunning ? "停止 MCP 服务" : state.McpEnabled ? "启动 MCP 服务" : "启用 MCP 服务";
+        mcp.AccessibleName = mcp.Text;
+        mcp.Enabled = !state.McpBusy;
+        mcp.Checked = state.McpRunning;
         Invalidate();
     }
 

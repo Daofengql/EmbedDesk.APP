@@ -18,18 +18,22 @@ internal sealed record RelayServerProfile
 internal static class RelayServerCatalog
 {
     // This public value filters scans; it is neither a user credential nor device authorization.
-    private const string FreeRelayAdmissionToken = "avGCGdvDnrGM_KOjnRkAVyffju1yhPw8-DqFXfz2VK8";
+    private const string SmuRelayAdmissionToken = "TPI4ME_p7TbHG6VXZmcxp-kBV2g1wYgqP-Fr3Qwi_xY";
     internal static IReadOnlyList<RelayServerProfile> BuiltInServers { get; } = Array.AsReadOnly<RelayServerProfile>(
     [
-        new() { Id = "free-relay-1", Name = "免费中继 1", Url = "https://embeddesk-free-relay-sgp.silverdragon.cn", BuiltIn = true }
+        new() { Id = "free-relay-ca", Name = "SMU 免费中继 CA", Url = "https://embeddesk-free-relay-ca.silverdragon.cn", BuiltIn = true }
     ]);
 
     internal static bool TryGetAdmissionToken(RelayServerProfile profile, out string token)
     {
         var known = BuiltInServers.FirstOrDefault(server => server.Id == profile.Id && server.Url == profile.Url);
-        token = known is not null ? FreeRelayAdmissionToken : string.Empty;
+        token = known is not null ? SmuRelayAdmissionToken : string.Empty;
         return known is not null;
     }
+
+    // Retire the upstream preset when this client loads existing settings.
+    internal static bool IsRetiredServerUrl(string? value)
+        => string.Equals(value?.Trim().TrimEnd('/'), "https://embeddesk-free-relay-sgp.silverdragon.cn", StringComparison.OrdinalIgnoreCase);
 }
 
 internal sealed class RelayServerStatus : ObservableObject
@@ -53,7 +57,7 @@ internal sealed class RelayServerStatus : ObservableObject
         set { if (SetProperty(ref _isDefault, value)) OnPropertyChanged(nameof(DefaultLabel)); }
     }
     public string DefaultLabel => IsDefault ? "默认中继" : "设为默认";
-    public string SourceLabel => Profile.BuiltIn ? "内置免费" : "自定义";
+    public string SourceLabel => Profile.BuiltIn ? "SMU 内置" : "自定义";
     public bool CanDelete => !Profile.BuiltIn;
 }
 

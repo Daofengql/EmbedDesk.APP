@@ -15,6 +15,7 @@ EmbedDesk 是面向嵌入式联调的 Windows 桌面工作台。第一次使用�
 | 远程调试 | 本地 Shell、SSH、远程桌面、文件浏览与编辑 | [终端与文件](remote.md) |
 | 网络工具 | 地址计算、连通性排查、测速与局域网文件 | [诊断与测速](network-tools.md)、[局域网文件](lan-files.md) |
 | 嵌入式工具 | 芯片烧录、镜像读写、二进制与校验工具 | [烧录与数据工具](embedded-tools.md) |
+| MCP 自动化 | 让支持 Streamable HTTP 的 AI Agent 操作调试会话 | [MCP 接入](mcp.md) |
 
 ## 会话与退出
 

@@ -1,18 +1,25 @@
+using System.Collections;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.Text.Json;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows;
 using EmbedDesk.App.ViewModels;
 using EmbedDesk.Infrastructure.Connections;
+using EmbedDesk.Mcp;
 
 namespace EmbedDesk.App;
 
 public partial class SettingsWindow : Window
 {
+    private static readonly Type HarnessInstallerType = Type.GetType("EmbedDesk.Harness.McpHarnessInstaller, EmbedDesk.Harness", throwOnError: true)!;
     private readonly MainWindowViewModel _model;
+    private readonly McpServerCoordinator _mcp;
     internal ObservableCollection<RelayServerStatus> RelayStatuses { get; } = [];
+    internal ObservableCollection<object> McpHarnesses { get; } = [];
     private readonly CancellationTokenSource _lifetime = new();
     private readonly List<Task> _probes = [];
     private readonly Dictionary<string, string> _relayTokens = new(StringComparer.Ordinal);
@@ -20,10 +27,13 @@ public partial class SettingsWindow : Window
     private bool _refreshing;
     internal Task ProbeTask { get; private set; } = Task.CompletedTask;
 
-    public SettingsWindow(MainWindowViewModel model)
+    public SettingsWindow(MainWindowViewModel model) : this(model, new McpServerCoordinator(model)) { }
+
+    public SettingsWindow(MainWindowViewModel model, McpServerCoordinator mcp)
     {
         InitializeComponent();
         _model = model;
+        _mcp = mcp;
         WindowTheme.ApplyDarkTitleBar(this);
         var p = model.Connections.Preferences;
         PreferDirect.IsChecked = p.PreferDirect;
@@ -41,6 +51,20 @@ public partial class SettingsWindow : Window
         }
         RelayServers.ItemsSource = RelayStatuses;
         RelayServers.SelectedItem = RelayStatuses.FirstOrDefault(status => status.IsDefault);
+        var mcpSettings = model.McpSettings;
+        McpEnabled.IsChecked = mcpSettings.Enabled;
+        McpPort.Text = mcpSettings.Port.ToString(CultureInfo.InvariantCulture);
+        McpSerialWrites.IsChecked = mcpSettings.AllowSerialWrites;
+        McpTransportWrites.IsChecked = mcpSettings.AllowTransportWrites;
+        McpTerminalWrites.IsChecked = mcpSettings.AllowTerminalWrites;
+        McpRemoteExec.IsChecked = mcpSettings.AllowRemoteExec;
+        McpRemoteFiles.IsChecked = mcpSettings.AllowRemoteFiles;
+        McpRemoteFileWrites.IsChecked = mcpSettings.AllowRemoteFileWrites;
+        McpActiveProbes.IsChecked = mcpSettings.AllowActiveProbes;
+        McpHighRisk.IsChecked = mcpSettings.AllowHighRiskOperations;
+        UpdateMcpStatus();
+        McpHarnessTargetBox.ItemsSource = McpHarnesses;
+        RefreshMcpHarnesses();
         Loaded += (_, _) => ProbeTask = RefreshRelayStatusesAsync();
         Closing += (_, _) => _lifetime.Cancel();
         Closed += async (_, _) => { _relayTokens.Clear(); RelayTokenInput.Clear(); await Task.WhenAll(_probes); _lifetime.Dispose(); };
@@ -182,7 +206,7 @@ public partial class SettingsWindow : Window
         RelayServers.SelectedItem = RelayStatuses.FirstOrDefault(item => item.IsDefault);
     }
 
-    private void Save_Click(object sender, RoutedEventArgs e)
+    private async void Save_Click(object sender, RoutedEventArgs e)
     {
         try
         {
@@ -214,9 +238,205 @@ public partial class SettingsWindow : Window
                 TrustedRootFile = TrustedRoot.Text.Trim(), CloseAction = (MainWindowCloseAction)Math.Clamp(CloseAction.SelectedIndex, 0, 2)
             }, _relayTokens, ConnectionPassword.Password.Length > 0 ? ConnectionPassword.Password : null,
                 ClearProxy.IsChecked == true ? string.Empty : ProxyPassword.Password.Length > 0 ? ProxyPassword.Password : null);
+            var mcpSettings = ReadMcpSettings();
+            _model.AppSettings.Update(document => document.Mcp = mcpSettings);
+            await _mcp.ApplySettingsAsync(mcpSettings);
+            UpdateMcpStatus();
             DialogResult = true;
         }
-        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException or System.Security.Cryptography.CryptographicException)
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException or System.Security.Cryptography.CryptographicException or System.Net.Sockets.SocketException)
         { ErrorText.Text = ex.Message; }
     }
+    private void RefreshMcpHarnesses()
+    {
+        var selectedId = McpHarnessTargetBox.SelectedItem is { } selected ? HarnessProperty(selected, "Id") as string : null;
+        McpHarnesses.Clear();
+        foreach (var target in DiscoverHarnesses()) McpHarnesses.Add(target);
+        McpHarnessTargetBox.SelectedItem = McpHarnesses.FirstOrDefault(target => HarnessProperty(target, "Id") as string == selectedId)
+            ?? McpHarnesses.FirstOrDefault();
+        UpdateMcpHarnessButtons();
+    }
+
+    private void RefreshMcpHarnesses_Click(object sender, RoutedEventArgs e) => RefreshMcpHarnesses();
+
+    private void McpHarnessTarget_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) =>
+        UpdateMcpHarnessButtons();
+
+    private void UpdateMcpHarnessButtons()
+    {
+        var target = McpHarnessTargetBox.SelectedItem;
+        InstallMcpHarnessButton.IsEnabled = target is not null;
+        RemoveMcpHarnessButton.IsEnabled = target is not null && HarnessProperty(target, "Configured") is true;
+        McpHarnessHint.Text = target is null
+            ? "未检测到 Codex CLI、Claude Code、DSH、OpenCode 或 OMP。安装并启动一次对应客户端后重新检测。"
+            : "安装 / 更新会写入该客户端的用户级配置，安装后请重启客户端。配置可能包含访问令牌，请勿同步到公开仓库。";
+    }
+
+    private void InstallMcpHarness_Click(object sender, RoutedEventArgs e)
+    {
+        var target = McpHarnessTargetBox.SelectedItem;
+        if (target is null) return;
+        if (!int.TryParse(McpPort.Text, out var port) || port is < 1024 or > 65535)
+        {
+            ErrorText.Text = "MCP 端口应为 1024–65535。";
+            return;
+        }
+        var name = HarnessProperty(target, "Name") as string ?? "MCP 客户端";
+        var path = HarnessProperty(target, "ConfigPath") as string ?? "用户级配置";
+        if (new ConfirmationWindow("安装 MCP 配置",
+                $"将安装或更新「{name}」的 MCP 配置：\n{path}\n\n是否继续？",
+                "安装 / 更新") { Owner = this }.ShowDialog() != true) return;
+        try
+        {
+            InvokeHarness("Install", target, $"http://127.0.0.1:{port}/mcp", _mcp.GetOrCreateToken());
+            RefreshMcpHarnesses();
+            McpHarnessHint.Text = "安装完成。请重启对应 AI 工具，使 MCP 配置生效。";
+            ErrorText.Text = string.Empty;
+        }
+        catch (Exception ex) when (UnwrapHarnessException(ex) is ArgumentException or IOException or UnauthorizedAccessException
+            or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            ErrorText.Text = "安装 MCP 配置失败：" + UnwrapHarnessException(ex).Message;
+        }
+    }
+
+    private void RemoveMcpHarness_Click(object sender, RoutedEventArgs e)
+    {
+        var target = McpHarnessTargetBox.SelectedItem;
+        if (target is null) return;
+        var name = HarnessProperty(target, "Name") as string ?? "MCP 客户端";
+        var path = HarnessProperty(target, "ConfigPath") as string ?? "用户级配置";
+        if (new ConfirmationWindow("移除 MCP 配置",
+                $"将从「{name}」移除 EmbedDesk MCP 配置：\n{path}\n\n是否继续？",
+                "移除") { Owner = this }.ShowDialog() != true) return;
+        try
+        {
+            InvokeHarness("Remove", target);
+            RefreshMcpHarnesses();
+            McpHarnessHint.Text = "已移除。请重启对应 AI 工具，使配置变更生效。";
+            ErrorText.Text = string.Empty;
+        }
+        catch (Exception ex) when (UnwrapHarnessException(ex) is IOException or UnauthorizedAccessException or InvalidOperationException
+            or System.Text.Json.JsonException)
+        {
+            ErrorText.Text = "移除 MCP 配置失败：" + UnwrapHarnessException(ex).Message;
+        }
+    }
+
+    private static IReadOnlyList<object> DiscoverHarnesses()
+    {
+        var method = HarnessInstallerType.GetMethod("Discover", BindingFlags.Public | BindingFlags.Static)
+            ?? throw new InvalidOperationException("MCP harness discovery is unavailable.");
+        return ((IEnumerable)(method.Invoke(null, null)
+            ?? throw new InvalidOperationException("MCP harness discovery returned no result."))).Cast<object>().ToArray();
+    }
+
+    private static object? InvokeHarness(string methodName, params object?[] arguments)
+    {
+        var method = HarnessInstallerType.GetMethod(methodName, BindingFlags.Public | BindingFlags.Static)
+            ?? throw new InvalidOperationException($"MCP harness method {methodName} is unavailable.");
+        return method.Invoke(null, arguments);
+    }
+
+    private static object? HarnessProperty(object target, string propertyName) =>
+        target.GetType().GetProperty(propertyName, BindingFlags.Public | BindingFlags.Instance)?.GetValue(target);
+
+    private static Exception UnwrapHarnessException(Exception exception) =>
+        exception is TargetInvocationException { InnerException: { } inner } ? inner : exception;
+    private McpServerSettings ReadMcpSettings()
+    {
+        if (!int.TryParse(McpPort.Text, out var port) || port is < 1024 or > 65535)
+            throw new ArgumentException("MCP 端口应为 1024–65535。");
+        return new McpServerSettings
+        {
+            Enabled = McpEnabled.IsChecked == true, Port = port,
+            AllowSerialWrites = McpSerialWrites.IsChecked == true,
+            AllowTransportWrites = McpTransportWrites.IsChecked == true,
+            AllowTerminalWrites = McpTerminalWrites.IsChecked == true,
+            AllowRemoteExec = McpRemoteExec.IsChecked == true,
+            AllowRemoteFiles = McpRemoteFiles.IsChecked == true,
+            AllowRemoteFileWrites = McpRemoteFileWrites.IsChecked == true,
+            AllowActiveProbes = McpActiveProbes.IsChecked == true,
+            AllowHighRiskOperations = McpHighRisk.IsChecked == true
+        };
+    }
+    private void McpSelectAllCapabilities_Click(object sender, RoutedEventArgs e) => SetMcpCapabilities(true);
+
+    private void McpSelectNoneCapabilities_Click(object sender, RoutedEventArgs e) => SetMcpCapabilities(false);
+
+    private void SetMcpCapabilities(bool enabled)
+    {
+        McpSerialWrites.IsChecked = enabled;
+        McpTransportWrites.IsChecked = enabled;
+        McpTerminalWrites.IsChecked = enabled;
+        McpRemoteExec.IsChecked = enabled;
+        McpRemoteFiles.IsChecked = enabled;
+        McpRemoteFileWrites.IsChecked = enabled;
+        McpActiveProbes.IsChecked = enabled;
+        McpHint.Text = enabled
+            ? "已选择普通能力；高权限模式仍由下方独立开关控制。"
+            : "已关闭普通能力；高权限模式保持原状态。";
+    }
+
+    private void McpHighRisk_Click(object sender, RoutedEventArgs e)
+    {
+        if (McpHighRisk.IsChecked != true) return;
+        var approved = new ConfirmationWindow("启用 MCP 高权限模式",
+            "高权限模式会让 AI 通过本机 MCP 直接执行通常需要人工确认的操作，包括强制释放外部串口占用、修改设备映射和 Hosts、删除或重命名远程文件，以及写入或格式化可移动磁盘。\n\n这些操作可能中断程序、改变网络解析、删除数据或覆盖磁盘。请只在你明确知道当前 Agent 和调试目标时继续。",
+            "确认启用") { Owner = this }.ShowDialog() == true;
+        if (!approved)
+        {
+            McpHighRisk.IsChecked = false;
+            McpHint.Text = "已取消高权限模式，普通能力开关未改变。";
+        }
+        else McpHint.Text = "高权限模式已勾选；保存或立即应用后，危险工具会出现在 tools/list 并由执行端单独校验。";
+    }
+    private void UpdateMcpStatus()
+    {
+        if (_mcp.IsRunning && !string.IsNullOrWhiteSpace(_mcp.Endpoint))
+            McpStatus.Text = $"运行中：{_mcp.Endpoint}";
+        else if (!string.IsNullOrWhiteSpace(_mcp.LastError))
+            McpStatus.Text = $"未运行：{_mcp.LastError}";
+        else
+            McpStatus.Text = "未运行。启用后仅在本机回环地址监听。";
+    }
+    private async void ApplyMcp_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var settings = ReadMcpSettings();
+            _model.AppSettings.Update(document => document.Mcp = settings);
+            await _mcp.ApplySettingsAsync(settings);
+            UpdateMcpStatus();
+            ErrorText.Text = string.Empty;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException or System.Net.Sockets.SocketException)
+        { ErrorText.Text = ex.Message; }
+    }
+    private void CopyMcpConfiguration_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var port = int.TryParse(McpPort.Text, out var parsed) ? parsed : _model.McpSettings.Port;
+            Clipboard.SetText(_mcp.CreateClientConfiguration(port));
+            McpHint.Text = "已复制 MCP 客户端配置。配置包含访问令牌，请勿粘贴到公开位置。";
+            ErrorText.Text = string.Empty;
+        }
+        catch (Exception ex) when (ex is ArgumentException or Win32Exception or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        { ErrorText.Text = ex.Message; }
+    }
+    private async void ResetMcpToken_Click(object sender, RoutedEventArgs e)
+    {
+        if (new ConfirmationWindow("重置 MCP 令牌", "重置后现有 AI 客户端将立即失去访问权限，是否继续？", "重置令牌") { Owner = this }.ShowDialog() != true) return;
+        try
+        {
+            _mcp.ResetToken();
+            await _mcp.ApplySettingsAsync(ReadMcpSettings());
+            UpdateMcpStatus();
+            McpHint.Text = "令牌已重置。请重新复制客户端配置，并重新安装已接入的 AI 工具配置。";
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException or System.Net.Sockets.SocketException)
+        { ErrorText.Text = ex.Message; }
+    }
+
 }

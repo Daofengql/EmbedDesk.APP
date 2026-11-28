@@ -18,6 +18,7 @@ public partial class App : Application
         services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         services.AddEmbedDeskInfrastructure();
         services.AddSingleton<MainWindowViewModel>();
+        services.AddSingleton<McpServerCoordinator>();
         services.AddSingleton<MainWindow>();
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
     }
@@ -42,6 +43,7 @@ public partial class App : Application
             if (argumentError is not null)
                 MessageBox.Show(MainWindow, argumentError, "打开本地 Shell", MessageBoxButton.OK, MessageBoxImage.Information);
             await _services.GetRequiredService<MainWindowViewModel>().InitializeAsync();
+            await _services.GetRequiredService<McpServerCoordinator>().StartFromSettingsAsync();
         }
         catch (Exception exception)
         {

@@ -9,7 +9,7 @@
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <StackPanel Margin="0,0,0,10">
       <TextBlock Text="中继服务器" FontSize="18" FontWeight="SemiBold"/>
-      <TextBlock Text="启动后自动上线，优先默认中继；不可用时尝试免费中继和备用节点。" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+      <TextBlock Text="启动后自动上线，优先默认中继；不可用时尝试 SMU 中继和备用节点。" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,5,0,0"/>
      </StackPanel>
      <Grid Grid.Row="1" Margin="0,0,0,12">
       <Grid.ColumnDefinitions><ColumnDefinition Width="160"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -77,7 +77,67 @@
     <TextBlock Text="此证书仅用于验证 HTTPS 链路，不作为准入凭据。每个中继的准入 Token 在“中继服务器”中单独配置或通过连接代码导入。" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,16"/>
     <TextBlock Text="HTTPS 加密链路并验证主机名和证书链；HTTP 适用于可信内网。密码和 Token 保存在 Windows 凭据管理器。人工授权依赖受信任的中继引介。" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
    </StackPanel></ScrollViewer></TabItem>
-   <TabItem Header="窗口与托盘"><StackPanel Margin="0,14">
+   <TabItem Header="AI / MCP">
+    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,10">
+     <CheckBox x:Name="McpEnabled" Content="启用本机 MCP 服务（默认关闭）" Margin="0,0,0,5"/>
+     <TextBlock Text="仅监听 127.0.0.1，按需向 AI Agent 暴露结构化串口、网络和终端工具。" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+     <TextBlock Text="端口（1024–65535）"/>
+     <TextBox x:Name="McpPort" Width="140" HorizontalAlignment="Left" Margin="0,3,0,3"/>
+     <TextBlock x:Name="McpStatus" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+     <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,8">
+      <StackPanel>
+       <Grid Margin="0,0,0,5">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBlock Text="能力范围" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        <StackPanel Grid.Column="1" Orientation="Horizontal">
+         <Button x:Name="McpSelectAllCapabilities" Content="全选" Padding="8,2" Margin="0,0,5,0" Click="McpSelectAllCapabilities_Click"/>
+         <Button x:Name="McpSelectNoneCapabilities" Content="全不选" Padding="8,2" Click="McpSelectNoneCapabilities_Click"/>
+        </StackPanel>
+       </Grid>
+       <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <StackPanel Margin="0,0,12,0">
+         <CheckBox x:Name="McpSerialWrites" Content="允许串口写入和 DTR / RTS 控制" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpTransportWrites" Content="允许 TCP / UDP / MQTT 写入" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpTerminalWrites" Content="允许 SSH / Telnet 终端输入和调整尺寸" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpRemoteExec" Content="允许 SSH 非交互命令执行" Margin="0,0,0,0"/>
+        </StackPanel>
+        <StackPanel Grid.Column="1">
+         <CheckBox x:Name="McpRemoteFiles" Content="允许远程目录列表和文本文件读取" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpRemoteFileWrites" Content="允许远程文本文件写入和创建目录" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpActiveProbes" Content="允许 Ping / DNS / TLS 等主动网络探测" Margin="0,0,0,0"/>
+        </StackPanel>
+       </Grid>      </StackPanel>
+     </Border>
+     <Border Background="#22F0C36D" BorderBrush="#FFF0C36D" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,8">
+      <StackPanel>
+       <CheckBox x:Name="McpHighRisk" Content="高权限模式（允许 MCP 执行通常需要人工确认的危险操作）" FontWeight="SemiBold" Foreground="#FFF0C36D" Click="McpHighRisk_Click"/>
+       <TextBlock Text="可让 MCP 执行串口强制释放、映射和 Hosts 修改、远程文件删除或重命名，以及可移动磁盘写入或格式化。启用前会再次确认。" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+      </StackPanel>
+     </Border>
+     <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,8">
+      <StackPanel>
+       <TextBlock Text="安装到常用 AI 工具" FontWeight="SemiBold" Margin="0,0,0,5"/>
+       <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <ComboBox x:Name="McpHarnessTargetBox" DisplayMemberPath="DisplayText" SelectionChanged="McpHarnessTarget_SelectionChanged" Margin="0,0,8,0"/>
+        <StackPanel Grid.Column="1" Orientation="Horizontal">
+         <Button x:Name="InstallMcpHarnessButton" Content="安装 / 更新" Click="InstallMcpHarness_Click" Margin="0,0,5,0"/>
+         <Button x:Name="RemoveMcpHarnessButton" Content="移除" Click="RemoveMcpHarness_Click" Margin="0,0,5,0"/>
+         <Button Content="重新检测" Click="RefreshMcpHarnesses_Click"/>
+        </StackPanel>
+       </Grid>
+       <TextBlock x:Name="McpHarnessHint" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+      </StackPanel>
+     </Border>
+     <WrapPanel Margin="0,0,0,4">
+      <Button Content="复制客户端配置" Click="CopyMcpConfiguration_Click" Margin="0,0,6,3"/>
+      <Button Content="重置访问令牌" Click="ResetMcpToken_Click" Margin="0,0,6,3"/>
+      <Button Content="立即应用" Click="ApplyMcp_Click" Margin="0,0,0,3"/>
+     </WrapPanel>
+     <TextBlock x:Name="McpHint" Text="令牌保存在 Windows 凭据管理器。复制配置会包含令牌，请勿粘贴到公开位置。" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
+    </StackPanel></ScrollViewer>
+   </TabItem>   <TabItem Header="窗口与托盘"><StackPanel Margin="0,14">
     <TextBlock Text="点击主窗口 × 时"/><ComboBox x:Name="CloseAction" Margin="0,6,0,16"><ComboBoxItem Content="每次询问"/><ComboBoxItem Content="收起到托盘"/><ComboBoxItem Content="直接退出"/></ComboBox>
     <TextBlock Text="收起到托盘保持连接、串口和后台任务。托盘菜单中的退出始终结束程序。" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
    </StackPanel></TabItem>
@@ -86,7 +146,7 @@
    <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></TextBlock.Style>
   </TextBlock>
   <Grid Grid.Row="2" Margin="0,12,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-   <TextBlock Text="保存后下次上线生效，当前连接继续保持。" Style="{StaticResource MutedText}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"/>
+   <TextBlock Text="中继设置下次上线生效；MCP 在保存或“立即应用”后生效，当前连接继续保持。" Style="{StaticResource MutedText}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"/>
    <StackPanel Grid.Column="1" Orientation="Horizontal"><Button Content="取消" IsCancel="True"/><Button x:Name="SaveSettingsButton" Content="保存" IsDefault="True" Click="Save_Click" Margin="8,0,0,0"/></StackPanel>
   </Grid>
  </Grid>

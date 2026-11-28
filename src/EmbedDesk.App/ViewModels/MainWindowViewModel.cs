@@ -107,6 +107,13 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
     public RemoteDebugWorkspaceViewModel? RemoteDebug { get; }
     public ConnectionCenterViewModel Connections { get; }
     internal AppSettingsStore AppSettings => _appSettings;
+    internal EmbedDesk.Mcp.McpServerSettings McpSettings
+    {
+        get
+        {
+            var settings = _appSettings.Snapshot().Mcp.Clone(); settings.Normalize(); return settings;
+        }
+    }
     internal WorkspaceStateStore WorkspaceState { get; }
     internal bool DebugWorkspaceRestored { get; set; }
     internal NetworkDisplayPreferences NetworkDisplayPreferences => _appSettings.Snapshot().NetworkDisplayPreferences;

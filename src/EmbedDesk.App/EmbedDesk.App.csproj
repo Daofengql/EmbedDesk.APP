@@ -17,6 +17,7 @@
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
     <ProjectReference Include="..\EmbedDesk.Core\EmbedDesk.Core.csproj" />
+    <ProjectReference Include="..\EmbedDesk.Harness\EmbedDesk.Harness.csproj" />
     <ProjectReference Include="..\EmbedDesk.Infrastructure\EmbedDesk.Infrastructure.csproj" />
     <PackageReference Include="CommunityToolkit.Mvvm" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
@@ -29,6 +30,9 @@
     <EmbeddedResource Include="Assets\Terminal\**\*" LogicalName="TerminalAssets/%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets\Route\**\*" LogicalName="RouteAssets/%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\..\LICENSE;..\..\THIRD_PARTY_NOTICES.md;..\..\docs\third-party\*.txt;..\..\docs\third-party\*.md;..\..\docs\licenses\*.txt" LogicalName="ThirdParty/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\EmbedDesk.Mcp\EmbedDesk.Mcp.csproj" />
   </ItemGroup>
   <Target Name="ExcludeSingleFileDevelopmentArtifacts" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(PublishSingleFile)' == 'true'">
     <ItemGroup>

@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using EmbedDesk.App.ViewModels;
+using EmbedDesk.Mcp;
 using Forms = System.Windows.Forms;
 
 namespace EmbedDesk.App.SmokeTests;
@@ -17,6 +18,7 @@ internal static class TrayMenuChecks
         var serial = model.AddSerialSession();
         serial.SelectedSerialPort = serial.SerialPorts.Single(port => port.PortName == "COM7");
         await serial.OpenSelectedSerialCommand.ExecuteAsync(null);
+        model.AppSettings.Update(settings => settings.Mcp = new McpServerSettings { Enabled = false, Port = FreePort() });
         var main = new MainWindow(model);
         main.Show();
         await Task.Delay(100);
@@ -31,9 +33,11 @@ internal static class TrayMenuChecks
             await Task.Delay(150);
             Require(menu.Visible && workArea.Contains(menu.Bounds), "The complete tray menu stays inside the screen work area");
             Require(!menu.ActionItem(TrayMenuAction.CopyDeviceId).Enabled, "Copy device ID stays disabled until the node has an actual ID");
+            Require(menu.ActionItem(TrayMenuAction.McpServer).Text == "启用 MCP 服务",
+                "The tray exposes the MCP quick toggle in its disabled state");
             Capture(menu, "embeddesk-tray-offline.png");
             // Synthetic online state is used only for this rendered menu screenshot.
-            menu.UpdateState(new(true, 2, 3, "ABCDEF012345"));
+            menu.UpdateState(new(true, 2, 3, "ABCDEF012345", false, false, false));
             menu.ActionItem(TrayMenuAction.NewLocalShell).Select();
             Capture(menu, "embeddesk-tray-online.png");
             Require(menu.ActionItem(TrayMenuAction.ConnectionCenter).Text.Contains("3 项待授权", StringComparison.Ordinal)
@@ -44,6 +48,16 @@ internal static class TrayMenuChecks
             Require(!menu.ActionItem(TrayMenuAction.CopyDeviceId).Enabled
                 && menu.ActionItem(TrayMenuAction.ConnectionCenter).Text == "连接中心", "Reopening the menu refreshes stale status from the live model");
             Capture(menu, "embeddesk-tray-top-left.png");
+            menu.Close();
+            menu.ActionItem(TrayMenuAction.McpServer).PerformClick();
+            await UntilAsync(() => menu.ActionItem(TrayMenuAction.McpServer).Text == "停止 MCP 服务");
+            Require(model.McpSettings.Enabled,
+                "The tray starts and persists the local MCP service");
+            Require(serial.IsOpen, "Starting MCP from the tray keeps the active serial session");
+            menu.ActionItem(TrayMenuAction.McpServer).PerformClick();
+            await UntilAsync(() => menu.ActionItem(TrayMenuAction.McpServer).Text == "启用 MCP 服务");
+            Require(!model.McpSettings.Enabled && serial.IsOpen,
+                "The tray stops and persists the local MCP service without closing debug sessions");
             menu.Close();
 
             var remote = model.RemoteDebug!;
@@ -107,6 +121,12 @@ internal static class TrayMenuChecks
         }
     }
 
+    private static int FreePort()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        return ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+    }
     private static void Capture(TrayContextMenu menu, string name)
     {
         using var bitmap = new System.Drawing.Bitmap(menu.Width, menu.Height);

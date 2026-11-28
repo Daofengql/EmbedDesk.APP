@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -593,6 +593,32 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
             Status = session.IsWorkspaceReady ? $"已连接 {session.DisplayTitle}" : $"连接失败：{session.LastError}";
     }
 
+    internal async Task<RemoteWorkspaceViewModel> OpenProfileForAutomationAsync(string profileName, CancellationToken cancellationToken)
+    {
+        var matches = Profiles.Where(item => string.Equals(item.Name, profileName, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (matches.Length == 0) throw new ArgumentException($"远程连接配置“{profileName}”不存在。");
+        if (matches.Length > 1) throw new ArgumentException($"远程连接配置名称“{profileName}”不唯一，请先在 EmbedDesk 中重命名。");
+        var profile = matches[0];
+        if (profile.Protocol is not (RemoteProtocol.Ssh or RemoteProtocol.Telnet))
+            throw new NotSupportedException("终端自动化仅支持 SSH 和 Telnet 配置。");
+        if (profile.AuthenticationMode == RemoteAuthenticationMode.Password && string.IsNullOrEmpty(profile.Password))
+            throw new InvalidOperationException("该 SSH 配置没有保存密码。请先在 EmbedDesk 中手动连接并输入凭据，或改用可用的私钥配置。");
+        var existing = Sessions.FirstOrDefault(session => session.IsConnected
+            && string.Equals(session.Profile.Name, profileName, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null) return existing;
+        cancellationToken.ThrowIfCancellationRequested();
+        await OpenProfileInNewTabAsync(profile, saveProfiles: false, bindProfile: true);
+        var opened = SelectedSession;
+        if (opened is null || !Sessions.Contains(opened) || !opened.IsConnected)
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(opened?.LastError) ? "远程终端连接未完成。" : opened.LastError);
+        return opened;
+    }
+
+    internal async Task CloseSessionForAutomationAsync(RemoteWorkspaceViewModel session)
+    {
+        if (!Sessions.Contains(session)) return;
+        await CloseSessionAsync(session);
+    }
     public async Task OpenOrReconnectProfileAsync(RemoteConnectionProfile profile)
     {
         var tab = _profileTabs.GetValueOrDefault(profile)

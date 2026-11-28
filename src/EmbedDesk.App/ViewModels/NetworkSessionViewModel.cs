@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Text;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -18,6 +18,7 @@ public sealed class NetworkSessionViewModel : ObservableObject, IAsyncDisposable
     private Task? _stopTask;
     private string? _receiveError;
     private bool _separateMessages = true;
+    private readonly SemaphoreSlim _sendGate = new(1, 1);
     private readonly Action<string, string, TransportEventKind> _log;
     private readonly Action<NetworkDisplayPreferences>? _saveDisplayPreferences;
     private readonly HashSet<string> _tcpPeers = new(StringComparer.Ordinal);
@@ -45,6 +46,7 @@ public sealed class NetworkSessionViewModel : ObservableObject, IAsyncDisposable
         AddQueueItemCommand = new RelayCommand(() => SendQueue.Add(new SerialSendQueueItem { Payload = SendText }));
         RemoveQueueItemCommand = new RelayCommand(() => { if (SelectedQueueItem is not null) SendQueue.Remove(SelectedQueueItem); });
     }
+    public string AutomationId { get; } = Guid.NewGuid().ToString("N");
     public string Id => _session.Id;
     internal TransportOptions Options => _session.Options;
     internal async Task ReconfigureAsync(ITransportSession replacement)
@@ -140,7 +142,23 @@ public sealed class NetworkSessionViewModel : ObservableObject, IAsyncDisposable
         foreach (var command in new[] { SendCommand, RepeatSendCommand, RunQueueCommand })
             if (command.ExecutionTask is { } task) await task;
     }
-    public Task SendAsync(ReadOnlyMemory<byte> payload, CancellationToken cancellationToken) => _session.SendAsync(payload, cancellationToken);
+    public async Task SendAsync(ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
+    {
+        await _sendGate.WaitAsync(cancellationToken);
+        try { await _session.SendAsync(payload, cancellationToken); }
+        finally { _sendGate.Release(); }
+    }
+    internal async Task WriteAutomationAsync(ReadOnlyMemory<byte> payload, string? remoteEndpoint, CancellationToken cancellationToken)
+    {
+        if (!CanSend) throw new InvalidOperationException("网络会话尚未连接或监听。");
+        await _sendGate.WaitAsync(cancellationToken);
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(remoteEndpoint)) await _session.SendToAsync(payload, remoteEndpoint, cancellationToken);
+            else await _session.SendAsync(payload, cancellationToken);
+        }
+        finally { _sendGate.Release(); }
+    }
     private async Task ToggleAsync()
     {
         try { if (CanStart) { await _session.StopAsync(); await StartAsync(); } else await StopAsync(); }

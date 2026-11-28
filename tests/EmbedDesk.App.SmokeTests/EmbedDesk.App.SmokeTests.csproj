@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF><StartupObject>EmbedDesk.App.SmokeTests.Program</StartupObject></PropertyGroup>
-  <ItemGroup><ProjectReference Include="..\..\src\EmbedDesk.App\EmbedDesk.App.csproj" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="..\..\src\EmbedDesk.App\EmbedDesk.App.csproj" /><ProjectReference Include="..\..\src\EmbedDesk.Harness\EmbedDesk.Harness.csproj" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="..\..\src\EmbedDesk.App\App.xaml" LogicalName="App.styles.xaml" /></ItemGroup>
 </Project>

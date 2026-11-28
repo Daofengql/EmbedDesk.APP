@@ -1,4 +1,4 @@
-﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.ComponentModel;
 using EmbedDesk.Core.Abstractions;
 using EmbedDesk.Core.Models;
 
@@ -16,6 +16,8 @@ public sealed class SerialPortRowViewModel : ObservableObject
     private System.IO.Ports.Parity _parity;
     private System.IO.Ports.StopBits _stopBits = System.IO.Ports.StopBits.One;
     private System.IO.Ports.Handshake _handshake;
+    private bool _dtrEnable;
+    private bool _rtsEnable;
 
     public SerialPortRowViewModel(SerialPortDescriptor descriptor)
     {
@@ -38,6 +40,8 @@ public sealed class SerialPortRowViewModel : ObservableObject
     public System.IO.Ports.StopBits StopBits { get => _stopBits; set { if (SetProperty(ref _stopBits, value)) SettingsChanged?.Invoke(this); } }
     public System.IO.Ports.Handshake Handshake { get => _handshake; set { if (SetProperty(ref _handshake, value)) SettingsChanged?.Invoke(this); } }
     public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
+    public bool DtrEnable { get => _dtrEnable; set { if (SetProperty(ref _dtrEnable, value)) SettingsChanged?.Invoke(this); } }
+    public bool RtsEnable { get => _rtsEnable; set { if (SetProperty(ref _rtsEnable, value)) SettingsChanged?.Invoke(this); } }
     public bool IsOpen
     {
         get => _isOpen;
@@ -70,6 +74,8 @@ public sealed class SerialPortRowViewModel : ObservableObject
         DataBits = DataBits,
         Parity = Parity,
         StopBits = StopBits,
-        Handshake = Handshake
+        Handshake = Handshake,
+        DtrEnable = DtrEnable,
+        RtsEnable = RtsEnable
     };
 }

@@ -100,3 +100,11 @@ public sealed record RemotePerformanceSnapshot(
 {
     public int? ProcessorCount { get; init; }
 }
+
+public sealed record RemoteCommandResult(
+    int ExitCode,
+    string Stdout,
+    string Stderr,
+    bool StdoutTruncated,
+    bool StderrTruncated,
+    long ElapsedMilliseconds);

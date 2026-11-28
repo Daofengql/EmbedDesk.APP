@@ -49,6 +49,7 @@ public sealed class LocalShellViewModel : ObservableObject, IAsyncDisposable, IR
         if (autoStart) _ = StartAsync();
         else if (terminal is null) Terminal.Add(DateTimeOffset.Now, true, Encoding.UTF8.GetBytes("标签已恢复，按 Enter 启动本地 Shell。\r\n"));
     }
+    public string AutomationId { get; } = Guid.NewGuid().ToString("N");
     public int Number { get; }
     public string InitialDirectory { get; }
     public TerminalBufferViewModel Terminal { get; }

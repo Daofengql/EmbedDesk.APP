@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Windows;
 using System.Diagnostics;
 using System.Windows.Input;
@@ -20,9 +20,13 @@ public partial class MainWindow : Window
     private readonly List<FilePaneWindow> _fullscreenFileWindows = [];
     private NativeDirectoryDropTarget? _directoryDrop;
     private bool _explicitExit;
+    private readonly McpServerCoordinator _mcp;
 
-    public MainWindow(MainWindowViewModel viewModel)
+    public MainWindow(MainWindowViewModel viewModel) : this(viewModel, new McpServerCoordinator(viewModel)) { }
+
+    public MainWindow(MainWindowViewModel viewModel, McpServerCoordinator mcp)
     {
+        _mcp = mcp;
         InitializeComponent();
         var settings = viewModel.AppSettings.Snapshot();
         var workArea = SystemParameters.WorkArea;
@@ -111,10 +115,10 @@ public partial class MainWindow : Window
         MainWorkspaceTabs.SelectedIndex = 1;
     }
     private void OpenSettings_Click(object sender, RoutedEventArgs e) => ShowSettings();
-    private void ShowSettings() { if (DataContext is MainWindowViewModel model) new SettingsWindow(model) { Owner = this }.ShowDialog(); }
+    private void ShowSettings() { if (DataContext is MainWindowViewModel model) new SettingsWindow(model, _mcp) { Owner = this }.ShowDialog(); }
     private void OnApprovalRequested(object? sender, EmbedDesk.Infrastructure.Connections.DeviceApproval approval) => Dispatcher.BeginInvoke(new Action(() =>
     {
-        if (!IsVisible && _tray is not null) { _tray.BalloonTipTitle = "设备请求授权"; _tray.BalloonTipText = $"设备 {approval.DeviceId} 请求连接，点击处理。"; _tray.ShowBalloonTip(5000); }
+        if (!IsVisible && _tray is not null) { _balloonOpensConnectionCenter = true; _tray.BalloonTipTitle = "设备请求授权"; _tray.BalloonTipText = $"设备 {approval.DeviceId} 请求连接，点击处理。"; _tray.ShowBalloonTip(5000); }
     }));
 
     private void UpdateDirectoryDrop()

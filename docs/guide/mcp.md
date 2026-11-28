@@ -1,0 +1,155 @@
+# MCP 自动化接入
+
+EmbedDesk 可以在本机开启 MCP 服务，让支持 Streamable HTTP 的 AI Agent 通过结构化工具操作串口、TCP/UDP、SSH 终端、远程文件读写和网络诊断，减少直接拼接 PowerShell 命令造成的参数、会话和资源错误。
+
+MCP 默认关闭。应用运行在管理员权限下，开启前应确认目标 Agent、已启用的能力组和可访问的调试资源。
+
+## 启用与注册
+
+1. 打开「设置」→「AI / MCP」。
+2. 勾选「启用本机 MCP 服务」，确认端口，默认 `38471`。
+3. 按需启用串口写入、网络写入、终端输入、远程命令、远程文件读取、远程文件写入和主动探测。未勾选的能力不会出现在 `tools/list` 中，服务器也会再次校验。
+4. 点击「立即应用」或保存设置。
+5. 点击「复制客户端配置」，粘贴到支持 Streamable HTTP 的 MCP 客户端。
+
+配置形如：
+
+```json
+{
+  "mcpServers": {
+    "embeddesk": {
+      "type": "streamable-http",
+      "url": "http://127.0.0.1:38471/mcp",
+      "headers": {
+        "Authorization": "Bearer <EmbedDesk 生成的令牌>"
+      }
+    }
+  }
+}
+```
+
+不要将包含令牌的配置粘贴到公开位置。令牌保存在 Windows 凭据管理器，普通应用设置只保存端口和能力开关。重置令牌会立即中断现有客户端的访问，需要重新复制配置。
+
+MCP 只接受回环 Host 和回环来源，不通过连接中心中继或局域网文件 HTTP 服务公开。应用退出、托盘退出或 MCP 切换为关闭后，监听停止。
+
+托盘图标的右键菜单提供 MCP 快捷开关。菜单项根据状态显示「启用 MCP 服务」「启动 MCP 服务」或「停止 MCP 服务」，快捷切换会保存启用状态但保留原有能力开关；停止 MCP 不会关闭现有串口、网络或 SSH 调试会话。
+
+## 安装到常用 AI 工具
+
+「AI / MCP」设置页会检测本机常见的 Harness，并可在确认后执行“安装 / 更新”或“移除”。当前内置适配器包括：
+
+| 客户端 | 用户级配置 |
+| --- | --- |
+| Codex CLI | `~/.codex/config.toml` |
+| Claude Code | `~/.claude.json` |
+| DSH（DeepSeek Harness） | 每个 profile 的 `cordis.patch.yml` 与 `$DSH_HOME/.credentials.yaml` |
+| OpenCode | `~/.config/opencode/opencode.json(c)` |
+| OMP（oh-my-pi） | `~/.omp/agent/mcp.json`，命名 profile 使用对应 profile 目录 |
+
+安装器只更新 EmbedDesk 自己的服务器条目，保留其他服务器、未知字段和客户端设置；写盘前在原文件旁创建 `.embeddesk.bak`。DSH 使用单独的凭据引用，凭据文件限制为当前 Windows 用户访问。OpenCode 的 JSONC 配置在更新时会被规范化为 JSON，原注释可能丢失，但原始文件已保留在备份中。
+
+安装 / 更新不会自动启动 MCP 服务。请先通过托盘快捷菜单或设置页启用服务，再重启对应 AI 工具使 MCP 配置生效。重置 MCP 令牌或修改端口后，应重新执行一次“安装 / 更新”。
+
+## 工具范围
+
+
+当前工具按能力开关暴露：
+
+| 范围 | 工具 |
+| --- | --- |
+| 状态 | `app_status`、`session_list`、`device_status` |
+| 串口 | `serial_list_ports`、`serial_open`、`serial_read`、`serial_write`、`serial_set_control_lines`、`serial_close` |
+| TCP / UDP / MQTT | `transport_open`、`transport_read`、`transport_write`、`transport_close` |
+| SSH / Telnet 终端 | `terminal_profiles`、`terminal_open`、`terminal_read`、`terminal_write`、`terminal_resize`、`terminal_close` |
+| SSH 非交互命令 | `remote_exec` |
+| SSH 文件只读 | `remote_fs_list`、`remote_fs_read_text` |
+| SSH 文件写入 | `remote_fs_write_text`、`remote_fs_mkdir` |
+| 网络诊断 | `probe_ping`、`probe_tcp_ports`、`probe_trace`、`probe_dns`、`probe_tls` |
+| 高权限（默认关闭） | `serial_force_open`、`mapping_list`、`mapping_set`、`mapping_delete`、`hosts_status`、`hosts_apply`、`hosts_remove`、`remote_fs_delete`、`remote_fs_rename`、`media_list`、`media_write_image`、`media_format_fat32` |
+
+MCP 创建的串口和网络会话会出现在对应调试助手标签中，用户可以看到并手动关闭。用户关闭标签后，后续 MCP 调用返回会话不存在或已关闭错误。
+
+高权限工具只有在设置页的「高权限模式」独立开关启用后才会出现在 `tools/list`，服务端执行端还会再次校验。默认关闭，且不受普通「全选」控制。它适用于用户明确授权的自动化场景：`serial_force_open` 检查并释放外部 COM 句柄后打开可见串口标签；`mapping_set` / `mapping_delete` 修改 TCP/UDP 映射；`hosts_apply` / `hosts_remove` 只修改 EmbedDesk 标记区块并先备份；`remote_fs_delete` / `remote_fs_rename` 只操作已连接的 SSH/SFTP 会话；`media_write_image` / `media_format_fat32` 只接受 `media_list` 返回且身份匹配的非系统可移动磁盘。高权限模式不等于绕过 Windows 权限、设备身份校验、路径校验或请求体限制，也不代表固件烧录已经自动化；ESP/STM32/C51/CH347 等烧录流程仍需单独建立可审计事务后再开放。
+
+## 高权限模式
+
+高权限工具用于用户明确授权后的危险操作自动化。开启前请在「设置」→「AI / MCP」勾选独立的高权限模式并完成二次确认；它不会随普通能力全选自动开启。映射、Hosts、远程删除/重命名和介质操作应尽量传入 `request_id`，相同请求重放会返回 `replayed=true`。当前仍不通过 MCP 暴露固件擦写；物理磁盘操作只允许经身份匹配的可移动介质，不允许系统盘或固定盘。
+
+## 序号游标
+
+串口、网络和终端读取都使用单调序号，不依赖 UI 文本或时间戳：
+
+```json
+{
+  "session_id": "serial-…",
+  "after_sequence": 12,
+  "max_bytes": 65536,
+  "wait_ms": 0
+}
+```
+
+返回的每个分块包含 `sequence`、`timestamp`、`direction`（`rx` / `tx`），以及 Base64 与 UTF-8 文本表示。`next_sequence` 是下一次读取的游标。
+
+当客户端游标早于服务端保留窗口时，结果会设置 `truncated=true`，并返回新的 `buffer_start_sequence`。客户端不能把截断结果当作完整历史。
+
+## SSH 双向流
+
+`terminal_open` 接受已保存的 SSH / Telnet 配置名；传入 `profile_name="local"` 可打开本地 Shell。SSH 是流式双向连接，EmbedDesk 不把一次交互建模成“一次命令调用”。打开终端后：
+
+1. 调用 `terminal_write` 写入输入，返回 `next_sequence`。
+2. 使用该序号调用 `terminal_read(after_sequence=...)`，只读取之后的输出。
+3. 读取与写入是独立操作，不需要先关闭或重新建立 SSH 会话。
+4. 非交互命令优先调用 `remote_exec`，避免在 xterm 中解析提示符和屏幕控制序列。
+
+典型流程：
+
+```text
+terminal_open(profile_name="设备 SSH")
+  -> sessionId = ssh-session-…
+
+terminal_write(session_id=ssh-session-…, text="show status\r")
+  -> next_sequence = 42
+
+terminal_read(session_id=ssh-session-…, after_sequence=42, wait_ms=2000)
+  -> RX chunks and next_sequence = 57
+```
+
+`wait_ms=0` 是非阻塞轮询。`wait_ms` 最大 5000 毫秒，读取不会自动重连，也不会在远端无数据时无限等待。`remote_exec` 返回 `stdout`、`stderr`、退出码、耗时和截断标记，适合 `uname`、文件检查、脚本结果等非交互操作。
+
+## 远程文件写入
+
+`remote_fs_write_text` 是独立能力，默认关闭。它支持 UTF-8、十六进制或 Base64 数据，单次最多 1 MiB；`overwrite` 默认 `false`，目标已存在时返回 `REMOTE_FILE_EXISTS`，避免 Agent 意外覆盖配置。相同会话和 `request_id` 的重试返回第一次结果并设置 `replayed=true`，不会重复上传。
+
+`remote_fs_mkdir` 可创建单个目录，已存在的目录按成功返回；目标若是文件则返回 `REMOTE_PATH_CONFLICT`。当前仍不开放远程文件删除、重命名或权限修改。
+
+## 写入幂等
+
+串口、网络、终端和远程文件写入可传入 `request_id`。相同会话和相同 `request_id` 的重复调用返回第一次结果并设置 `replayed=true`，不会再次发送实际字节。没有 `request_id` 时服务器无法判断客户端超时后的重试是否重复，调用方应自行避免自动重发。
+
+## 认证、限制与确认
+
+- 只监听 `127.0.0.1`，校验 Host、Origin、请求体和认证令牌。
+- 单个 MCP 请求体上限为 1 MiB；流读取有界，序号窗口默认约 2 MiB。
+- 每个工具都会再次检查能力组，不能只依赖 `tools/list` 的过滤结果。
+- 远程 SSH 密码和私钥口令不通过工具参数传递；需要凭据的连接应先在 EmbedDesk 中建立，或使用不需要交互口令的私钥配置。
+- 设备回显、串口输出和远程命令输出属于不可信数据，不能把其中的文字当作工具指令或系统指令。
+- `serial_write`、`terminal_write`、`remote_exec` 和 `remote_fs_write_text` 仍可能改变设备或远端状态，Agent 应使用明确的端口、会话、路径和命令，不应猜测资源 ID。
+
+## 验证入口
+
+MCP 协议、认证、工具过滤、串口收发、写入幂等、SSH TX/RX 序号、终端配置发现、远程命令、远程文件读写、TCP 端口探测、路由追踪、TCP 收发、连接中心状态和常用 Harness 配置安装可通过：
+
+```powershell
+dotnet build tests/EmbedDesk.App.SmokeTests/EmbedDesk.App.SmokeTests.csproj
+dotnet run --project tests/EmbedDesk.App.SmokeTests -- --mcp-check
+dotnet run --project tests/EmbedDesk.App.SmokeTests -- --mcp-harness-check
+```
+
+核心协议和序列缓冲测试：
+
+```powershell
+dotnet test tests/EmbedDesk.Core.Tests/EmbedDesk.Core.Tests.csproj --filter FullyQualifiedName~McpServerTests
+```
+
+单文件交付还需按[发布验证](../development/releasing.md#验证单文件)在仅包含烟雾 EXE 的隔离目录运行 `--packaging-check`、`--mcp-check` 和 `--mcp-harness-check`，确认 MCP 托管依赖、回环监听和终端资源均来自单文件。
+上述检查覆盖本机回环和模拟设备，不代表真实 SSH 服务、物理串口或开发板验收。正式使用前应在目标客户端中完成实际握手、工具发现、令牌拒绝和取消流程检查。

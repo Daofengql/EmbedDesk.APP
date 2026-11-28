@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Net.Sockets;
@@ -45,6 +45,7 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
     private CancellationTokenSource? _connectCancellation;
     private string _hostPlatform = "unknown";
 
+    public string AutomationId { get; } = Guid.NewGuid().ToString("N");
     public bool IsDisposed => _disposed;
     public event EventHandler? Disposed;
 
@@ -77,6 +78,7 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
     public ObservableCollection<RemoteDirectoryEntryViewModel> DirectoryEntries { get; }
     public IReadOnlyList<RemoteProtocol> ProtocolOptions { get; }
     public TerminalBufferViewModel Terminal { get; } = new();
+    internal IRemoteDebugSession? Session => _session;
     public NetworkStatusViewModel NetworkStatus { get; } = new();
     public IAsyncRelayCommand ConnectCommand { get; }
     public IAsyncRelayCommand DisconnectCommand { get; }
@@ -205,6 +207,13 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
     public string LoadPercentLabel => LoadAverage is double load && _processorCount is > 0 ? $"{load * 100 / _processorCount.Value:0.0}%" : "-";
     public string LoadTooltip => $"1 分钟平均负载：{LoadLabel} · {_processorCount?.ToString() ?? "-"} 个逻辑 CPU（百分比按 CPU 数归一化）";
     public string NetworkLabel => ReceiveBytes is long rx && TransmitBytes is long tx ? $"↓ {FormatBytes(rx)}  ↑ {FormatBytes(tx)}" : "-";
+
+    internal async Task<RemoteCommandResult> ExecuteCommandForAutomationAsync(string command, TimeSpan timeout, int maxOutputBytes, CancellationToken cancellationToken)
+    {
+        var session = _session ?? throw new InvalidOperationException("远程会话尚未创建。");
+        if (!IsConnected) throw new InvalidOperationException("远程会话尚未连接。");
+        return await session.ExecuteCommandAsync(command, timeout, maxOutputBytes, cancellationToken);
+    }
 
     public async Task SendTerminalInputAsync(string text)
     {

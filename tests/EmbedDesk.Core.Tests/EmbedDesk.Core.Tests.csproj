@@ -11,4 +11,7 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\EmbedDesk.Mcp\EmbedDesk.Mcp.csproj" />
+  </ItemGroup>
 </Project>

@@ -23,6 +23,8 @@ internal sealed class AppSettingsStore : IDisposable
     {
         _path = Path.Combine(directory ?? AppDataPaths.SettingsDirectory, "app-settings.json");
         _document = Load(_path);
+        _document.Mcp ??= new EmbedDesk.Mcp.McpServerSettings();
+        _document.Mcp.Normalize();
         _document.ConnectionPreferences = NormalizeConnectionPreferences(_document.ConnectionPreferences ?? new());
         _saveTimer = new Timer(_ => SaveNow(), null, Timeout.Infinite, Timeout.Infinite);
     }
@@ -40,6 +42,8 @@ internal sealed class AppSettingsStore : IDisposable
         {
             if (_disposed) return;
             update(_document);
+            _document.Mcp ??= new EmbedDesk.Mcp.McpServerSettings();
+            _document.Mcp.Normalize();
             _document.ConnectionPreferences = NormalizeConnectionPreferences(_document.ConnectionPreferences ?? new());
             _document.SchemaVersion = CurrentSchemaVersion;
             _dirty = true;
@@ -476,13 +480,15 @@ internal sealed class AppSettingsStore : IDisposable
         NetworkDisplayPreferences = source.NetworkDisplayPreferences ?? new NetworkDisplayPreferences(),
         NetworkProbePreferences = source.NetworkProbePreferences ?? new NetworkProbePreferences(),
         NetworkToolPreferences = NormalizeNetworkToolPreferences(source.NetworkToolPreferences ?? new NetworkToolPreferences()),
+        Mcp = source.Mcp?.Clone() ?? new EmbedDesk.Mcp.McpServerSettings(),
     };
 
     private static ConnectionPreferences NormalizeConnectionPreferences(ConnectionPreferences value)
     {
         var legacyUrl = value.ServerUrl?.Trim() ?? string.Empty;
+        if (RelayServerCatalog.IsRetiredServerUrl(legacyUrl)) legacyUrl = string.Empty;
         var servers = (value.RelayServers ?? [])
-            .Where(profile => profile is not null && IsValidRelayProfile(profile))
+            .Where(profile => profile is not null && IsValidRelayProfile(profile) && !RelayServerCatalog.IsRetiredServerUrl(profile.Url))
             .GroupBy(profile => profile.Id, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First() with { Name = group.First().Name.Trim(), Url = group.First().Url.Trim().TrimEnd('/'), BuiltIn = false })
             .Take(64)
@@ -727,6 +733,7 @@ internal sealed class AppSettingsDocument
     public NetworkDisplayPreferences NetworkDisplayPreferences { get; set; } = new();
     public NetworkProbePreferences NetworkProbePreferences { get; set; } = new();
     public NetworkToolPreferences NetworkToolPreferences { get; set; } = new();
+    public EmbedDesk.Mcp.McpServerSettings Mcp { get; set; } = new();
 }
 
 internal sealed class SerialPortPreference

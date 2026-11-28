@@ -55,6 +55,8 @@ internal sealed class SmokeApplication : Application
             if (e.Args.Contains("--diagnostics-route-check")) { await DiagnosticsRouteChecks.RunAsync(viewModel); SetExitCode(0); return; }
             if (e.Args.Contains("--download-manager-check")) { await DownloadManagerChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--workspace-state-check")) { await WorkspaceStateChecks.RunAsync(); SetExitCode(0); return; }
+            if (e.Args.Contains("--mcp-check")) { await McpSmokeChecks.RunAsync(); SetExitCode(0); return; }
+            if (e.Args.Contains("--mcp-harness-check")) { McpHarnessChecks.Run(); SetExitCode(0); return; }
             if (e.Args.Contains("--serial-refresh-check")) { await SerialRefreshChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--serial-recovery-check")) { await SerialRecoveryChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--remote-lifecycle-check")) { await RemoteLifecycleChecks.RunAsync(); SetExitCode(0); return; }
@@ -563,10 +565,18 @@ internal sealed class FakeRemoteDebugService : IRemoteDebugService
 {
     public (int Columns, int Rows)? LastResize { get; private set; }
     public Dictionary<string, byte[]> Files { get; } = new(StringComparer.Ordinal);
+    public HashSet<string> Directories { get; } = new(StringComparer.Ordinal);
+    public int UploadCount { get; private set; }
     public List<string> PreviewDownloads { get; } = [];
     public bool FailUpload { get; set; }
     public int PreviewDelayMs { get; set; }
-    public IRemoteDebugSession CreateSession(RemoteConnectionProfile profile) => new FakeRemoteDebugSession(profile, this);
+    public string LastSent { get; private set; } = string.Empty;
+    private FakeRemoteDebugSession? _lastSession;
+    public void EmitText(string text) => _lastSession?.Emit(text);
+    public IRemoteDebugSession CreateSession(RemoteConnectionProfile profile)
+    {
+        _lastSession = new FakeRemoteDebugSession(profile, this); return _lastSession;
+    }
 
     private sealed class FakeRemoteDebugSession(RemoteConnectionProfile profile, FakeRemoteDebugService owner) : IRemoteDebugSession
     {
@@ -586,7 +596,10 @@ internal sealed class FakeRemoteDebugService : IRemoteDebugService
             _state = RemoteSessionState.Connected; StateChanged?.Invoke(this, _state); return Task.CompletedTask;
         }
         public Task DisconnectAsync(CancellationToken cancellationToken = default) { _state = RemoteSessionState.Disconnected; StateChanged?.Invoke(this, _state); return Task.CompletedTask; }
-        public Task SendAsync(string text, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SendAsync(string text, CancellationToken cancellationToken = default) { owner.LastSent = text; return Task.CompletedTask; }
+        public void Emit(string text) => TextReceived?.Invoke(this, text);
+        public Task<RemoteCommandResult> ExecuteCommandAsync(string command, TimeSpan timeout, int maxOutputBytes, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new RemoteCommandResult(0, "ok:" + command + "\n", string.Empty, false, false, 1));
         public Task ResizeAsync(int columns, int rows, CancellationToken cancellationToken = default)
         {
             owner.LastResize = (columns, rows);
@@ -610,10 +623,22 @@ internal sealed class FakeRemoteDebugService : IRemoteDebugService
         public async Task UploadFileAsync(string localPath, string remotePath, CancellationToken cancellationToken = default)
         {
             if (owner.FailUpload) throw new System.IO.IOException("Upload failed");
+            owner.UploadCount++;
             owner.Files[remotePath] = await System.IO.File.ReadAllBytesAsync(localPath, cancellationToken);
         }
-        public Task CreateDirectoryAsync(string path, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task DeleteAsync(string path, bool directory, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task CreateDirectoryAsync(string path, CancellationToken cancellationToken = default) { owner.Directories.Add(path); return Task.CompletedTask; }
+        public Task DeleteAsync(string path, bool directory, CancellationToken cancellationToken = default)
+        {
+            if (directory) owner.Directories.Remove(path); else owner.Files.Remove(path);
+            return Task.CompletedTask;
+        }
+        public Task RenameAsync(string sourcePath, string destinationPath, CancellationToken cancellationToken = default)
+        {
+            if (owner.Files.Remove(sourcePath, out var bytes)) owner.Files[destinationPath] = bytes;
+            else if (!owner.Directories.Remove(sourcePath)) throw new System.IO.FileNotFoundException(sourcePath);
+            owner.Directories.Add(destinationPath);
+            return Task.CompletedTask;
+        }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

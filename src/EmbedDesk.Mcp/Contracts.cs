@@ -1,0 +1,274 @@
+namespace EmbedDesk.Mcp;
+
+/// <summary>Persisted, non-secret MCP server preferences.</summary>
+public sealed class McpServerSettings
+{
+    public bool Enabled { get; set; }
+    public int Port { get; set; } = 38471;
+    public bool AllowSerialWrites { get; set; }
+    public bool AllowTransportWrites { get; set; }
+    public bool AllowTerminalWrites { get; set; }
+    public bool AllowRemoteExec { get; set; }
+    public bool AllowActiveProbes { get; set; }
+    public bool AllowRemoteFiles { get; set; }
+    public bool AllowRemoteFileWrites { get; set; }
+    public bool AllowHighRiskOperations { get; set; }
+
+    public McpServerSettings Clone() => new()
+    {
+        Enabled = Enabled,
+        Port = Port,
+        AllowSerialWrites = AllowSerialWrites,
+        AllowTransportWrites = AllowTransportWrites,
+        AllowTerminalWrites = AllowTerminalWrites,
+        AllowRemoteExec = AllowRemoteExec,
+        AllowActiveProbes = AllowActiveProbes,
+        AllowRemoteFiles = AllowRemoteFiles,
+        AllowRemoteFileWrites = AllowRemoteFileWrites,
+        AllowHighRiskOperations = AllowHighRiskOperations
+    };
+
+    public void Normalize()
+    {
+        Port = Port is >= 1024 and <= 65535 ? Port : 38471;
+    }
+}
+
+public sealed record McpAppStatus(
+    bool Ready,
+    string Version,
+    string Endpoint,
+    int ActiveSessions,
+    McpCapabilitySummary Capabilities,
+    string SecurityNote);
+
+public sealed record McpCapabilitySummary(
+    bool Serial,
+    bool SerialWrites,
+    bool Transport,
+    bool TransportWrites,
+    bool Terminal,
+    bool TerminalWrites,
+    bool RemoteExec,
+    bool ActiveProbes,
+    bool RemoteFiles,
+    bool RemoteFileWrites,
+    bool HighRiskOperations);
+
+public sealed record McpSessionInfo(
+    string SessionId,
+    string Kind,
+    string State,
+    string Title,
+    string Detail,
+    long NextSequence,
+    bool CanRead,
+    bool CanWrite);
+
+public sealed record McpSerialPortInfo(
+    string PortName,
+    string DisplayName,
+    string Description,
+    string Manufacturer,
+    bool Available,
+    bool Shared,
+    bool InUse);
+
+public sealed record McpReadChunk(
+    long Sequence,
+    DateTimeOffset Timestamp,
+    string Direction,
+    string DataBase64,
+    string Text,
+    int ByteCount);
+
+public sealed record McpReadPage(
+    string SessionId,
+    long BufferStartSequence,
+    long NextSequence,
+    long LastSequence,
+    bool HasMore,
+    bool Truncated,
+    string State,
+    IReadOnlyList<McpReadChunk> Chunks);
+
+public sealed record McpWriteResult(
+    string SessionId,
+    long SequenceStart,
+    long NextSequence,
+    int BytesWritten,
+    string? RequestId,
+    bool Replayed);
+
+public sealed record McpRemoteCommandResult(
+    string SessionId,
+    int ExitCode,
+    string Stdout,
+    string Stderr,
+    bool StdoutTruncated,
+    bool StderrTruncated,
+    long ElapsedMilliseconds);
+
+public sealed record McpRemoteFileEntry(
+    string Name,
+    string FullPath,
+    bool IsDirectory,
+    long Size,
+    DateTimeOffset? Modified,
+    string Permissions);
+
+public sealed record McpRemoteTextFile(
+    string SessionId,
+    string Path,
+    string Text,
+    long BytesRead,
+    bool Truncated);
+
+public sealed record McpRemoteFileWriteResult(
+    string SessionId,
+    string Path,
+    int BytesWritten,
+    string? RequestId,
+    bool Replayed);
+
+public sealed record McpRemoteDirectoryResult(
+    string SessionId,
+    string Path,
+    bool Created);
+
+public sealed record McpTerminalProfile(
+    string Name,
+    string Protocol,
+    string Host,
+    int Port,
+    string Username,
+    bool IsLocal);
+
+public sealed record McpPortCheck(
+    string Address,
+    int Port,
+    double Milliseconds,
+    string Detail);
+
+public sealed record McpPortScanResult(
+    string Host,
+    int Scanned,
+    int Open,
+    IReadOnlyList<McpPortCheck> Results);
+
+public sealed record McpTraceHop(
+    int Hop,
+    string Address,
+    string HostName,
+    double? Milliseconds,
+    string Status);
+
+public sealed record McpTraceResult(
+    string Host,
+    string Address,
+    int MaxHops,
+    bool Reached,
+    IReadOnlyList<McpTraceHop> Hops);
+public sealed record McpProbeResult(
+    string Kind,
+    string Target,
+    bool Success,
+    double? Milliseconds,
+    string Summary,
+    string Detail);
+
+public sealed record McpDnsRecord(string Section, string Name, string Type, string Class, uint Ttl, string Value);
+
+public sealed record McpDnsResult(
+    string Query,
+    string RecordType,
+    string Server,
+    string Transport,
+    string Status,
+    double ElapsedMilliseconds,
+    IReadOnlyList<McpDnsRecord> Records);
+
+public sealed record McpTlsResult(
+    string Host,
+    int Port,
+    string ServerName,
+    bool Trusted,
+    string Protocol,
+    string Cipher,
+    string Subject,
+    string Issuer,
+    DateTimeOffset NotBefore,
+    DateTimeOffset NotAfter,
+    string AlternativeNames,
+    string Sha256,
+    double ElapsedMilliseconds);
+public sealed record McpDeviceService(string Id, string Name, string Kind, string Endpoint, bool Enabled, string DeviceId, string SessionId);
+public sealed record McpDevicePeer(string DeviceId, bool IsOwner, string State, string Path, long SentBytes, long ReceivedBytes);
+public sealed record McpDeviceMapping(string ServiceName, int LocalPort, string State, long SentBytes, long ReceivedBytes, string Error);
+public sealed record McpDeviceStatus(
+    bool Online,
+    string State,
+    int PendingApprovals,
+    IReadOnlyList<McpDeviceService> LocalServices,
+    IReadOnlyList<McpDeviceService> RemoteServices,
+    IReadOnlyList<McpDevicePeer> Peers,
+    IReadOnlyList<McpDeviceMapping> Mappings);
+
+public sealed record McpSerialOwner(int ProcessId, string ProcessName, int HandleCount);
+
+public sealed record McpSerialForceOpenResult(
+    McpSessionInfo Session,
+    IReadOnlyList<McpSerialOwner> Owners,
+    int ReleasedHandles,
+    IReadOnlyList<string> ReleaseErrors);
+
+public sealed record McpMappingRuleInfo(
+    string RuleId,
+    string DeviceId,
+    string ServiceId,
+    string ServiceName,
+    string Kind,
+    int LocalPort,
+    string VirtualPort,
+    string BridgePort,
+    bool Enabled,
+    string Status);
+
+public sealed record McpHostsRule(bool Enabled, string Domain, string Address, string Comment = "");
+
+public sealed record McpHostsStatus(bool ManagedBlockPresent, IReadOnlyList<McpHostsRule> Rules);
+
+public sealed record McpHostsApplyResult(int AppliedRules, string BackupPath, string? RequestId, bool Replayed);
+
+public sealed record McpRemotePathResult(
+    string SessionId,
+    string Operation,
+    string Path,
+    string? DestinationPath,
+    string? RequestId,
+    bool Replayed);
+
+public sealed record McpMediaDisk(
+    int Index,
+    string Model,
+    long Size,
+    string UniqueId,
+    string DevicePath);
+
+public sealed record McpMediaWriteResult(
+    int DiskIndex,
+    string DevicePath,
+    string ImagePath,
+    long BytesWritten,
+    string Sha256,
+    bool Verified,
+    string? RequestId,
+    bool Replayed);
+
+public sealed record McpMediaFormatResult(
+    int DiskIndex,
+    string DevicePath,
+    string Label,
+    long Capacity,
+    string? RequestId,
+    bool Replayed);

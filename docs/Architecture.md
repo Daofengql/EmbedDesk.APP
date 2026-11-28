@@ -9,7 +9,8 @@ EmbedDesk 是 .NET 8 / WPF / MVVM 桌面应用。连接中心管理设备身份�
 | `src/EmbedDesk.Core` | 模型、传输、串口、远程和诊断接口 |
 | `src/EmbedDesk.Protocols` | EDBG 有界编解码、ECDH / AES-GCM 安全通道原语和旧 STCP 定义 |
 | `src/EmbedDesk.Infrastructure` | 物理 / 共享串口、设备连接、网络、远程、固件、录制和安全实现 |
-| `src/EmbedDesk.App` | WPF 窗口、MVVM、配置凭据、本地 ConPTY、RDP ActiveX、终端资源和托盘 |
+| `src/EmbedDesk.Mcp` | 回环 MCP Streamable HTTP、认证、工具目录、序号流缓冲和自动化接口 |
+| `src/EmbedDesk.App` | WPF 窗口、MVVM、配置凭据、本地 ConPTY、RDP ActiveX、终端资源和托盘；实现 MCP 自动化宿主 |
 | `EmbedDesk.Relay`（独立仓库） | Go / Gin / GORM 中继，支持 MySQL / SQLite 与 Redis；React 控制台嵌入二进制，HTTP 由反向代理提供 TLS |
 | `tests` | 核心测试和独立构建的桌面 / 协议 / 文件流 Smoke 程序 |
 
@@ -18,6 +19,8 @@ EmbedDesk 是 .NET 8 / WPF / MVVM 桌面应用。连接中心管理设备身份�
 ```mermaid
 flowchart TB
     UI[WPF / MVVM] --> Sessions[串口 / 远程 / 网络会话]
+    UI --> McpHost[MCP 回环服务 / 工具目录]
+    McpHost --> Sessions
     UI --> Center[连接中心]
     UI --> Tools[独立工具窗口]
     Sessions --> Serial[SharedSerialPortService] --> COM[Windows COM]
@@ -45,6 +48,12 @@ flowchart TB
 本地 ConPTY、SSH PTY 和串口 Shell 共用 WebView2 / xterm.js，处理 TUI、复制粘贴、字号、全屏和实际 PTY 行列。SSH 文件面板默认折叠，只有“文件”区域可拖出为窗口再合并；小文件缓存预览默认上限 5 MiB。RDP 使用系统 MSTSC ActiveX，VNC 在基础设施层解码；S3 使用 AWS SDK 与 SigV4，当前不承诺匿名桶、ACL、预签名或真实服务验收。
 
 SSH / Telnet 的连接与清理按会话串行执行。远端 EOF 或 Shell 通道关闭会更新断线状态并停止性能采集；关闭标签先取消并等待连接与文件操作，再停止传输、等待读写和终端缩放退出后释放资源，同时释放该标签的 WebView2。重复关闭等待同一次清理，迟到的界面回调不再操作已关闭会话；断线及取消异常在会话内反馈，清理失败保留状态说明。SFTP 使用带取消令牌的异步 API，避免关闭被同步目录或文件请求无限阻塞。`--remote-lifecycle-check` 覆盖这些边界；`loopback_ssh.py` 的协议检查另以本机 SSH / SFTP 验证远端退出、传输中断、并发关闭及等待目录响应时取消。
+
+## MCP 自动化
+
+`EmbedDesk.Mcp` 实现 Streamable HTTP MCP 服务器、仅回环认证、按能力分组的工具目录和基于序号的流缓冲。`WpfMcpAutomationHost` 将 MCP 操作映射到当前 WPF 会话，创建串口/网络标签并复用现有资源所有权、发送任务和终端缓冲区。SSH 采用独立的 `terminal_write` / `terminal_read` 双向操作：写入返回 `next_sequence`，读取从该游标继续，避免把交互式 TUI 当作一次性命令。非交互 SSH 操作使用独立 `remote_exec` 通道。详细限制和客户端配置见 [MCP 自动化接入](guide/mcp.md)。
+
+MCP 默认关闭，只监听 `127.0.0.1`；令牌保存在 Windows 凭据管理器。普通能力与外层高权限模式分别校验；高权限模式可开放串口强制释放、TCP/UDP 映射、Hosts 管理区块、远程删除/重命名和可移动介质写入/格式化，但不开放固件烧录、固定盘/系统盘写入或未抽象的危险事务。
 
 ## 设备连接与共享
 

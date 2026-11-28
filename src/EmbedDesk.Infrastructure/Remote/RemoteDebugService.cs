@@ -1,4 +1,4 @@
-﻿using System.Net.Sockets;
+using System.Net.Sockets;
 using System.Text;
 using EmbedDesk.Core.Abstractions;
 using EmbedDesk.Core.Models;
@@ -21,6 +21,7 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
     private readonly SemaphoreSlim _sendGate = new(1, 1);
     private readonly SemaphoreSlim _resizeGate = new(1, 1);
     private readonly SemaphoreSlim _sftpGate = new(1, 1);
+    private readonly SemaphoreSlim _commandGate = new(1, 1);
     private SshClient? _ssh;
     private SftpClient? _sftp;
     private ShellStream? _shell;
@@ -347,6 +348,46 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
         finally { _sendGate.Release(); }
     }
 
+    public async Task<RemoteCommandResult> ExecuteCommandAsync(string commandText, TimeSpan timeout, int maxOutputBytes, CancellationToken cancellationToken = default)
+    {
+        if (Profile.Protocol != RemoteProtocol.Ssh) throw new NotSupportedException("非交互命令执行仅支持 SSH；Telnet 请使用终端工具。");
+        if (string.IsNullOrWhiteSpace(commandText)) throw new ArgumentException("命令不能为空。", nameof(commandText));
+        if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromMinutes(5)) throw new ArgumentOutOfRangeException(nameof(timeout));
+        maxOutputBytes = Math.Clamp(maxOutputBytes, 1024, 4 * 1024 * 1024);
+        using var cancellation = CreateOperationCancellation(cancellationToken);
+        var token = cancellation.Token;
+        await _commandGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (State != RemoteSessionState.Connected) throw new InvalidOperationException("远程会话尚未连接");
+            var ssh = _ssh ?? throw new InvalidOperationException("SSH 会话已关闭");
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var stdout = string.Empty;
+            var stderr = string.Empty;
+            var exitCode = -1;
+            await Task.Run(() =>
+            {
+                using var command = ssh.CreateCommand(commandText);
+                command.CommandTimeout = timeout;
+                stdout = command.Execute();
+                stderr = command.Error;
+                exitCode = command.ExitStatus ?? -1;
+            }, token).ConfigureAwait(false);
+            var stdoutTruncated = Encoding.UTF8.GetByteCount(stdout) > maxOutputBytes;
+            var stderrTruncated = Encoding.UTF8.GetByteCount(stderr) > maxOutputBytes;
+            if (stdoutTruncated) stdout = LimitUtf8(stdout, maxOutputBytes);
+            if (stderrTruncated) stderr = LimitUtf8(stderr, maxOutputBytes);
+            return new RemoteCommandResult(exitCode, stdout, stderr, stdoutTruncated, stderrTruncated,
+                (long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        }
+        finally { _commandGate.Release(); }
+    }
+
+    private static string LimitUtf8(string text, int maxBytes)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        return bytes.Length <= maxBytes ? text : Encoding.UTF8.GetString(bytes, 0, maxBytes);
+    }
     public async Task ResizeAsync(int columns, int rows, CancellationToken cancellationToken = default)
     {
         using var cancellation = CreateOperationCancellation(cancellationToken);
@@ -512,6 +553,10 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
         return RunSftpAsync((sftp, token) => directory ? sftp.DeleteDirectoryAsync(path, token) : sftp.DeleteFileAsync(path, token), cancellationToken);
     }
 
+    public Task RenameAsync(string sourcePath, string destinationPath, CancellationToken cancellationToken = default)
+    {
+        return RunSftpAsync((sftp, token) => sftp.RenameFileAsync(sourcePath, destinationPath, token), cancellationToken);
+    }
     private async Task<T> RunSftpAsync<T>(Func<SftpClient, CancellationToken, Task<T>> action, CancellationToken cancellationToken)
     {
         using var cancellation = CreateOperationCancellation(cancellationToken);

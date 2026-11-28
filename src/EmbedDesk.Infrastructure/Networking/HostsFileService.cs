@@ -6,6 +6,8 @@ namespace EmbedDesk.Infrastructure.Networking;
 
 public sealed record HostsFileSnapshot(byte[] Bytes, string Text);
 
+public sealed record HostsManagedBlock(bool Present, IReadOnlyList<HostsMapping> Rules);
+
 /// <summary>Edits only our marked block, preserving all other content and its encoding.</summary>
 public sealed class HostsFileService(string? hostsPath = null)
 {
@@ -59,6 +61,24 @@ public sealed class HostsFileService(string? hostsPath = null)
         return bytes;
     }
 
+    public HostsManagedBlock ReadManagedBlock()
+    {
+        var snapshot = Read();
+        var (start, end) = FindBlock(snapshot.Text);
+        if (start < 0) return new(false, []);
+        var rules = new List<HostsMapping>();
+        foreach (var rawLine in snapshot.Text[start..end].Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (rawLine is BeginMarker or EndMarker || rawLine.StartsWith('#')) continue;
+            var commentIndex = rawLine.IndexOf('#');
+            var content = (commentIndex < 0 ? rawLine : rawLine[..commentIndex]).Trim();
+            var comment = commentIndex < 0 ? string.Empty : rawLine[(commentIndex + 1)..].Trim();
+            var fields = content.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length < 2) throw new InvalidDataException("EmbedDesk Hosts 管理区块包含无法识别的行，拒绝继续编辑。");
+            rules.Add(new HostsMapping { Address = fields[0], Domain = fields[1], Comment = comment, Enabled = true });
+        }
+        return new(true, HostsMapping.Validate(rules));
+    }
     public string Apply(HostsFileSnapshot expected, byte[] replacement, string backupDirectory)
     {
         _ = Decode(replacement);

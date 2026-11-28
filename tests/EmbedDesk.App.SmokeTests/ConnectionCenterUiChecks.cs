@@ -87,6 +87,16 @@ internal static class ConnectionCenterUiChecks
         await CaptureAsync(settings, "settings-relays-default", 820, 680);
         CheckRelayEditorAlignment(settings);
         for (var index = 0; index < tabs.Items.Count; index++) { tabs.SelectedIndex = index; await CaptureAsync(settings, "settings-" + index, 680, 570); if (index == 0) CheckRelayEditorAlignment(settings); }
+        DeviceConnectionsChecks.Require(settings.FindName("McpHarnessTargetBox") is ComboBox && settings.FindName("InstallMcpHarnessButton") is Button && settings.FindName("RemoveMcpHarnessButton") is Button, "MCP settings expose harness detection and install controls");
+        var capabilityBoxes = new[] { "McpSerialWrites", "McpTransportWrites", "McpTerminalWrites", "McpRemoteExec", "McpRemoteFiles", "McpRemoteFileWrites", "McpActiveProbes" }
+            .Select(name => (CheckBox)settings.FindName(name)).ToArray();
+        ((Button)settings.FindName("McpSelectAllCapabilities")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var selectedAll = capabilityBoxes.All(box => box.IsChecked == true);
+        ((Button)settings.FindName("McpSelectNoneCapabilities")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var selectedNone = capabilityBoxes.All(box => box.IsChecked == false);
+        var highRisk = (CheckBox)settings.FindName("McpHighRisk");
+        DeviceConnectionsChecks.Require(selectedAll && selectedNone && highRisk.IsChecked == false,
+            "ordinary MCP capabilities support select-all/select-none and high-risk mode remains independent");
         DeviceConnectionsChecks.Require(settings.FindName("AutoConnect") is null && settings.RelayStatuses.Count == 2 + RelayServerCatalog.BuiltInServers.Count
             && settings.RelayStatuses.Any(s => s.IsDefault), "relay settings list replaces the retired auto-connect control and marks the default server");
         DeviceConnectionsChecks.Require(settings.FindName("AdmissionKey") is null && settings.FindName("ClearAdmission") is null,
@@ -98,7 +108,7 @@ internal static class ConnectionCenterUiChecks
         await CaptureAsync(settings, "settings-built-in-minimum", 680, 570);
         DeviceConnectionsChecks.Require(!builtInStatus.CanDelete && !((Button)settings.FindName("EditRelayButton")).IsEnabled
             && RelayConnectionInfo.Parse(settings.ExportRelayCode(builtInStatus)).Url == builtInStatus.Profile.Url,
-            "built-in free relay remains visible and immutable while its connection code can be copied");
+            "built-in SMU relay remains visible and immutable while its connection code can be copied");
         settings.ImportRelayCode(RelayConnectionInfo.Encode("导入的中继", profiles[0].Url, "test-ui-replacement-token"));
         DeviceConnectionsChecks.Require(settings.RelayStatuses.Count == 2 + RelayServerCatalog.BuiltInServers.Count && ((Button)settings.FindName("AddRelayButton")).Content.Equals("更新"), "importing an existing address stages a replacement without adding duplicates");
         await CaptureAsync(settings, "settings-relay-import-minimum", 680, 570);

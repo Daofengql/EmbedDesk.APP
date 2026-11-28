@@ -14,7 +14,7 @@ dotnet publish src/EmbedDesk.App/EmbedDesk.App.csproj -c Release
 
 明确需要自带 .NET 运行时才追加 `-p:PublishProfile=SingleFile`，输出到 `artifacts/release-self-contained/win-x64/`；该版本仍依赖 WebView2。
 
-两种配置均不裁剪。SDK 单文件压缩仅用于自包含版本。Release 另通过 [PackedDependencies.targets](../../build/PackedDependencies.targets) 压缩嵌入完整 BouncyCastle，首次使用 SSH / VNC 时按需加载，增量构建复用版本缓存。排查依赖加载时可以使用 `-p:PackManagedDependencies=false`。
+两种配置均不裁剪。MCP 使用 `ModelContextProtocol.Core` 与 `HttpListener`，随单文件携带所需托管依赖，不额外要求 ASP.NET Core Runtime。SDK 单文件压缩仅用于自包含版本。Release 另通过 [PackedDependencies.targets](../../build/PackedDependencies.targets) 压缩嵌入完整 BouncyCastle，首次使用 SSH / VNC 时按需加载，增量构建复用版本缓存。排查依赖加载时可以使用 `-p:PackManagedDependencies=false`。
 
 ## 验证单文件
 

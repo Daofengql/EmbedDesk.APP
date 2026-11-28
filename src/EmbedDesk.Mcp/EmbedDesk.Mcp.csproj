@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>EmbedDesk.Mcp</RootNamespace>
+    <AssemblyName>EmbedDesk.Mcp</AssemblyName>
+    <!-- Tool parameter names intentionally use MCP-facing snake_case JSON names. -->
+    <NoWarn>$(NoWarn);CA1707</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\EmbedDesk.Core\EmbedDesk.Core.csproj" />
+    <PackageReference Include="ModelContextProtocol.Core" />
+  </ItemGroup>
+</Project>

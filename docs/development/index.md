@@ -38,6 +38,7 @@ Smoke 项目没有包含在解决方案中。源码修改后先单独构建，�
 | 范围 | 常用参数 |
 | --- | --- |
 | 调试空状态、内部表单、网络角色、UDP 与接收上限 | `--debug-connections-check` |
+| MCP 协议、认证、串口/网络/SSH 全双工与远程文件 | `--mcp-check` |
 | PID、摄像头、二进制与混合调试标签 | `--debug-tools-check` |
 | 串口标签与连接布局 | `--serial-tabs-check`、`--connection-layout-check` |
 | 远程标签、本地 Shell 与目录 | `--remote-tabs-check`、`--remote-empty-check`、`--shell-directory-check` |

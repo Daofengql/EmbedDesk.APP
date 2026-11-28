@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Text;
@@ -42,6 +42,7 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         StopSerialJobCommand = new RelayCommand(StopJob);
     }
 
+    public string AutomationId { get; } = Guid.NewGuid().ToString("N");
     public MainWindowViewModel Owner { get; }
     public int Number { get; }
     public bool IsDisposed => _disposed;
@@ -282,6 +283,38 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         finally { _sendGate.Release(); }
     }
 
+    internal async Task OpenForAutomationAsync(SerialPortSettings settings, CancellationToken token)
+    {
+        if (IsOpen) throw new InvalidOperationException("串口会话已经打开。");
+        RefreshPorts(Owner.SerialPorts.ToArray());
+        var port = SerialPorts.FirstOrDefault(item => string.Equals(item.PortName, settings.PortName, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException($"串口 {settings.PortName} 不存在或已离线。");
+        if (!port.IsAvailable) throw new InvalidOperationException($"串口 {settings.PortName} 当前离线。");
+        SelectedSerialPort = port;
+        port.CustomBaudRate = 0;
+        port.BaudRate = settings.BaudRate;
+        port.DataBits = settings.DataBits;
+        port.Parity = settings.Parity;
+        port.StopBits = settings.StopBits;
+        port.Handshake = settings.Handshake;
+        await ConnectAsync(false, token);
+        if (!IsOpen) throw new InvalidOperationException(Status.Contains("其他标签", StringComparison.Ordinal) ? "PORT_BUSY: " + Status : Status);
+    }
+
+    internal async Task WriteAutomationAsync(ReadOnlyMemory<byte> data, CancellationToken token)
+    {
+        if (!IsOpen) throw new InvalidOperationException("串口会话尚未连接。");
+        await SendBytesAsync(data.ToArray(), token);
+    }
+
+    internal async Task SetControlLinesAutomationAsync(bool dtr, bool rts, CancellationToken token)
+    {
+        var channel = _channel ?? throw new InvalidOperationException("串口会话尚未连接。");
+        if (channel is not ISerialPortControl control) throw new NotSupportedException("当前串口通道不支持 DTR/RTS 控制。");
+        await control.SetControlLinesAsync(dtr, rts, token);
+    }
+
+    internal SerialPortRowViewModel? FindPort(string portName) => SerialPorts.FirstOrDefault(item => string.Equals(item.PortName, portName, StringComparison.OrdinalIgnoreCase));
     private async Task SendCurrentAsync(CancellationToken token)
     {
         if (!IsOpen || _serialSending || string.IsNullOrEmpty(SerialSendText)) return;

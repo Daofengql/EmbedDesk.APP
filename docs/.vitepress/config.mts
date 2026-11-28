@@ -49,6 +49,7 @@ export default defineConfig({
           { text: '局域网文件传输', link: '/guide/lan-files' },
           { text: '烧录、镜像与数据工具', link: '/guide/embedded-tools' },
           { text: '设置与配置管理', link: '/guide/settings' },
+          { text: 'MCP 自动化接入', link: '/guide/mcp' },
           { text: '常见问题', link: '/guide/faq' }
         ]
       },

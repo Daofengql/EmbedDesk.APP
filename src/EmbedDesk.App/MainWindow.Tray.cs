@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using EmbedDesk.App.ViewModels;
@@ -9,6 +10,8 @@ public partial class MainWindow
 {
     private Forms.NotifyIcon? _tray;
     private System.Drawing.Icon? _trayIcon;
+    private bool _mcpToggleBusy;
+    private bool _balloonOpensConnectionCenter;
     internal TrayContextMenu? TrayMenu { get; private set; }
 
     internal void HideToTray()
@@ -24,7 +27,8 @@ public partial class MainWindow
             _tray.DoubleClick += (_, _) => Dispatcher.BeginInvoke(new Action(RestoreFromTray));
             _tray.BalloonTipClicked += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
             {
-                ShowWorkspaceFromTray(0);
+                if (_balloonOpensConnectionCenter) ShowWorkspaceFromTray(0);
+                else RestoreFromTray();
             }));
         }
         RefreshTrayMenu();
@@ -43,8 +47,10 @@ public partial class MainWindow
     internal void RefreshTrayMenu()
     {
         if (DataContext is not MainWindowViewModel model) return;
+        var mcpSettings = model.McpSettings;
         TrayMenu?.UpdateState(new(model.Connections.IsOnline,
-            model.Connections.Peers.Count, model.Connections.Approvals.Count, model.Connections.Node.DeviceId));
+            model.Connections.Peers.Count, model.Connections.Approvals.Count, model.Connections.Node.DeviceId,
+            mcpSettings.Enabled, _mcp.IsRunning, _mcpToggleBusy));
     }
 
     private void ShowWorkspaceFromTray(int index)
@@ -83,6 +89,9 @@ public partial class MainWindow
                 ShowWorkspaceFromTray(2);
                 model.RemoteDebug?.AddLocalShell();
                 break;
+            case TrayMenuAction.McpServer:
+                _ = ToggleMcpFromTrayAsync(model);
+                break;
             case TrayMenuAction.CopyDeviceId:
                 if (string.IsNullOrWhiteSpace(model.Connections.Node.DeviceId)) return;
                 try { Clipboard.SetText(model.Connections.Node.DeviceId); }
@@ -113,6 +122,45 @@ public partial class MainWindow
         }
     }
 
+    private async Task ToggleMcpFromTrayAsync(MainWindowViewModel model)
+    {
+        if (_mcpToggleBusy) return;
+        _mcpToggleBusy = true;
+        RefreshTrayMenu();
+        var enable = !_mcp.IsRunning;
+        try
+        {
+            var settings = model.McpSettings;
+            settings.Enabled = enable;
+            model.AppSettings.Update(document => document.Mcp = settings);
+            model.AppSettings.SaveNow();
+            await _mcp.ApplySettingsAsync(settings);
+            if (enable && !_mcp.IsRunning)
+                throw new InvalidOperationException(_mcp.LastError ?? "MCP 服务未能启动。");
+            ShowTrayNotification("MCP 自动化", enable
+                ? $"MCP 服务已启动：{_mcp.Endpoint ?? "正在监听本机回环地址"}"
+                : "MCP 服务已停止，现有调试会话保持不变。");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+            or System.ComponentModel.Win32Exception or System.Net.Sockets.SocketException)
+        {
+            ShowTrayNotification("MCP 服务切换失败", ex.Message);
+        }
+        finally
+        {
+            _mcpToggleBusy = false;
+            RefreshTrayMenu();
+        }
+    }
+
+    private void ShowTrayNotification(string title, string text)
+    {
+        _balloonOpensConnectionCenter = false;
+        if (_tray is null) return;
+        _tray.BalloonTipTitle = title;
+        _tray.BalloonTipText = text;
+        _tray.ShowBalloonTip(3500);
+    }
     private void DisposeTray()
     {
         _tray?.Dispose();
