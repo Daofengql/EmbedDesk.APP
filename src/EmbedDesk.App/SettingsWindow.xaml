@@ -80,7 +80,7 @@
    <TabItem Header="AI / MCP">
     <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,10">
      <CheckBox x:Name="McpEnabled" Content="启用本机 MCP 服务（默认关闭）" Margin="0,0,0,5"/>
-     <TextBlock Text="仅监听 127.0.0.1，按需向 AI Agent 暴露结构化串口、网络和终端工具。" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+     <TextBlock Text="仅监听 127.0.0.1，按需向 AI Agent 暴露结构化串口、网络、终端和真实资源操作工具。" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
      <TextBlock Text="端口（1024–65535）"/>
      <TextBox x:Name="McpPort" Width="140" HorizontalAlignment="Left" Margin="0,3,0,3"/>
      <TextBlock x:Name="McpStatus" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
@@ -95,27 +95,33 @@
         </StackPanel>
        </Grid>
        <Grid>
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-        <StackPanel Margin="0,0,12,0">
-         <CheckBox x:Name="McpSerialWrites" Content="允许串口写入和 DTR / RTS 控制" Margin="0,0,0,5"/>
-         <CheckBox x:Name="McpTransportWrites" Content="允许 TCP / UDP / MQTT 写入" Margin="0,0,0,5"/>
-         <CheckBox x:Name="McpTerminalWrites" Content="允许 SSH / Telnet 终端输入和调整尺寸" Margin="0,0,0,5"/>
-         <CheckBox x:Name="McpRemoteExec" Content="允许 SSH 非交互命令执行" Margin="0,0,0,5"/>
-         <CheckBox x:Name="McpIperf3" Content="允许 iperf3 客户端测速和服务端测试" Margin="0,0,0,0"/>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <StackPanel Margin="0,0,10,0">
+         <CheckBox x:Name="McpSerialWrites" Content="串口写入 / 控制线" ToolTip="允许串口写入和 DTR / RTS 控制" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpTransportWrites" Content="TCP / UDP / MQTT 写入" ToolTip="允许 TCP、UDP 和 MQTT 网络写入" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpDeviceControl" Content="连接中心控制" ToolTip="允许连接中心上线、设备授权和断开控制" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpTerminalWrites" Content="终端输入 / 调整尺寸" ToolTip="允许 SSH / Telnet 终端输入和调整尺寸" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpRemoteExec" Content="SSH 命令执行" ToolTip="允许 SSH 非交互命令执行" Margin="0,0,0,0"/>
         </StackPanel>
-        <StackPanel Grid.Column="1">
-         <CheckBox x:Name="McpRemoteFiles" Content="允许远程目录列表和文本文件读取" Margin="0,0,0,5"/>
-         <CheckBox x:Name="McpRemoteFileWrites" Content="允许远程文本文件写入和创建目录" Margin="0,0,0,5"/>
-         <CheckBox x:Name="McpDesktopScreenshots" Content="允许 VNC 桌面截图" Margin="0,0,0,5"/>
-         <CheckBox x:Name="McpDesktopInput" Content="允许 VNC 鼠标、键盘和文本输入" Margin="0,0,0,5"/>
-         <CheckBox x:Name="McpActiveProbes" Content="允许 Ping / DNS / TLS 等主动网络探测" Margin="0,0,0,0"/>
+        <StackPanel Grid.Column="1" Margin="0,0,10,0">
+         <CheckBox x:Name="McpRemoteFiles" Content="远程文件读取" ToolTip="允许远程目录列表和文本文件读取" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpRemoteFileWrites" Content="远程文件写入" ToolTip="允许远程文本文件写入和创建目录" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpDesktopScreenshots" Content="VNC 桌面截图" ToolTip="允许 VNC 桌面截图" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpDesktopInput" Content="VNC 鼠标 / 键盘" ToolTip="允许 VNC 鼠标、键盘和文本输入" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpActiveProbes" Content="Ping / DNS / TLS 探测" ToolTip="允许 Ping、DNS、TLS 等主动网络探测" Margin="0,0,0,0"/>
         </StackPanel>
-       </Grid>      </StackPanel>
+        <StackPanel Grid.Column="2">
+         <CheckBox x:Name="McpIperf3" Content="iperf3 测速 / 服务端" ToolTip="允许 iperf3 客户端测速和服务端测试" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpDownloads" Content="下载任务控制" ToolTip="允许下载管理器创建和控制任务" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpNetworkDiscovery" Content="内网 / NAT / UPnP" ToolTip="允许内网发现、NAT 和 UPnP 查询" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpS3" Content="S3 对象与传输" ToolTip="允许 S3 对象浏览和文件传输" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpSystemInfo" Content="本机硬件信息" ToolTip="允许读取本机硬件与网络信息" Margin="0,0,0,0"/>
+        </StackPanel>       </Grid>      </StackPanel>
      </Border>
      <Border Background="#22F0C36D" BorderBrush="#FFF0C36D" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,8">
       <StackPanel>
        <CheckBox x:Name="McpHighRisk" Content="高权限模式（允许 MCP 执行通常需要人工确认的危险操作）" FontWeight="SemiBold" Foreground="#FFF0C36D" Click="McpHighRisk_Click"/>
-       <TextBlock Text="可让 MCP 执行串口强制释放、映射和 Hosts 修改、远程文件删除或重命名，以及可移动磁盘写入或格式化。启用前会再次确认。" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+       <TextBlock Text="可让 MCP 修改共享服务和串口/网络映射、强制释放串口、修改 Hosts、删除远程文件，以及写入或格式化可移动磁盘。启用前会再次确认。" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,5,0,0"/>
       </StackPanel>
      </Border>
      <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,8">

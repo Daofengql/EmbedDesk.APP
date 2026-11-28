@@ -56,12 +56,17 @@ public partial class SettingsWindow : Window
         McpPort.Text = mcpSettings.Port.ToString(CultureInfo.InvariantCulture);
         McpSerialWrites.IsChecked = mcpSettings.AllowSerialWrites;
         McpTransportWrites.IsChecked = mcpSettings.AllowTransportWrites;
+        McpDeviceControl.IsChecked = mcpSettings.AllowDeviceControl;
         McpTerminalWrites.IsChecked = mcpSettings.AllowTerminalWrites;
         McpRemoteExec.IsChecked = mcpSettings.AllowRemoteExec;
         McpRemoteFiles.IsChecked = mcpSettings.AllowRemoteFiles;
         McpRemoteFileWrites.IsChecked = mcpSettings.AllowRemoteFileWrites;
         McpActiveProbes.IsChecked = mcpSettings.AllowActiveProbes;
         McpIperf3.IsChecked = mcpSettings.AllowIperf3;
+        McpNetworkDiscovery.IsChecked = mcpSettings.AllowNetworkDiscovery;
+        McpSystemInfo.IsChecked = mcpSettings.AllowSystemInfo;
+        McpS3.IsChecked = mcpSettings.AllowS3;
+        McpDownloads.IsChecked = mcpSettings.AllowDownloads;
         McpDesktopScreenshots.IsChecked = mcpSettings.AllowDesktopScreenshots;
         McpDesktopInput.IsChecked = mcpSettings.AllowDesktopInput;
         McpHighRisk.IsChecked = mcpSettings.AllowHighRiskOperations;
@@ -355,12 +360,17 @@ public partial class SettingsWindow : Window
             Enabled = McpEnabled.IsChecked == true, Port = port,
             AllowSerialWrites = McpSerialWrites.IsChecked == true,
             AllowTransportWrites = McpTransportWrites.IsChecked == true,
+            AllowDeviceControl = McpDeviceControl.IsChecked == true,
             AllowTerminalWrites = McpTerminalWrites.IsChecked == true,
             AllowRemoteExec = McpRemoteExec.IsChecked == true,
             AllowRemoteFiles = McpRemoteFiles.IsChecked == true,
             AllowRemoteFileWrites = McpRemoteFileWrites.IsChecked == true,
             AllowActiveProbes = McpActiveProbes.IsChecked == true,
             AllowIperf3 = McpIperf3.IsChecked == true,
+            AllowNetworkDiscovery = McpNetworkDiscovery.IsChecked == true,
+            AllowSystemInfo = McpSystemInfo.IsChecked == true,
+            AllowS3 = McpS3.IsChecked == true,
+            AllowDownloads = McpDownloads.IsChecked == true,
             AllowDesktopScreenshots = McpDesktopScreenshots.IsChecked == true,
             AllowDesktopInput = McpDesktopInput.IsChecked == true,
             AllowHighRiskOperations = McpHighRisk.IsChecked == true
@@ -374,11 +384,16 @@ public partial class SettingsWindow : Window
     {
         McpSerialWrites.IsChecked = enabled;
         McpTransportWrites.IsChecked = enabled;
+        McpDeviceControl.IsChecked = enabled;
         McpTerminalWrites.IsChecked = enabled;
         McpRemoteExec.IsChecked = enabled;
         McpRemoteFiles.IsChecked = enabled;
         McpRemoteFileWrites.IsChecked = enabled;
         McpIperf3.IsChecked = enabled;
+        McpNetworkDiscovery.IsChecked = enabled;
+        McpSystemInfo.IsChecked = enabled;
+        McpS3.IsChecked = enabled;
+        McpDownloads.IsChecked = enabled;
         McpDesktopScreenshots.IsChecked = enabled;
         McpDesktopInput.IsChecked = enabled;
         McpActiveProbes.IsChecked = enabled;

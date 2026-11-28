@@ -15,6 +15,7 @@ public partial class DownloadManagerWindow : Window, IDebugToolWindow, IAsyncDis
     private static readonly int[] FileConcurrency = [1, 2, 3, 4, 6, 8];
     private static readonly int[] ConnectionCounts = [1, 2, 4, 8, 16];
     private readonly HttpDownloadManager _manager;
+    private readonly bool _ownsManager;
     private readonly ObservableCollection<DownloadRow> _rows = [];
     private readonly DispatcherTimer _refresh;
     private readonly Action<DownloadToolPreferences>? _savePreferences;
@@ -23,9 +24,11 @@ public partial class DownloadManagerWindow : Window, IDebugToolWindow, IAsyncDis
     bool IDebugToolWindow.HasActiveWork => _manager.HasActiveWork;
     bool IDebugToolWindow.HasUnsavedChanges => false;
 
-    public DownloadManagerWindow(DownloadToolPreferences? preferences = null, Action<DownloadToolPreferences>? savePreferences = null)
+    public DownloadManagerWindow(DownloadToolPreferences? preferences = null, Action<DownloadToolPreferences>? savePreferences = null,
+        HttpDownloadManager? manager = null)
     {
-        _manager = new HttpDownloadManager(preferences?.Concurrency ?? 3);
+        _ownsManager = manager is null;
+        _manager = manager ?? new HttpDownloadManager(preferences?.Concurrency ?? 3);
         _savePreferences = savePreferences;
         InitializeComponent(); WindowTheme.ApplyDarkTitleBar(this);
         DirectoryBox.Text = string.IsNullOrWhiteSpace(preferences?.Directory) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads") : preferences.Directory;
@@ -137,7 +140,7 @@ public partial class DownloadManagerWindow : Window, IDebugToolWindow, IAsyncDis
     private async Task ShutdownCoreAsync()
     {
         IsEnabled = false; _refresh.Stop(); SavePreferences();
-        await _manager.DisposeAsync();
+        if (_ownsManager) await _manager.DisposeAsync();
         _cleaned = true;
     }
 

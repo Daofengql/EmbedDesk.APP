@@ -167,7 +167,7 @@ public sealed class S3BrowserViewModel : ObservableObject, IAsyncDisposable, IRe
         await RunTransferAsync(async (progress, token) =>
         {
             foreach (var file in dialog.FileNames)
-                await _client.UploadAsync(SelectedBucket.Name, Prefix + Path.GetFileName(file), file, progress, token);
+                await _client.UploadAsync(SelectedBucket.Name, Prefix + Path.GetFileName(file), file, progress, token, overwrite: true);
         });
         await RefreshAsync();
     }
@@ -182,7 +182,7 @@ public sealed class S3BrowserViewModel : ObservableObject, IAsyncDisposable, IRe
         if (_client is null || SelectedBucket is null) return;
         var dialog = new SaveFileDialog { FileName = Path.GetFileName(item.Key), Filter = "所有文件|*.*" };
         if (dialog.ShowDialog(Application.Current.Windows.OfType<Window>().FirstOrDefault(window => window.IsActive)) != true) return;
-        await RunTransferAsync((progress, token) => _client.DownloadAsync(SelectedBucket.Name, item.Key, dialog.FileName, progress, token));
+        await RunTransferAsync((progress, token) => _client.DownloadAsync(SelectedBucket.Name, item.Key, dialog.FileName, progress, token, overwrite: true));
     }
 
     public async Task DeleteSelectedAsync()

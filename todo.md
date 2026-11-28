@@ -2,28 +2,35 @@
 
 > 分析日期：2026-11-28  
 > 基线提交：`8606bf8 chore: checkpoint current working tree`  
-> 当前阶段：核心 MCP、Harness 接入和高权限模式已实现；剩余项集中在真实凭据/硬件验收、固件烧录事务化和单文件打包复验
+> 当前阶段：MCP 已覆盖本地会话、VNC、iperf3、连接中心、S3 与下载任务；按“特殊操作优先”原则继续扩展到局域网文件、调试助手和其余真实资源能力
 
-## 实施完成情况（2026-11-28）
+## 实施完成情况（2026-11-29）
 
 - [x] 新增 `EmbedDesk.Mcp`，采用 `ModelContextProtocol.Core` 2.4.0 和回环 `HttpListener`。
 - [x] 新增仅回环、Bearer 认证、Host / Origin 校验和能力分组的 MCP 服务。
 - [x] 新增设置页「AI / MCP」，令牌保存在 Windows 凭据管理器。
 - [x] 串口、TCP/UDP/MQTT、SSH/Telnet 终端、SSH `remote_exec`、远程文件读写和网络诊断工具。
-- [x] 新增 `terminal_profiles`、受控 `remote_fs_write_text` / `remote_fs_mkdir`、`probe_tcp_ports` 和 `probe_trace`；远程写默认拒绝覆盖且不开放删除。
+- [x] 新增 `terminal_profiles`、受控 `remote_fs_write_text` / `remote_fs_mkdir`、`probe_tcp_ports` 和 `probe_trace`；普通文件写入默认拒绝覆盖，删除/重命名只在高权限模式开放。
 - [x] 托盘右键菜单提供 MCP 快捷启用、启动和停止，复用同一协调器并保留现有调试会话。
 - [x] 新增 `EmbedDesk.Harness`，支持 Codex CLI、Claude Code、DSH profile、OpenCode 和 OMP（oh-my-pi）用户级 MCP 配置的一键安装、更新与移除；写盘前备份并保留无关设置。
 - [x] VNC 桌面已接入 MCP：原生 PNG 截图、远端像素鼠标/点击/滚轮、键盘、组合键、文本输入和可见桌面标签；RDP 暂未开放。
 - [x] iperf3 已接入 MCP：托管 TCP/UDP 客户端测试，以及本地 iperf3 服务端的启动、状态、进度、最后结果和停止。
 - [x] 串口、网络和终端使用有界序号流缓冲；SSH 写入返回 `next_sequence`，读取从游标继续。
 - [x] 写入 `request_id` 去重、`PORT_BUSY`、`SESSION_CLOSED` 和明确的工具错误。
-- [x] MCP 创建的串口/网络/终端标签在 UI 中可见。普通能力提供全选/全不选；高权限模式独立开关、二次确认，并开放串口强制释放、TCP/UDP 映射、Hosts、远程删除/重命名和可移动介质写入/格式化。
-- [x] 本轮通过解决方案构建、15 个核心测试、`--mcp-check`、`--mcp-harness-check`、`--tray-menu-check`、`--connection-center-window-check`、`--app-settings-check`、`--relay-catalog-check` 和文档站构建。
+- [x] MCP 创建的串口/网络/终端标签在 UI 中可见。普通能力提供全选/全不选；高权限模式独立开关、二次确认，并开放串口强制释放、TCP/UDP/串口映射、共享服务修改、Hosts、远程删除/重命名和可移动介质写入/格式化。
+- [x] 本轮通过解决方案构建、16 个核心测试、`--mcp-check`、`--mcp-harness-check`、`--tray-menu-check`、`--connection-center-window-check`、`--app-settings-check`、`--relay-catalog-check` 和文档站构建。
 - [x] 通过官方 C# MCP 客户端、本机端到端和托盘快捷开关测试。
 - [x] 扩展工具合入后在仅含烟雾 EXE 的隔离目录通过 `--packaging-check` 和 `--mcp-check`。
 - [x] 在仅含烟雾 EXE 的隔离目录通过 `--mcp-check`，确认单文件中的 MCP 托管依赖和回环监听可用。
 - [ ] 真实 SSH 服务、物理串口、真实第三方 MCP 客户端和开发板验收。
-- [ ] PID / 摄像头结构化工具、映射写入和危险工具的人工确认流程。
+- [x] 新增连接中心控制能力：`device_start`、`device_stop`、`device_approve`、`device_disconnect`，复用现有中继凭据、角色互斥和可见状态。
+- [x] 新增共享服务与串口映射能力：`device_service_set`、`device_service_delete`、`device_virtual_serial_pairs`，并将 com0com 串口映射接入 `mapping_set`；这些操作同时要求连接中心控制和高权限模式。
+- [x] 新增内网发现、NAT、UPnP 发现和本机系统信息：`net_list_local_ranges`、`net_discover_local`、`net_detect_nat`、`net_discover_upnp`、`system_info`。
+- [x] 明确纯计算类能力不进入 MCP：CIDR、HEX/Base64、CRC 等由模型直接完成，避免占用工具位。
+- [ ] PID / 摄像头结构化工具。
+- [x] S3 已接入 MCP：配置/桶/对象列表、任务化上传与下载、状态轮询、取消和受高权限控制的删除；凭据不从 MCP 参数传入。
+- [x] 下载管理器已接入 MCP：应用级共享任务、可见下载窗口、添加/列表/暂停/继续/取消/清理及 `request_id` 重放。
+- [ ] 局域网文件和 SSH 大文件传输任务化。
 - [ ] 响应体上限、超时/取消和 UI 并发交错专项测试。
 
 ## 1. 总体结论
@@ -371,7 +378,8 @@ probe_tls
 ```json
 {
   "session_id": "serial-01",
-  "data": "AT+RST\r\n",
+  "data": "AT+RST\r
+",
   "encoding": "utf8",
   "request_id": "..."
 }

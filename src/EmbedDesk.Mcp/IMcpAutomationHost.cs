@@ -9,6 +9,32 @@ public interface IMcpAutomationHost : IAsyncDisposable
     Task<McpAppStatus> GetStatusAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<McpSessionInfo>> ListSessionsAsync(CancellationToken cancellationToken = default);
     Task<McpDeviceStatus> GetDeviceStatusAsync(CancellationToken cancellationToken = default);
+    Task<McpDeviceActionResult> StartDeviceAsync(CancellationToken cancellationToken = default);
+    Task<McpDeviceActionResult> StopDeviceAsync(CancellationToken cancellationToken = default);
+    Task<McpDeviceActionResult> ApproveDeviceAsync(string sessionId, bool allow, CancellationToken cancellationToken = default);
+    Task<McpDeviceActionResult> DisconnectDevicePeerAsync(string sessionId, CancellationToken cancellationToken = default);
+    Task<McpDeviceService> SaveDeviceServiceAsync(string? serviceId, string name, string kind, string targetHost, int targetPort, string portName, bool enabled, CancellationToken cancellationToken = default);
+    Task<McpDeviceService> DeleteDeviceServiceAsync(string serviceId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpVirtualSerialPair>> ListVirtualSerialPairsAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpS3Profile>> ListS3ProfilesAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpS3Bucket>> ListS3BucketsAsync(string profileName, CancellationToken cancellationToken = default);
+    Task<McpS3ObjectPage> ListS3ObjectsAsync(string profileName, string bucket, string prefix,
+        string? continuationToken, CancellationToken cancellationToken = default);
+    Task<McpS3TaskInfo> StartS3DownloadAsync(string profileName, string bucket, string key,
+        string localPath, bool overwrite, string? requestId, CancellationToken cancellationToken = default);
+    Task<McpS3TaskInfo> StartS3UploadAsync(string profileName, string bucket, string key,
+        string localPath, bool overwrite, string? requestId, CancellationToken cancellationToken = default);
+    Task<McpS3TaskInfo> GetS3TaskStatusAsync(string taskId, CancellationToken cancellationToken = default);
+    Task<McpS3TaskInfo> CancelS3TaskAsync(string taskId, CancellationToken cancellationToken = default);
+    Task<McpS3DeleteResult> DeleteS3ObjectAsync(string profileName, string bucket, string key,
+        string? requestId, CancellationToken cancellationToken = default);
+    Task<McpDownloadAddResult> AddDownloadsAsync(IReadOnlyList<string> urls, string directory,
+        int connections, string? requestId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpDownloadTask>> ListDownloadsAsync(CancellationToken cancellationToken = default);
+    Task<McpDownloadTask> PauseDownloadAsync(string taskId, CancellationToken cancellationToken = default);
+    Task<McpDownloadTask> ResumeDownloadAsync(string taskId, CancellationToken cancellationToken = default);
+    Task<McpDownloadTask> CancelDownloadAsync(string taskId, CancellationToken cancellationToken = default);
+    Task<McpDownloadClearResult> ClearFinishedDownloadsAsync(CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<McpSerialPortInfo>> ListSerialPortsAsync(CancellationToken cancellationToken = default);
     Task<McpSessionInfo> OpenSerialAsync(
@@ -68,7 +94,7 @@ public interface IMcpAutomationHost : IAsyncDisposable
 
     Task<IReadOnlyList<McpMappingRuleInfo>> ListMappingsAsync(CancellationToken cancellationToken = default);
     Task<McpMappingRuleInfo> SetMappingAsync(
-        string deviceId, string serviceId, string kind, int localPort, bool enabled,
+        string deviceId, string serviceId, string kind, int localPort, string virtualPort, string bridgePort, bool enabled,
         CancellationToken cancellationToken = default);
     Task DeleteMappingAsync(string ruleId, CancellationToken cancellationToken = default);
 
@@ -114,6 +140,14 @@ public interface IMcpAutomationHost : IAsyncDisposable
         string sessionId, CancellationToken cancellationToken = default);
     Task StopIperf3ServerAsync(
         string sessionId, string? requestId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpNetworkRange>> ListNetworkRangesAsync(CancellationToken cancellationToken = default);
+    Task<McpNetworkDiscoveryResult> DiscoverNetworkAsync(
+        string localAddress, int concurrency, CancellationToken cancellationToken = default);
+    Task<McpNatResult> DetectNatAsync(
+        IReadOnlyList<string> servers, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpUpnpDevice>> DiscoverUpnpAsync(
+        string searchTarget, int durationMs, CancellationToken cancellationToken = default);
+    Task<McpLocalSystemInfo> GetLocalSystemInfoAsync(CancellationToken cancellationToken = default);
     Task<McpProbeResult> ProbePingAsync(
         string host, int? tcpPort, string addressFamily, string? localAddress, int packetSize,
         CancellationToken cancellationToken = default);

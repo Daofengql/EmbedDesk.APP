@@ -115,7 +115,7 @@ internal static class AppSettingsChecks
                 mcpStore.Update(s => s.Mcp = new EmbedDesk.Mcp.McpServerSettings
                 {
                     Enabled = true, Port = 38472, AllowRemoteFiles = true,
-                    AllowRemoteFileWrites = true, AllowActiveProbes = true, AllowHighRiskOperations = true, AllowDesktopScreenshots = true, AllowDesktopInput = true, AllowIperf3 = true
+                    AllowRemoteFileWrites = true, AllowActiveProbes = true, AllowHighRiskOperations = true, AllowDesktopScreenshots = true, AllowDesktopInput = true, AllowIperf3 = true, AllowNetworkDiscovery = true, AllowSystemInfo = true, AllowDeviceControl = true, AllowS3 = true, AllowDownloads = true
                 });
                 mcpStore.SaveNow();
             }
@@ -124,7 +124,8 @@ internal static class AppSettingsChecks
                 var mcp = mcpReload.Snapshot().Mcp;
                 Require(mcp.Enabled && mcp.Port == 38472 && mcp.AllowRemoteFiles
                     && mcp.AllowRemoteFileWrites && mcp.AllowActiveProbes && mcp.AllowHighRiskOperations
-                    && mcp.AllowDesktopScreenshots && mcp.AllowDesktopInput && mcp.AllowIperf3,
+                    && mcp.AllowDesktopScreenshots && mcp.AllowDesktopInput && mcp.AllowIperf3 && mcp.AllowDeviceControl && mcp.AllowS3 && mcp.AllowDownloads
+                    && mcp.AllowNetworkDiscovery && mcp.AllowSystemInfo,
                     "MCP settings survive snapshots and settings-file round trips");
             }
             Console.WriteLine("PASS built-in relay catalog, existing settings migration and admission isolation without network traffic");

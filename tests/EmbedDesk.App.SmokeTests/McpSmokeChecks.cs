@@ -33,15 +33,21 @@ internal static class McpSmokeChecks
         var settings = new McpServerSettings
         {
             Enabled = true, Port = port, AllowSerialWrites = true,
-            AllowTransportWrites = true, AllowTerminalWrites = true,
+            AllowTransportWrites = true, AllowDeviceControl = true, AllowTerminalWrites = true,
             AllowRemoteExec = true, AllowRemoteFiles = true, AllowRemoteFileWrites = true, AllowActiveProbes = true, AllowHighRiskOperations = true,
-            AllowDesktopScreenshots = true, AllowDesktopInput = true, AllowIperf3 = true
+            AllowDesktopScreenshots = true, AllowDesktopInput = true, AllowIperf3 = true, AllowNetworkDiscovery = true, AllowSystemInfo = true, AllowS3 = true, AllowDownloads = true
         };
         await model.InitializeAsync();
         await using var vncFixture = new VncMcpFixture();
+        await using var s3Fixture = new S3ObjectStorageChecks.S3ObjectFixture();
+        await using var downloadServer = new DownloadManagerChecks.DownloadServer();
         model.RemoteDebug!.Profiles.Add(new RemoteConnectionProfile
         {
             Name = "MCP VNC", Protocol = RemoteProtocol.Vnc, Host = "127.0.0.1", Port = vncFixture.Port
+        });
+        model.RemoteDebug!.Profiles.Add(new RemoteConnectionProfile
+        {
+            Name = "MCP S3", Protocol = RemoteProtocol.S3, Host = s3Fixture.Endpoint, Port = 443, S3Region = "us-east-1", S3Bucket = "sample-bucket", S3AccessKeyId = "smoke-access-key", S3SecretAccessKey = "smoke-secret-key"
         });
         var desktopHost = new Window
         {
@@ -318,18 +324,152 @@ internal static class McpSmokeChecks
                 "MCP transport_read receives TCP RX chunks");
             await CallEmptyAsync(client, host.Endpoint, token, 19, "transport_close", new { session_id = transportId });
             Require(model.Sessions.All(item => item.AutomationId != transportId), "MCP transport_close removes the network session");
+            var ranges = await CallAsync(client, host.Endpoint, token, 81, "net_list_local_ranges", new { });
+            Require(ranges.TryGetProperty("result", out var rangeItems) && rangeItems.ValueKind == JsonValueKind.Array,
+                "MCP lists local network ranges");
+            var localInfo = await CallAsync(client, host.Endpoint, token, 82, "system_info", new { });
+            Require(!string.IsNullOrWhiteSpace(localInfo.GetProperty("machineName").GetString())
+                && localInfo.GetProperty("logicalProcessorCount").GetInt32() > 0
+                && localInfo.TryGetProperty("adapters", out _) && localInfo.TryGetProperty("disks", out _),
+                "MCP system_info returns local hardware and network inventory");
             var device = await CallAsync(client, host.Endpoint, token, 20, "device_status", new { });
             Require(device.TryGetProperty("online", out _) && device.TryGetProperty("localServices", out _) && device.TryGetProperty("mappings", out _),
                 "MCP device_status exposes read-only connection-center state");
+            var pairs = await CallAsync(client, host.Endpoint, token, 901, "device_virtual_serial_pairs", new { });
+            var pairArray = pairs.ValueKind == JsonValueKind.Array ? pairs : pairs.TryGetProperty("result", out var list) ? list : default;
+            Require(pairArray.ValueKind == JsonValueKind.Array, "MCP lists com0com serial pairs for mapping workflows");
+            var service = await CallAsync(client, host.Endpoint, token, 902, "device_service_set", new
+            {
+                name = "MCP test service", kind = "tcp", target_host = "127.0.0.1", target_port = 9, enabled = true
+            });
+            var serviceId = service.GetProperty("id").GetString() ?? throw new InvalidOperationException("device_service_set returned no service id");
+            var withService = await CallAsync(client, host.Endpoint, token, 903, "device_status", new { });
+            Require(withService.GetProperty("localServices").EnumerateArray().Any(item => item.GetProperty("id").GetString() == serviceId),
+                "MCP creates a local shared service through the connection center");
+            var deletedService = await CallAsync(client, host.Endpoint, token, 904, "device_service_delete", new { service_id = serviceId });
+            Require(deletedService.GetProperty("id").GetString() == serviceId, "MCP device_service_delete returns the removed resource identity");
+            var withoutService = await CallAsync(client, host.Endpoint, token, 905, "device_status", new { });
+            Require(withoutService.GetProperty("localServices").EnumerateArray().All(item => item.GetProperty("id").GetString() != serviceId),
+                "MCP removes a local shared service with stable ownership");
+            var approvalError = await CallErrorAsync(client, host.Endpoint, token, 906, "device_approve", new { session_id = "missing-approval", allow = true });
+            Require(approvalError.Contains("DEVICE_APPROVAL_NOT_FOUND", StringComparison.Ordinal),
+                "MCP returns a stable error when a pending approval is gone");
+            var s3Profiles = await CallAsync(client, host.Endpoint, token, 907, "s3_profiles", new { });
+            var s3ProfileArray = s3Profiles.ValueKind == JsonValueKind.Array ? s3Profiles : s3Profiles.TryGetProperty("result", out var s3List) ? s3List : default;
+            Require(s3ProfileArray.ValueKind == JsonValueKind.Array
+                && s3ProfileArray.EnumerateArray().Any(item => item.GetProperty("name").GetString() == "MCP S3"),
+                "MCP lists saved S3 profiles without exposing credentials");
+            var s3Source = Path.Combine(directory, "s3-source.bin");
+            var s3Destination = Path.Combine(directory, "s3-destination.bin");
+            var s3Payload = Encoding.UTF8.GetBytes("EmbedDesk MCP S3 transfer payload");
+            await File.WriteAllBytesAsync(s3Source, s3Payload);
+            var upload = await CallAsync(client, host.Endpoint, token, 908, "s3_upload_start", new
+            {
+                profile_name = "MCP S3", bucket = "sample-bucket", key = "mcp/upload.bin",
+                local_path = s3Source, request_id = "s3-upload-once"
+            });
+            var uploadTaskId = upload.GetProperty("taskId").GetString() ?? throw new InvalidOperationException("s3_upload_start returned no task id");
+            var uploadStatus = await WaitForS3TaskAsync(client, host.Endpoint, token, uploadTaskId, 909);
+            Require(uploadStatus.GetProperty("state").GetString() == "completed",
+                "MCP S3 upload task completes through the stored profile");
+            var replayUpload = await CallAsync(client, host.Endpoint, token, 909, "s3_upload_start", new
+            {
+                profile_name = "MCP S3", bucket = "sample-bucket", key = "mcp/upload.bin",
+                local_path = s3Source, request_id = "s3-upload-once"
+            });
+            Require(replayUpload.GetProperty("taskId").GetString() == uploadTaskId && replayUpload.GetProperty("replayed").GetBoolean(),
+                "MCP S3 request_id reuses the existing upload task");
+            var listed = await CallAsync(client, host.Endpoint, token, 910, "s3_list_objects", new
+            {
+                profile_name = "MCP S3", bucket = "sample-bucket", prefix = "mcp/"
+            });
+            Require(listed.GetProperty("entries").EnumerateArray().Any(item => item.GetProperty("key").GetString() == "mcp/upload.bin"),
+                "MCP S3 list_objects returns the uploaded object");
+            var download = await CallAsync(client, host.Endpoint, token, 911, "s3_download_start", new
+            {
+                profile_name = "MCP S3", bucket = "sample-bucket", key = "mcp/upload.bin",
+                local_path = s3Destination, request_id = "s3-download-once"
+            });
+            var downloadTaskId = download.GetProperty("taskId").GetString() ?? throw new InvalidOperationException("s3_download_start returned no task id");
+            var downloadStatus = await WaitForS3TaskAsync(client, host.Endpoint, token, downloadTaskId, 912);
+            Require(downloadStatus.GetProperty("state").GetString() == "completed"
+                && (await File.ReadAllBytesAsync(s3Destination)).SequenceEqual(s3Payload),
+                "MCP S3 download task completes and preserves the object bytes");
+            var deleted = await CallAsync(client, host.Endpoint, token, 913, "s3_delete", new
+            {
+                profile_name = "MCP S3", bucket = "sample-bucket", key = "mcp/upload.bin", request_id = "s3-delete-once"
+            });
+            Require(deleted.GetProperty("key").GetString() == "mcp/upload.bin",
+                "MCP S3 delete uses high-risk mode and returns the deleted key");
+            var s3TaskError = await CallErrorAsync(client, host.Endpoint, token, 914, "s3_task_status", new { task_id = "missing-s3-task" });
+            Require(s3TaskError.Contains("S3_TASK_NOT_FOUND", StringComparison.Ordinal),
+                "MCP returns a stable error for missing S3 transfer tasks");
+            var downloadDirectory = Path.Combine(directory, "downloads");
+            var addedDownload = await CallAsync(client, host.Endpoint, token, 915, "download_add", new
+            {
+                urls = new[] { downloadServer.Address("mcp-download.bin").AbsoluteUri }, directory = downloadDirectory,
+                connections = 1, request_id = "download-once"
+            });
+            var managerDownloadTaskId = addedDownload.GetProperty("tasks")[0].GetProperty("taskId").GetString()
+                ?? throw new InvalidOperationException("download_add returned no task id");
+            var completedDownload = await WaitForDownloadAsync(client, host.Endpoint, token, managerDownloadTaskId, 916);
+            var downloadPath = completedDownload.GetProperty("destination").GetString() ?? throw new InvalidOperationException("download task returned no destination");
+            Require(completedDownload.GetProperty("status").GetString() == "completed"
+                && (await File.ReadAllBytesAsync(downloadPath)).SequenceEqual(downloadServer.Data),
+                "MCP download_add controls the visible download manager and publishes complete bytes");
+            var replayedDownload = await CallAsync(client, host.Endpoint, token, 917, "download_add", new
+            {
+                urls = new[] { downloadServer.Address("mcp-download.bin").AbsoluteUri }, directory = downloadDirectory,
+                connections = 1, request_id = "download-once"
+            });
+            Require(replayedDownload.GetProperty("replayed").GetBoolean()
+                && replayedDownload.GetProperty("tasks")[0].GetProperty("taskId").GetString() == managerDownloadTaskId,
+                "MCP download request_id reuses the existing download tasks");
+            var clearedDownloads = await CallAsync(client, host.Endpoint, token, 918, "download_clear_finished", new { });
+            Require(clearedDownloads.GetProperty("removed").GetInt32() >= 1,
+                "MCP download_clear_finished removes terminal download records");
         }
         finally
         {
             desktopHost.Close();
             await host.DisposeAsync();
             await automation.DisposeAsync();
+            foreach (var window in Application.Current.Windows.OfType<DownloadManagerWindow>().ToArray()) window.Close();
             await model.DisposeAsync();
             try { Directory.Delete(directory, true); } catch { }
         }
+    }
+    private static async Task<JsonElement> WaitForDownloadAsync(HttpClient client, string endpoint, string token,
+        string taskId, int requestId)
+    {
+        for (var attempt = 0; attempt < 200; attempt++)
+        {
+            await Task.Delay(25);
+            var list = await CallAsync(client, endpoint, token, requestId, "download_list", new { });
+            var tasks = list.ValueKind == JsonValueKind.Array ? list
+                : list.TryGetProperty("result", out var result) ? result : default;
+            if (tasks.ValueKind != JsonValueKind.Array) throw new InvalidOperationException("download_list returned no task array.");
+            var task = tasks.EnumerateArray().FirstOrDefault(item =>
+                item.GetProperty("taskId").GetString() == taskId);
+            if (task.ValueKind == JsonValueKind.Object)
+            {
+                var state = task.GetProperty("status").GetString();
+                if (state is "completed" or "canceled" or "failed") return task;
+            }
+        }
+        throw new TimeoutException("Download task did not reach a terminal state.");
+    }
+    private static async Task<JsonElement> WaitForS3TaskAsync(HttpClient client, string endpoint, string token,
+        string taskId, int requestId)
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            await Task.Delay(50);
+            var status = await CallAsync(client, endpoint, token, requestId, "s3_task_status", new { task_id = taskId });
+            var state = status.GetProperty("state").GetString();
+            if (state is "completed" or "canceled" or "failed") return status;
+        }
+        throw new TimeoutException("S3 transfer task did not reach a terminal state.");
     }
     private static async Task<JsonElement> CallAsync(HttpClient client, string endpoint, string token, int id, string tool, object arguments)
     {

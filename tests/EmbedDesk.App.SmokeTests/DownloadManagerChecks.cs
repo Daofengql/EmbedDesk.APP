@@ -198,7 +198,7 @@ internal static class DownloadManagerChecks
     }
     private static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); Console.WriteLine("PASS " + message); }
 
-    private sealed class DownloadServer : IAsyncDisposable
+    internal sealed class DownloadServer : IAsyncDisposable
     {
         internal sealed record Request(string Path, long? From, string? IfRange);
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);

@@ -15,6 +15,9 @@ using EmbedDesk.Core.Models;
 using EmbedDesk.Infrastructure.Connections;
 using EmbedDesk.Infrastructure.Firmware;
 using EmbedDesk.Infrastructure.Networking;
+using EmbedDesk.Infrastructure.Remote;
+using EmbedDesk.Infrastructure.Serial;
+using EmbedDesk.Infrastructure.SystemInfo;
 using EmbedDesk.Mcp;
 using ModelContextProtocol;
 
@@ -39,7 +42,12 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     private readonly ConcurrentDictionary<string, McpDesktopInputResult> _completedDesktopInputs = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Lazy<Task<McpDesktopInputResult>>> _pendingDesktopInputs = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> _completedDesktopInputOrder = new();
-    private readonly ConcurrentDictionary<string, Iperf3ServerHandle> _iperfServers = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Iperf3ServerHandle> _iperfServers = new(StringComparer.Ordinal);    private readonly ConcurrentDictionary<string, S3TransferEntry> _s3Tasks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _s3TaskRequests = new(StringComparer.Ordinal);
+    private readonly ConcurrentQueue<string> _s3TaskOrder = new();
+    private readonly object _s3StartSync = new();    private readonly ConcurrentDictionary<string, Guid[]> _downloadRequests = new(StringComparer.Ordinal);
+    private readonly ConcurrentQueue<string> _downloadRequestOrder = new();
+    private readonly object _downloadStartSync = new();
     private readonly HostsFileService _hosts;
     private readonly string _settingsDirectory;
     private bool _disposed;
@@ -64,9 +72,9 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
             typeof(WpfMcpAutomationHost).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
             $"http://127.0.0.1:{_settings.Port}/mcp",
             sessions.Count + desktopCount + iperfCount,
-            new McpCapabilitySummary(true, _settings.AllowSerialWrites, true, _settings.AllowTransportWrites,
+            new McpCapabilitySummary(true, _settings.AllowSerialWrites, true, _settings.AllowTransportWrites, _settings.AllowDeviceControl,
                 true, _settings.AllowTerminalWrites, _settings.AllowRemoteExec, _settings.AllowActiveProbes, _settings.AllowRemoteFiles,
-                _settings.AllowRemoteFileWrites, _settings.AllowHighRiskOperations, _settings.AllowDesktopScreenshots, _settings.AllowDesktopInput, _settings.AllowIperf3),
+                _settings.AllowRemoteFileWrites, _settings.AllowHighRiskOperations, _settings.AllowDesktopScreenshots, _settings.AllowDesktopInput, _settings.AllowIperf3, _settings.AllowNetworkDiscovery, _settings.AllowSystemInfo, _settings.AllowS3, _settings.AllowDownloads),
             _settings.AllowHighRiskOperations
                 ? "Loopback-only, bearer-token protected. High-risk tools can bypass native confirmation for explicitly scoped operations."
                 : "Loopback-only, bearer-token protected. Destructive device and media operations require high-risk mode.");
@@ -81,6 +89,226 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         return sessions.OrderBy(session => session.SessionId, StringComparer.Ordinal).ToArray();
     });
 
+    public Task<IReadOnlyList<McpS3Profile>> ListS3ProfilesAsync(CancellationToken cancellationToken = default)
+    {
+        RequireS3();
+        return OnUiAsync<IReadOnlyList<McpS3Profile>>(() => _model.RemoteDebug?.Profiles
+            .Where(profile => profile.Protocol == RemoteProtocol.S3)
+            .Select(profile => new McpS3Profile(profile.Name, profile.Host, profile.S3Region, profile.S3Bucket))
+            .ToArray() ?? []);
+    }
+
+    public async Task<IReadOnlyList<McpS3Bucket>> ListS3BucketsAsync(string profileName,
+        CancellationToken cancellationToken = default)
+    {
+        RequireS3();
+        var context = await GetS3ContextAsync(profileName, cancellationToken);
+        using var client = CreateS3Client(context);
+        var buckets = await client.ListBucketsAsync(cancellationToken);
+        return buckets.Select(bucket => new McpS3Bucket(bucket.Name, bucket.Created)).ToArray();
+    }
+
+    public async Task<McpS3ObjectPage> ListS3ObjectsAsync(string profileName, string bucket, string prefix,
+        string? continuationToken, CancellationToken cancellationToken = default)
+    {
+        RequireS3();
+        bucket = RequireS3Text(bucket, "bucket", 255);
+        prefix ??= string.Empty;
+        var context = await GetS3ContextAsync(profileName, cancellationToken);
+        using var client = CreateS3Client(context);
+        var page = await client.ListObjectsAsync(bucket, prefix, continuationToken, cancellationToken);
+        return new McpS3ObjectPage(context.ProfileName, bucket, prefix, page.NextToken,
+            page.Entries.Select(entry => new McpS3Entry(entry.Name, entry.Key, entry.IsDirectory, entry.Size, entry.Modified)).ToArray());
+    }
+
+    public async Task<McpS3TaskInfo> StartS3DownloadAsync(string profileName, string bucket, string key,
+        string localPath, bool overwrite, string? requestId, CancellationToken cancellationToken = default)
+    {
+        RequireS3();
+        bucket = RequireS3Text(bucket, "bucket", 255);
+        key = NormalizeS3Key(key);
+        localPath = NormalizeLocalTaskPath(localPath, forUpload: false);
+        if (!overwrite && File.Exists(localPath))
+            throw new McpException("S3_LOCAL_FILE_EXISTS: The destination file already exists. Set overwrite=true to replace it.");
+        var context = await GetS3ContextAsync(profileName, cancellationToken);
+        return StartS3Task("download", context, bucket, key, localPath, requestId,
+            (client, progress, token) => client.DownloadAsync(bucket, key, localPath, progress, token, overwrite));
+    }
+
+    public async Task<McpS3TaskInfo> StartS3UploadAsync(string profileName, string bucket, string key,
+        string localPath, bool overwrite, string? requestId, CancellationToken cancellationToken = default)
+    {
+        RequireS3();
+        if (!_settings.AllowRemoteFileWrites)
+            throw new McpException("REMOTE_FILE_WRITES_DISABLED: Enable remote file writes in MCP settings before uploading to S3.");
+        bucket = RequireS3Text(bucket, "bucket", 255);
+        key = NormalizeS3Key(key);
+        localPath = NormalizeLocalTaskPath(localPath, forUpload: true);
+        var context = await GetS3ContextAsync(profileName, cancellationToken);
+        return StartS3Task("upload", context, bucket, key, localPath, requestId,
+            (client, progress, token) => client.UploadAsync(bucket, key, localPath, progress, token, overwrite));
+    }
+
+    public Task<McpS3TaskInfo> GetS3TaskStatusAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        RequireS3();
+        if (string.IsNullOrWhiteSpace(taskId)) throw new ArgumentException("task_id is required.");
+        if (!_s3Tasks.TryGetValue(taskId.Trim(), out var task))
+            throw new McpException("S3_TASK_NOT_FOUND: The transfer task no longer exists.");
+        return Task.FromResult(SnapshotS3Task(task));
+    }
+
+    public Task<McpS3TaskInfo> CancelS3TaskAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        RequireS3();
+        if (string.IsNullOrWhiteSpace(taskId)) throw new ArgumentException("task_id is required.");
+        if (!_s3Tasks.TryGetValue(taskId.Trim(), out var task))
+            throw new McpException("S3_TASK_NOT_FOUND: The transfer task no longer exists.");
+        lock (task.Sync)
+        {
+            if (task.State is "completed" or "canceled" or "failed") return Task.FromResult(SnapshotS3Task(task));
+            task.State = "canceling";
+            task.UpdatedAt = DateTimeOffset.UtcNow;
+            task.Cancellation.Cancel();
+        }
+        return Task.FromResult(SnapshotS3Task(task));
+    }
+
+    public async Task<McpS3DeleteResult> DeleteS3ObjectAsync(string profileName, string bucket, string key,
+        string? requestId, CancellationToken cancellationToken = default)
+    {
+        RequireS3();
+        RequireHighRisk();
+        if (!_settings.AllowRemoteFileWrites)
+            throw new McpException("REMOTE_FILE_WRITES_DISABLED: Enable remote file writes in MCP settings before deleting S3 objects.");
+        bucket = RequireS3Text(bucket, "bucket", 255);
+        key = NormalizeS3Key(key);
+        var context = await GetS3ContextAsync(profileName, cancellationToken);
+        return await ExecuteHighRiskOnceAsync("s3_delete", requestId, async () =>
+        {
+            using var client = CreateS3Client(context);
+            await client.DeleteAsync(bucket, key, cancellationToken);
+            return new McpS3DeleteResult(context.ProfileName, bucket, key, requestId, false);
+        });
+    }
+    public async Task<McpDownloadAddResult> AddDownloadsAsync(IReadOnlyList<string> urls, string directory,
+        int connections, string? requestId, CancellationToken cancellationToken = default)
+    {
+        RequireDownloads();
+        ArgumentNullException.ThrowIfNull(urls);
+        var addresses = urls.Select(value => Uri.TryCreate(value, UriKind.Absolute, out var uri)
+                && uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0 ? uri : null)
+            .ToArray();
+        if (addresses.Length == 0 || addresses.Length > 500 || addresses.Any(uri => uri is null))
+            throw new ArgumentException("urls must contain 1-500 absolute HTTP or HTTPS URLs without user information.");
+        if (connections is < 1 or > 16) throw new ArgumentOutOfRangeException(nameof(connections));
+        if (string.IsNullOrWhiteSpace(directory)) throw new ArgumentException("directory is required.");
+        var fullDirectory = Path.GetFullPath(directory.Trim());
+        var normalizedRequest = string.IsNullOrWhiteSpace(requestId) ? null : requestId.Trim();
+        Guid[] ids;
+        var replayed = false;
+        lock (_downloadStartSync)
+        {
+            if (normalizedRequest is not null && _downloadRequests.TryGetValue(normalizedRequest, out var existing))
+            {
+                ids = existing;
+                replayed = true;
+            }
+            else
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                ids = _model.DownloadManager.Add(addresses.Select(uri => uri!).ToArray(), fullDirectory, connections).ToArray();
+                if (normalizedRequest is not null)
+                {
+                    _downloadRequests[normalizedRequest] = ids;
+                    _downloadRequestOrder.Enqueue(normalizedRequest);
+                    while (_downloadRequests.Count > 1024 && _downloadRequestOrder.TryDequeue(out var oldest))
+                        _downloadRequests.TryRemove(oldest, out _);
+                }
+            }
+        }
+        await OnUiAsync(ShowDownloadManagerWindowOnUi);
+        var snapshots = _model.DownloadManager.Snapshot().ToDictionary(item => item.Id);
+        var tasks = ids.Where(snapshots.ContainsKey).Select(id => ToDownloadTask(snapshots[id])).ToArray();
+        return new McpDownloadAddResult(tasks, normalizedRequest, replayed);
+    }
+
+    public Task<IReadOnlyList<McpDownloadTask>> ListDownloadsAsync(CancellationToken cancellationToken = default)
+    {
+        RequireDownloads();
+        return Task.FromResult<IReadOnlyList<McpDownloadTask>>(_model.DownloadManager.Snapshot()
+            .Select(ToDownloadTask).ToArray());
+    }
+
+    public Task<McpDownloadTask> PauseDownloadAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        RequireDownloads();
+        var id = ParseDownloadId(taskId);
+        _ = FindDownload(id);
+        _model.DownloadManager.Pause(id);
+        return Task.FromResult(FindDownload(id));
+    }
+
+    public Task<McpDownloadTask> ResumeDownloadAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        RequireDownloads();
+        var id = ParseDownloadId(taskId);
+        _ = FindDownload(id);
+        _model.DownloadManager.Resume(id);
+        return Task.FromResult(FindDownload(id));
+    }
+
+    public Task<McpDownloadTask> CancelDownloadAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        RequireDownloads();
+        var id = ParseDownloadId(taskId);
+        _ = FindDownload(id);
+        _model.DownloadManager.Cancel(id);
+        return Task.FromResult(FindDownload(id));
+    }
+
+    public Task<McpDownloadClearResult> ClearFinishedDownloadsAsync(CancellationToken cancellationToken = default)
+    {
+        RequireDownloads();
+        var before = _model.DownloadManager.Snapshot().Count;
+        _model.DownloadManager.ClearFinished();
+        var remaining = _model.DownloadManager.Snapshot().Count;
+        return Task.FromResult(new McpDownloadClearResult(before - remaining, remaining));
+    }
+
+    private void ShowDownloadManagerWindowOnUi()
+    {
+        var existing = Application.Current?.Windows.OfType<DownloadManagerWindow>().FirstOrDefault();
+        if (existing is not null)
+        {
+            existing.RestoreFromBackground();
+            return;
+        }
+        var preferences = _model.AppSettings.GetNetworkToolPreferences().Downloads;
+        var window = new DownloadManagerWindow(preferences, _model.AppSettings.SaveDownloadToolPreferences, _model.DownloadManager);
+        if (Application.Current?.MainWindow is { } main && !ReferenceEquals(main, window)) window.Owner = main;
+        window.Show();
+    }
+
+    private McpDownloadTask FindDownload(Guid id)
+    {
+        var snapshot = _model.DownloadManager.Snapshot().FirstOrDefault(item => item.Id == id)
+            ?? throw new McpException("DOWNLOAD_TASK_NOT_FOUND: The download task no longer exists.");
+        return ToDownloadTask(snapshot);
+    }
+
+    private static Guid ParseDownloadId(string taskId) =>
+        Guid.TryParse(taskId?.Trim(), out var id) ? id : throw new ArgumentException("task_id must be a download task GUID.");
+
+    private static McpDownloadTask ToDownloadTask(HttpDownloadSnapshot snapshot) => new(
+        snapshot.Id.ToString("D"), snapshot.Name, snapshot.Destination, snapshot.Downloaded, snapshot.Length,
+        snapshot.BytesPerSecond, snapshot.Status.ToString().ToLowerInvariant(), snapshot.Mode, snapshot.Detail);
+
+    private void RequireDownloads()
+    {
+        if (!_settings.AllowDownloads)
+            throw new McpException("DOWNLOADS_DISABLED: Enable the download manager in EmbedDesk MCP settings before using this tool.");
+    }
     public Task<McpDeviceStatus> GetDeviceStatusAsync(CancellationToken cancellationToken = default) => OnUiAsync(() =>
     {
         var center = _model.Connections;
@@ -88,13 +316,127 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
             center.IsOnline,
             center.Status,
             center.Approvals.Count,
-            center.LocalServices.Select(service => new McpDeviceService(service.Id, service.Name, service.ProtocolLabel, service.Endpoint, service.Enabled, string.Empty, string.Empty)).ToArray(),
-            center.RemoteServices.Select(service => new McpDeviceService(service.Service.Id, service.Service.Name, service.Service.ProtocolLabel, service.TargetEndpoint, service.Service.Enabled, service.DeviceId, service.SessionId)).ToArray(),
+            center.LocalServices.Select(service => ToDeviceService(service, string.Empty, string.Empty)).ToArray(),
+            center.RemoteServices.Select(service => ToDeviceService(service.Service, service.DeviceId, service.SessionId, service.TargetEndpoint)).ToArray(),
             center.Peers.Select(peer => new McpDevicePeer(peer.DeviceId, peer.IsOwner, peer.State, peer.Path, peer.SentBytes, peer.ReceivedBytes)).ToArray(),
             center.Mappings.Select(mapping => new McpDeviceMapping(mapping.ServiceName, mapping.LocalPort, mapping.Error.Length == 0 ? "运行中" : mapping.Error,
                 mapping.SentBytes, mapping.ReceivedBytes, mapping.Error)).ToArray());
     });
 
+    public Task<McpDeviceActionResult> StartDeviceAsync(CancellationToken cancellationToken = default)
+    {
+        RequireDeviceControl();
+        return OnUiAsync(async () =>
+        {
+            var center = _model.Connections;
+            await center.StartAsync();
+            if (!center.IsOnline)
+                throw new McpException("DEVICE_START_FAILED: " + (center.Error.Length == 0 ? "The connection center did not come online." : center.Error));
+            return ToDeviceActionResult("start", center);
+        });
+    }
+
+    public Task<McpDeviceActionResult> StopDeviceAsync(CancellationToken cancellationToken = default)
+    {
+        RequireDeviceControl();
+        return OnUiAsync(async () =>
+        {
+            var center = _model.Connections;
+            await center.StopAsync();
+            if (center.IsOnline)
+                throw new McpException("DEVICE_STOP_FAILED: " + (center.Error.Length == 0 ? "The connection center is still online." : center.Error));
+            return ToDeviceActionResult("stop", center);
+        });
+    }
+
+    public Task<McpDeviceActionResult> ApproveDeviceAsync(string sessionId, bool allow,
+        CancellationToken cancellationToken = default)
+    {
+        RequireDeviceControl();
+        if (string.IsNullOrWhiteSpace(sessionId)) throw new ArgumentException("session_id is required.");
+        return OnUiAsync(async () =>
+        {
+            var center = _model.Connections;
+            var approval = center.Approvals.FirstOrDefault(item =>
+                string.Equals(item.SessionId, sessionId.Trim(), StringComparison.OrdinalIgnoreCase))
+                ?? throw new McpException("DEVICE_APPROVAL_NOT_FOUND: The pending approval no longer exists.");
+            await center.ApproveAsync(approval, allow);
+            if (center.Approvals.Any(item => string.Equals(item.SessionId, approval.SessionId, StringComparison.OrdinalIgnoreCase)))
+                throw new McpException("DEVICE_APPROVAL_FAILED: " + (center.Error.Length == 0 ? "The approval is still pending." : center.Error));
+            return ToDeviceActionResult(allow ? "approve" : "reject", center);
+        });
+    }
+
+    public Task<McpDeviceActionResult> DisconnectDevicePeerAsync(string sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        RequireDeviceControl();
+        if (string.IsNullOrWhiteSpace(sessionId)) throw new ArgumentException("session_id is required.");
+        return OnUiAsync(async () =>
+        {
+            var center = _model.Connections;
+            var peer = center.Peers.FirstOrDefault(item =>
+                string.Equals(item.SessionId, sessionId.Trim(), StringComparison.OrdinalIgnoreCase))
+                ?? throw new McpException("DEVICE_PEER_NOT_FOUND: The connected peer no longer exists.");
+            await center.DisconnectAsync(peer);
+            if (center.Peers.Any(item => string.Equals(item.SessionId, peer.SessionId, StringComparison.OrdinalIgnoreCase)))
+                throw new McpException("DEVICE_DISCONNECT_FAILED: " + (center.Error.Length == 0 ? "The peer is still connected." : center.Error));
+            return ToDeviceActionResult("disconnect", center);
+        });
+    }
+
+    public Task<McpDeviceService> SaveDeviceServiceAsync(string? serviceId, string name, string kind,
+        string targetHost, int targetPort, string portName, bool enabled, CancellationToken cancellationToken = default)
+    {
+        RequireHighRisk();
+        RequireDeviceControl();
+        var parsedKind = ParseSharedServiceKind(kind);
+        var service = new SharedDeviceService
+        {
+            Id = string.IsNullOrWhiteSpace(serviceId) ? Guid.NewGuid().ToString("N") : serviceId.Trim(),
+            Name = name?.Trim() ?? string.Empty,
+            Kind = parsedKind,
+            TargetHost = targetHost?.Trim() ?? string.Empty,
+            TargetPort = targetPort,
+            PortName = portName?.Trim().ToUpperInvariant() ?? string.Empty,
+            Enabled = enabled
+        };
+        service.Validate();
+        return OnUiAsync(() =>
+        {
+            _model.Connections.SaveService(service);
+            return ToDeviceService(service, string.Empty, string.Empty);
+        });
+    }
+
+    public Task<McpDeviceService> DeleteDeviceServiceAsync(string serviceId, CancellationToken cancellationToken = default)
+    {
+        RequireHighRisk();
+        RequireDeviceControl();
+        if (string.IsNullOrWhiteSpace(serviceId)) throw new ArgumentException("service_id is required.");
+        return OnUiAsync(() =>
+        {
+            var center = _model.Connections;
+            var service = center.LocalServices.FirstOrDefault(item =>
+                string.Equals(item.Id, serviceId.Trim(), StringComparison.OrdinalIgnoreCase))
+                ?? throw new McpException("DEVICE_SERVICE_NOT_FOUND: The local shared service no longer exists.");
+            center.RemoveService(service);
+            if (center.LocalServices.Any(item => string.Equals(item.Id, service.Id, StringComparison.OrdinalIgnoreCase)))
+                throw new McpException("DEVICE_SERVICE_DELETE_FAILED: The shared service is still present.");
+            return ToDeviceService(service, string.Empty, string.Empty);
+        });
+    }
+
+    public Task<IReadOnlyList<McpVirtualSerialPair>> ListVirtualSerialPairsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        RequireHighRisk();
+        RequireDeviceControl();
+        return Task.Run<IReadOnlyList<McpVirtualSerialPair>>(() => Com0ComEndpoint.ScanPairs()
+            .Select(pair => new McpVirtualSerialPair(pair.PublicPort, pair.BridgePort, pair.PhysicalBridgePort,
+                pair.Problem.Length == 0, pair.Problem))
+            .ToArray(), cancellationToken);
+    }
     public Task<IReadOnlyList<McpTerminalProfile>> ListTerminalProfilesAsync(CancellationToken cancellationToken = default) => OnUiAsync<IReadOnlyList<McpTerminalProfile>>(() =>
     {
         var profiles = new List<McpTerminalProfile>
@@ -494,16 +836,32 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     public Task<IReadOnlyList<McpMappingRuleInfo>> ListMappingsAsync(CancellationToken cancellationToken = default)
     {
         RequireHighRisk();
+        RequireDeviceControl();
         return OnUiAsync<IReadOnlyList<McpMappingRuleInfo>>(() => _model.Connections.MappingRules.Select(ToMappingInfo).ToArray());
     }
 
-    public async Task<McpMappingRuleInfo> SetMappingAsync(string deviceId, string serviceId, string kind, int localPort,
-        bool enabled, CancellationToken cancellationToken = default)
+    public async Task<McpMappingRuleInfo> SetMappingAsync(string deviceId, string serviceId, string kind,
+        int localPort, string virtualPort, string bridgePort, bool enabled,
+        CancellationToken cancellationToken = default)
     {
         RequireHighRisk();
+        RequireDeviceControl();
         var expectedKind = ParseSharedServiceKind(kind);
-        if (expectedKind == SharedServiceKind.Serial) throw new McpException("MAPPING_KIND_UNSUPPORTED: This MCP tool currently supports TCP and UDP mappings only.");
-        if (localPort is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(localPort));
+        if (expectedKind == SharedServiceKind.Serial)
+        {
+            virtualPort = virtualPort?.Trim().ToUpperInvariant() ?? string.Empty;
+            bridgePort = bridgePort?.Trim() ?? string.Empty;
+            if (localPort != 0) throw new ArgumentException("local_port must be 0 for a serial mapping.");
+            if (!Com0ComEndpoint.IsComName(virtualPort) || bridgePort is not { Length: > 0 and <= 32 }
+                || !bridgePort.All(char.IsAsciiLetterOrDigit)
+                || string.Equals(virtualPort, bridgePort, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("serial mappings require a valid virtual_port and bridge_port from device_virtual_serial_pairs.");
+        }
+        else
+        {
+            if (localPort is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(localPort));
+        }
+
         return await OnUiAsync(async () =>
         {
             var center = _model.Connections;
@@ -513,9 +871,16 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
                 ?? throw new McpException("MAPPING_SERVICE_NOT_FOUND: The remote service is offline or its IDs do not match.");
             if (service.Service.Kind != expectedKind)
                 throw new McpException("MAPPING_KIND_MISMATCH: kind does not match the published remote service.");
-            var existing = center.MappingRules.FirstOrDefault(rule =>
-                rule.Rule.DeviceId == service.DeviceId && rule.Rule.ServiceId == service.Service.Id
-                && rule.Rule.Kind == expectedKind && rule.Rule.LocalPort == localPort);
+
+            var existing = expectedKind == SharedServiceKind.Serial
+                ? center.MappingRules.FirstOrDefault(rule => rule.Rule.DeviceId == service.DeviceId
+                    && rule.Rule.ServiceId == service.Service.Id && rule.Rule.Kind == expectedKind
+                    && string.Equals(rule.Rule.VirtualPort, virtualPort, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(rule.Rule.BridgePort, bridgePort, StringComparison.OrdinalIgnoreCase))
+                : center.MappingRules.FirstOrDefault(rule => rule.Rule.DeviceId == service.DeviceId
+                    && rule.Rule.ServiceId == service.Service.Id && rule.Rule.Kind == expectedKind
+                    && rule.Rule.LocalPort == localPort);
+
             if (!enabled)
             {
                 if (existing is null) throw new McpException("MAPPING_NOT_FOUND: No matching saved mapping rule exists.");
@@ -524,20 +889,31 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
                     throw new McpException("MAPPING_DISABLE_FAILED: " + (center.Error.Length == 0 ? "The mapping is still active." : center.Error));
                 return ToMappingInfo(existing);
             }
+
             if (existing?.MappingId is not null) return ToMappingInfo(existing);
-            var mapped = await center.MapAsync(service, localPort);
-            if (!mapped) throw new McpException("MAPPING_FAILED: " + (center.Error.Length == 0 ? "The mapping could not be enabled." : center.Error));
-            var rule = center.MappingRules.FirstOrDefault(item =>
-                item.Rule.DeviceId == service.DeviceId && item.Rule.ServiceId == service.Service.Id
-                && item.Rule.Kind == expectedKind && item.Rule.LocalPort == localPort)
-                ?? throw new McpException("MAPPING_FAILED: The mapping rule was not returned by the connection center.");
-            return ToMappingInfo(rule);
+            var mapped = expectedKind == SharedServiceKind.Serial
+                ? await center.MapVirtualSerialAsync(service, new VirtualSerialPair(virtualPort, bridgePort, string.Empty, string.Empty))
+                : await center.MapAsync(service, localPort);
+            if (!mapped)
+                throw new McpException("MAPPING_FAILED: " + (center.Error.Length == 0 ? "The mapping could not be enabled." : center.Error));
+
+            var rule = expectedKind == SharedServiceKind.Serial
+                ? center.MappingRules.FirstOrDefault(item => item.Rule.DeviceId == service.DeviceId
+                    && item.Rule.ServiceId == service.Service.Id && item.Rule.Kind == expectedKind
+                    && string.Equals(item.Rule.VirtualPort, virtualPort, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(item.Rule.BridgePort, bridgePort, StringComparison.OrdinalIgnoreCase))
+                : center.MappingRules.FirstOrDefault(item => item.Rule.DeviceId == service.DeviceId
+                    && item.Rule.ServiceId == service.Service.Id && item.Rule.Kind == expectedKind
+                    && item.Rule.LocalPort == localPort);
+            return rule is not null
+                ? ToMappingInfo(rule)
+                : throw new McpException("MAPPING_FAILED: The mapping rule was not returned by the connection center.");
         });
     }
-
     public async Task DeleteMappingAsync(string ruleId, CancellationToken cancellationToken = default)
     {
         RequireHighRisk();
+        RequireDeviceControl();
         if (string.IsNullOrWhiteSpace(ruleId)) throw new ArgumentException("rule_id is required.");
         await OnUiTaskAsync(async () =>
         {
@@ -727,6 +1103,52 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         }
         await handle.StopAsync();
     }
+    public Task<IReadOnlyList<McpNetworkRange>> ListNetworkRangesAsync(CancellationToken cancellationToken = default) =>
+        Task.Run<IReadOnlyList<McpNetworkRange>>(() => LocalNetworkDiscoveryService.GetRanges().Select(range =>
+            new McpNetworkRange(range.Name, range.LocalAddress, range.Network, range.FirstHost, range.LastHost,
+                range.PrefixLength, range.AddressCount)).ToArray(), cancellationToken);
+
+    public async Task<McpNetworkDiscoveryResult> DiscoverNetworkAsync(string localAddress, int concurrency,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowNetworkDiscovery) throw new InvalidOperationException("Network discovery is disabled in MCP settings.");
+        var result = await LocalNetworkDiscoveryService.DiscoverAsync(localAddress, concurrency, null, cancellationToken);
+        return new McpNetworkDiscoveryResult(result.LocalAddress, result.Range, result.Scanned, result.Online,
+            result.Devices.Select(device => new McpDiscoveredDevice(device.Status, device.Address, device.HostName,
+                device.MacAddress, device.LatencyMilliseconds)).ToArray());
+    }
+
+    public async Task<McpNatResult> DetectNatAsync(IReadOnlyList<string> servers, CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowNetworkDiscovery) throw new InvalidOperationException("NAT detection is disabled in MCP settings.");
+        var selected = servers is { Count: > 0 } ? servers : NatDetector.DefaultServers;
+        if (selected.Count > 16) throw new ArgumentException("servers is limited to 16 entries.");
+        var report = await new NatDetector().DetectAsync(selected, null, cancellationToken);
+        return new McpNatResult(report.Label, report.Evidence, report.Exits.Select(exit => new McpNatExit(
+            exit.PublicIp, exit.Kind.ToString().ToLowerInvariant(), exit.Label, exit.Evidence,
+            exit.Nodes, exit.Ports, exit.LocalEndpoint)).ToArray());
+    }
+
+    public async Task<IReadOnlyList<McpUpnpDevice>> DiscoverUpnpAsync(string searchTarget, int durationMs,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowNetworkDiscovery) throw new InvalidOperationException("UPnP discovery is disabled in MCP settings.");
+        var devices = await UpnpDiscoveryService.DiscoverAsync(searchTarget, durationMs, cancellationToken);
+        return devices.Select(device => new McpUpnpDevice(device.Type, device.Location, device.Server, device.Endpoint)).ToArray();
+    }
+
+    public async Task<McpLocalSystemInfo> GetLocalSystemInfoAsync(CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowSystemInfo) throw new InvalidOperationException("Local system information is disabled in MCP settings.");
+        var info = await LocalSystemInfoService.CaptureAsync(cancellationToken);
+        return new McpLocalSystemInfo(info.MachineName, info.CpuName, info.LogicalProcessorCount, info.CpuUsagePercent,
+            info.TotalMemoryBytes, info.AvailableMemoryBytes, info.OperatingSystem, info.Architecture,
+            info.DotNetVersion, info.UptimeMilliseconds, info.SerialPorts,
+            info.Adapters.Select(adapter => new McpLocalAdapter(adapter.Name, adapter.Description, adapter.Status,
+                adapter.MacAddress, adapter.Addresses, adapter.Gateways, adapter.DnsServers)).ToArray(),
+            info.Disks.Select(disk => new McpLocalDisk(disk.Name, disk.DriveType, disk.Format,
+                disk.TotalBytes, disk.AvailableBytes, disk.VolumeLabel)).ToArray());
+    }
     public async Task<McpProbeResult> ProbePingAsync(string host, int? tcpPort, string addressFamily, string? localAddress, int packetSize, CancellationToken cancellationToken = default)
     {
         if (!_settings.AllowActiveProbes) throw new InvalidOperationException("Active network probes are disabled in MCP settings.");
@@ -896,6 +1318,216 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         host, port, udp ? "udp" : "tcp", result.LocalBytes, result.PeerBytes, result.LocalSeconds,
         result.PeerSeconds, result.LocalBitsPerSecond, result.PeerBitsPerSecond, result.LocalSender,
         ToIperf3Udp(result.LocalUdp), ToIperf3Udp(result.PeerUdp));
+    private void RequireS3()
+    {
+        if (!_settings.AllowS3)
+            throw new McpException("S3_DISABLED: Enable S3 object storage in EmbedDesk MCP settings before using this tool.");
+    }
+
+    private async Task<S3ConnectionContext> GetS3ContextAsync(string profileName, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(profileName)) throw new ArgumentException("profile_name is required.");
+        var profile = await OnUiAsync(() =>
+        {
+            var remote = _model.RemoteDebug ?? throw new McpException("S3_PROFILE_NOT_FOUND: The remote workspace is unavailable.");
+            var matches = remote.Profiles.Where(item => item.Protocol == RemoteProtocol.S3
+                && string.Equals(item.Name, profileName.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (matches.Length == 0) throw new McpException("S3_PROFILE_NOT_FOUND: No saved S3 profile matches profile_name.");
+            if (matches.Length > 1) throw new McpException("S3_PROFILE_AMBIGUOUS: Multiple saved S3 profiles use this name.");
+            var selected = matches[0];
+            return new S3ProfileSnapshot(selected.Name, selected.Host, selected.S3Region, selected.S3AccessKeyId,
+                selected.S3SecretAccessKey, selected.S3CredentialTarget);
+        });
+        cancellationToken.ThrowIfCancellationRequested();
+        StoredS3Credential? credential;
+        try
+        {
+            credential = !string.IsNullOrEmpty(profile.SecretAccessKey)
+                ? new StoredS3Credential(profile.AccessKeyId, profile.SecretAccessKey)
+                : string.IsNullOrWhiteSpace(profile.CredentialTarget) ? null : S3CredentialStore.Read(profile.CredentialTarget);
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            throw new McpException("S3_CREDENTIAL_READ_FAILED: " + ex.Message);
+        }
+        if (credential is null || string.IsNullOrWhiteSpace(credential.AccessKeyId) || string.IsNullOrEmpty(credential.SecretAccessKey))
+            throw new McpException("S3_CREDENTIAL_NOT_FOUND: Configure S3 credentials in the saved profile before using MCP.");
+        return new S3ConnectionContext(profile.Name, profile.Endpoint, profile.Region,
+            new S3Credentials(credential.AccessKeyId, credential.SecretAccessKey));
+    }
+
+    private static S3ObjectStorageClient CreateS3Client(S3ConnectionContext context) =>
+        new(context.Endpoint, context.Region, context.Credentials);
+
+    private McpS3TaskInfo StartS3Task(string operation, S3ConnectionContext context, string bucket, string key,
+        string localPath, string? requestId,
+        Func<S3ObjectStorageClient, IProgress<S3TransferProgress>, CancellationToken, Task> action)
+    {
+        lock (_s3StartSync)
+        {
+            var requestKey = string.IsNullOrWhiteSpace(requestId) ? null : operation + "\0" + requestId.Trim();
+            if (requestKey is not null && _s3TaskRequests.TryGetValue(requestKey, out var existingId)
+                && _s3Tasks.TryGetValue(existingId, out var existing))
+                return SnapshotS3Task(existing) with { Replayed = true };
+
+            var task = new S3TransferEntry("s3-task-" + Guid.NewGuid().ToString("N"), operation,
+                context.ProfileName, bucket, key, localPath);
+            _s3Tasks[task.TaskId] = task;
+            _s3TaskOrder.Enqueue(task.TaskId);
+            if (requestKey is not null) _s3TaskRequests[requestKey] = task.TaskId;
+            var client = CreateS3Client(context);
+            task.Work = Task.Run(() => RunS3TaskAsync(task, client, action));
+            PruneS3Tasks();
+            return SnapshotS3Task(task);
+        }
+    }
+
+    private static async Task RunS3TaskAsync(S3TransferEntry task, S3ObjectStorageClient client,
+        Func<S3ObjectStorageClient, IProgress<S3TransferProgress>, CancellationToken, Task> action)
+    {
+        lock (task.Sync)
+        {
+            task.State = "running";
+            task.UpdatedAt = DateTimeOffset.UtcNow;
+        }
+        var progress = new S3ProgressReporter(value =>
+        {
+            lock (task.Sync)
+            {
+                task.BytesTransferred = Math.Max(0, value.BytesTransferred);
+                task.TotalBytes = Math.Max(0, value.TotalBytes);
+                task.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+        });
+        try
+        {
+            await action(client, progress, task.Cancellation.Token);
+            lock (task.Sync)
+            {
+                if (task.TotalBytes <= 0 && task.BytesTransferred > 0) task.TotalBytes = task.BytesTransferred;
+                task.State = "completed";
+                task.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+        }
+        catch (OperationCanceledException) when (task.Cancellation.IsCancellationRequested)
+        {
+            lock (task.Sync) { task.State = "canceled"; task.UpdatedAt = DateTimeOffset.UtcNow; }
+        }
+        catch (Exception ex)
+        {
+            lock (task.Sync) { task.State = "failed"; task.Error = ex.Message; task.UpdatedAt = DateTimeOffset.UtcNow; }
+        }
+        finally
+        {
+            client.Dispose();
+        }
+    }
+
+    private static McpS3TaskInfo SnapshotS3Task(S3TransferEntry task)
+    {
+        lock (task.Sync)
+        {
+            var percent = task.TotalBytes > 0
+                ? (int)Math.Clamp(task.BytesTransferred * 100d / task.TotalBytes, 0, 100)
+                : 0;
+            return new McpS3TaskInfo(task.TaskId, task.Operation, task.State, task.ProfileName, task.Bucket,
+                task.Key, task.LocalPath, task.BytesTransferred, task.TotalBytes, percent, task.Error,
+                task.StartedAt, task.UpdatedAt, false);
+        }
+    }
+
+    private void PruneS3Tasks()
+    {
+        if (_s3Tasks.Count <= 256) return;
+        var remove = _s3Tasks.Values.Where(task =>
+        {
+            lock (task.Sync) return task.State is "completed" or "canceled" or "failed";
+        }).OrderBy(task => task.StartedAt).Take(_s3Tasks.Count - 256).ToArray();
+        foreach (var task in remove)
+        {
+            _s3Tasks.TryRemove(task.TaskId, out _);
+            foreach (var request in _s3TaskRequests.Where(pair => pair.Value == task.TaskId).ToArray())
+                _s3TaskRequests.TryRemove(request.Key, out _);
+            task.Cancellation.Dispose();
+        }
+        while (_s3TaskOrder.TryDequeue(out var id) && !_s3Tasks.ContainsKey(id)) { }
+    }
+
+    private static string RequireS3Text(string value, string name, int maximumLength)
+    {
+        var normalized = (value ?? string.Empty).Trim();
+        if (normalized.Length is 0 || normalized.Length > maximumLength || normalized.Any(char.IsControl))
+            throw new ArgumentException($"{name} is required and must be at most {maximumLength} characters without control characters.");
+        return normalized;
+    }
+
+    private static string NormalizeS3Key(string key)
+    {
+        var normalized = (key ?? string.Empty).Trim();
+        if (normalized.Length is 0 or > 1024 || normalized.Any(char.IsControl))
+            throw new ArgumentException("key is required and must be at most 1024 characters without control characters.");
+        return normalized;
+    }
+
+    private static string NormalizeLocalTaskPath(string path, bool forUpload)
+    {
+        if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("local_path is required.");
+        var full = Path.GetFullPath(path.Trim());
+        if (full.Any(char.IsControl)) throw new ArgumentException("local_path contains control characters.");
+        if (forUpload)
+        {
+            if (!File.Exists(full)) throw new McpException("S3_LOCAL_FILE_NOT_FOUND: The upload source does not exist.");
+        }
+        else
+        {
+            if (Directory.Exists(full)) throw new McpException("S3_LOCAL_PATH_CONFLICT: local_path identifies a directory.");
+            var parent = Path.GetDirectoryName(full);
+            if (string.IsNullOrWhiteSpace(parent)) throw new ArgumentException("local_path must include a file name.");
+            Directory.CreateDirectory(parent);
+        }
+        return full;
+    }
+
+    private sealed record S3ProfileSnapshot(string Name, string Endpoint, string Region, string AccessKeyId,
+        string SecretAccessKey, string CredentialTarget);
+    private sealed record S3ConnectionContext(string ProfileName, string Endpoint, string Region, S3Credentials Credentials);
+
+    private sealed class S3TransferEntry(string taskId, string operation, string profileName, string bucket,
+        string key, string localPath)
+    {
+        internal object Sync { get; } = new();
+        internal string TaskId { get; } = taskId;
+        internal string Operation { get; } = operation;
+        internal string ProfileName { get; } = profileName;
+        internal string Bucket { get; } = bucket;
+        internal string Key { get; } = key;
+        internal string LocalPath { get; } = localPath;
+        internal string State { get; set; } = "queued";
+        internal string Error { get; set; } = string.Empty;
+        internal long BytesTransferred { get; set; }
+        internal long TotalBytes { get; set; }
+        internal DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
+        internal DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+        internal CancellationTokenSource Cancellation { get; } = new();
+        internal Task Work { get; set; } = Task.CompletedTask;
+    }
+
+    private sealed class S3ProgressReporter(Action<S3TransferProgress> report) : IProgress<S3TransferProgress>
+    {
+        public void Report(S3TransferProgress value) => report(value);
+    }
+    private void RequireDeviceControl()
+    {
+        if (!_settings.AllowDeviceControl)
+            throw new McpException("DEVICE_CONTROL_DISABLED: Enable connection-center control in EmbedDesk MCP settings before using this tool.");
+    }
+
+    private static McpDeviceActionResult ToDeviceActionResult(string action, ConnectionCenterViewModel center) =>
+        new(action, center.IsOnline, center.Status, center.Peers.Count, center.Approvals.Count);
+
+    private static McpDeviceService ToDeviceService(SharedDeviceService service, string deviceId, string sessionId,
+        string? endpoint = null) =>
+        new(service.Id, service.Name, service.ProtocolLabel, endpoint ?? service.Endpoint, service.Enabled, deviceId, sessionId);
     private void RequireHighRisk()
     {
         if (!_settings.AllowHighRiskOperations)
@@ -978,6 +1610,7 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         McpRemotePathResult result => (T)(object)(result with { Replayed = true }),
         McpMediaWriteResult result => (T)(object)(result with { Replayed = true }),
         McpMediaFormatResult result => (T)(object)(result with { Replayed = true }),
+        McpS3DeleteResult result => (T)(object)(result with { Replayed = true }),
         _ => value
     };
     private async Task<McpRemoteFileWriteResult> WriteRemoteFileOnceAsync(string sessionId, string? requestId,
@@ -1195,6 +1828,10 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     {
         if (_disposed) return;
         _disposed = true;
+        var s3Tasks = _s3Tasks.Values.ToArray();
+        foreach (var task in s3Tasks) task.Cancellation.Cancel();
+        await Task.WhenAll(s3Tasks.Select(task => task.Work));
+        foreach (var task in s3Tasks) task.Cancellation.Dispose();
         var servers = _iperfServers.Values.ToArray();
         _iperfServers.Clear();
         await Task.WhenAll(servers.Select(handle => handle.StopAsync()));

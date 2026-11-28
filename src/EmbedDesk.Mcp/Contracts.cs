@@ -7,6 +7,7 @@ public sealed class McpServerSettings
     public int Port { get; set; } = 38471;
     public bool AllowSerialWrites { get; set; }
     public bool AllowTransportWrites { get; set; }
+    public bool AllowDeviceControl { get; set; }
     public bool AllowTerminalWrites { get; set; }
     public bool AllowRemoteExec { get; set; }
     public bool AllowActiveProbes { get; set; }
@@ -16,6 +17,10 @@ public sealed class McpServerSettings
     public bool AllowDesktopScreenshots { get; set; }
     public bool AllowDesktopInput { get; set; }
     public bool AllowIperf3 { get; set; }
+    public bool AllowNetworkDiscovery { get; set; }
+    public bool AllowSystemInfo { get; set; }
+    public bool AllowS3 { get; set; }
+    public bool AllowDownloads { get; set; }
 
     public McpServerSettings Clone() => new()
     {
@@ -23,6 +28,7 @@ public sealed class McpServerSettings
         Port = Port,
         AllowSerialWrites = AllowSerialWrites,
         AllowTransportWrites = AllowTransportWrites,
+        AllowDeviceControl = AllowDeviceControl,
         AllowTerminalWrites = AllowTerminalWrites,
         AllowRemoteExec = AllowRemoteExec,
         AllowActiveProbes = AllowActiveProbes,
@@ -31,7 +37,11 @@ public sealed class McpServerSettings
         AllowHighRiskOperations = AllowHighRiskOperations,
         AllowDesktopScreenshots = AllowDesktopScreenshots,
         AllowDesktopInput = AllowDesktopInput,
-        AllowIperf3 = AllowIperf3
+        AllowIperf3 = AllowIperf3,
+        AllowNetworkDiscovery = AllowNetworkDiscovery,
+        AllowSystemInfo = AllowSystemInfo,
+        AllowS3 = AllowS3,
+        AllowDownloads = AllowDownloads
     };
 
     public void Normalize()
@@ -53,6 +63,7 @@ public sealed record McpCapabilitySummary(
     bool SerialWrites,
     bool Transport,
     bool TransportWrites,
+    bool DeviceControl,
     bool Terminal,
     bool TerminalWrites,
     bool RemoteExec,
@@ -62,7 +73,11 @@ public sealed record McpCapabilitySummary(
     bool HighRiskOperations,
     bool DesktopScreenshots,
     bool DesktopInput,
-    bool Iperf3);
+    bool Iperf3,
+    bool NetworkDiscovery,
+    bool SystemInfo,
+    bool S3,
+    bool Downloads);
 
 public sealed record McpSessionInfo(
     string SessionId,
@@ -223,6 +238,27 @@ public sealed record McpDeviceStatus(
     IReadOnlyList<McpDevicePeer> Peers,
     IReadOnlyList<McpDeviceMapping> Mappings);
 
+public sealed record McpDeviceActionResult(
+    string Action,
+    bool Online,
+    string State,
+    int PeerCount,
+    int PendingApprovalCount);
+
+public sealed record McpVirtualSerialPair(string PublicPort, string BridgePort, string PhysicalBridgePort, bool Usable, string Problem);
+public sealed record McpS3Profile(string Name, string Endpoint, string Region, string DefaultBucket);
+public sealed record McpS3Bucket(string Name, DateTime? Created);
+public sealed record McpS3Entry(string Name, string Key, bool IsDirectory, long Size, DateTime? Modified);
+public sealed record McpS3ObjectPage(string ProfileName, string Bucket, string Prefix, string? NextToken, IReadOnlyList<McpS3Entry> Entries);
+public sealed record McpS3TaskInfo(string TaskId, string Operation, string State, string ProfileName, string Bucket,
+    string Key, string LocalPath, long BytesTransferred, long TotalBytes, int Percent, string Error,
+    DateTimeOffset StartedAt, DateTimeOffset UpdatedAt, bool Replayed);
+public sealed record McpS3DeleteResult(string ProfileName, string Bucket, string Key, string? RequestId, bool Replayed);
+public sealed record McpDownloadTask(string TaskId, string Name, string Destination, long Downloaded,
+    long TotalBytes, double BytesPerSecond, string Status, string Mode, string Detail);
+public sealed record McpDownloadAddResult(IReadOnlyList<McpDownloadTask> Tasks, string? RequestId, bool Replayed);
+public sealed record McpDownloadClearResult(int Removed, int Remaining);
+
 public sealed record McpSerialOwner(int ProcessId, string ProcessName, int HandleCount);
 
 public sealed record McpSerialForceOpenResult(
@@ -335,3 +371,70 @@ public sealed record McpIperf3ServerStatus(
     double? ProgressBitsPerSecond,
     bool? ProgressSender,
     McpIperf3Result? LastResult);
+public sealed record McpNetworkRange(
+    string Name,
+    string LocalAddress,
+    string Network,
+    string FirstHost,
+    string LastHost,
+    int PrefixLength,
+    long AddressCount);
+
+public sealed record McpDiscoveredDevice(
+    string Status,
+    string Address,
+    string HostName,
+    string MacAddress,
+    int? LatencyMilliseconds);
+
+public sealed record McpNetworkDiscoveryResult(
+    string LocalAddress,
+    string Range,
+    int Scanned,
+    int Online,
+    IReadOnlyList<McpDiscoveredDevice> Devices);
+
+public sealed record McpNatObservation(string Server, string MappedEndpoint, string Latency, string Detail);
+public sealed record McpNatExit(
+    string PublicIp,
+    string Kind,
+    string Label,
+    string Evidence,
+    IReadOnlyList<string> Nodes,
+    IReadOnlyList<int> Ports,
+    string LocalEndpoint);
+public sealed record McpNatResult(string Label, string Evidence, IReadOnlyList<McpNatExit> Exits);
+
+public sealed record McpUpnpDevice(string Type, string Location, string Server, string Endpoint);
+
+public sealed record McpLocalAdapter(
+    string Name,
+    string Description,
+    string Status,
+    string MacAddress,
+    IReadOnlyList<string> Addresses,
+    IReadOnlyList<string> Gateways,
+    IReadOnlyList<string> DnsServers);
+
+public sealed record McpLocalDisk(
+    string Name,
+    string DriveType,
+    string Format,
+    long TotalBytes,
+    long AvailableBytes,
+    string VolumeLabel);
+
+public sealed record McpLocalSystemInfo(
+    string MachineName,
+    string CpuName,
+    int LogicalProcessorCount,
+    double? CpuUsagePercent,
+    long? TotalMemoryBytes,
+    long? AvailableMemoryBytes,
+    string OperatingSystem,
+    string Architecture,
+    string DotNetVersion,
+    long UptimeMilliseconds,
+    IReadOnlyList<string> SerialPorts,
+    IReadOnlyList<McpLocalAdapter> Adapters,
+    IReadOnlyList<McpLocalDisk> Disks);

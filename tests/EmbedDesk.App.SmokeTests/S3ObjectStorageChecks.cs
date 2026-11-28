@@ -49,7 +49,7 @@ internal static class S3ObjectStorageChecks
         }
     }
 
-    private sealed class S3ObjectFixture : IAsyncDisposable
+    internal sealed class S3ObjectFixture : IAsyncDisposable
     {
         private const string Namespace = "http://s3.amazonaws.com/doc/2006-03-01/";
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);

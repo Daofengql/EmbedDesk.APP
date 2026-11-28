@@ -62,7 +62,7 @@ public sealed class S3ObjectStorageClient : IDisposable
         return new S3ObjectPage(entries, response.IsTruncated == true ? response.NextContinuationToken : null);
     }
 
-    public async Task UploadAsync(string bucket, string key, string localPath, IProgress<S3TransferProgress>? progress, CancellationToken cancellationToken)
+    public async Task UploadAsync(string bucket, string key, string localPath, IProgress<S3TransferProgress>? progress, CancellationToken cancellationToken, bool overwrite = false)
     {
         ThrowIfDisposed();
         var total = new FileInfo(localPath).Length;
@@ -79,7 +79,7 @@ public sealed class S3ObjectStorageClient : IDisposable
         progress?.Report(new S3TransferProgress(total, total, "上传"));
     }
 
-    public async Task DownloadAsync(string bucket, string key, string localPath, IProgress<S3TransferProgress>? progress, CancellationToken cancellationToken)
+    public async Task DownloadAsync(string bucket, string key, string localPath, IProgress<S3TransferProgress>? progress, CancellationToken cancellationToken, bool overwrite = false)
     {
         ThrowIfDisposed();
         var temporaryPath = localPath + ".embeddesk-part";
@@ -101,7 +101,7 @@ public sealed class S3ObjectStorageClient : IDisposable
         await output.FlushAsync(cancellationToken).ConfigureAwait(false);
         progress?.Report(new S3TransferProgress(transferred, total, "下载"));
         output.Close();
-        File.Move(temporaryPath, localPath, overwrite: true);
+        File.Move(temporaryPath, localPath, overwrite);
         }
         catch
         {
@@ -110,6 +110,19 @@ public sealed class S3ObjectStorageClient : IDisposable
         }
     }
 
+    public async Task<bool> ObjectExistsAsync(string bucket, string key, CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        try
+        {
+            _ = await _client.GetObjectMetadataAsync(new GetObjectMetadataRequest { BucketName = bucket, Key = key }, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return false;
+        }
+    }
     public async Task DeleteAsync(string bucket, string key, CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();

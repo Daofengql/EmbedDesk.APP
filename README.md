@@ -17,7 +17,7 @@
 | 远程调试 | [本地 Shell、SSH / Telnet、RDP / VNC、SFTP 文件与 S3 对象浏览](docs/guide/remote.md) |
 | 网络工具 | [DNS / DoH、CIDR、TLS、Hosts、Ping / 路由、端口扫描、NAT / UPnP 与 iperf3](docs/guide/network-tools.md)，以及[下载管理器](docs/DownloadManager.md)、[局域网文件](docs/guide/lan-files.md) |
 | 嵌入式工具 | [ESP / STM32 / STC89 / CH347T、原始镜像、二进制编辑、校验 / 编解码与录制回放](docs/guide/embedded-tools.md) |
-| MCP 自动化 | [本机回环 MCP 服务、AI Agent 结构化控制串口/网络/SSH、远程文件、VNC 桌面自动化与 iperf3、独立高权限模式，以及 Codex / Claude Code / DSH / OpenCode / OMP 一键接入](docs/guide/mcp.md) |
+| MCP 自动化 | [本机回环 MCP 服务、AI Agent 结构化控制串口/网络/SSH、远程文件、VNC、iperf3、S3、下载管理器、连接中心、共享服务与网络发现、独立高权限模式，以及 Codex / Claude Code / DSH / OpenCode / OMP 一键接入](docs/guide/mcp.md) |
 
 调试助手和远程调试会在重启后恢复会话标签、名称、顺序、选中项和连接参数，全部等待手动连接。本地 Shell 标签按 Enter 启动；密码、发送内容、收发历史和文件预览不随标签保存。串口选择列表随设备事件刷新，并保留已选离线设备及参数。
 

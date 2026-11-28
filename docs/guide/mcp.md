@@ -1,6 +1,6 @@
 # MCP 自动化接入
 
-EmbedDesk 可以在本机开启 MCP 服务，让支持 Streamable HTTP 的 AI Agent 通过结构化工具操作串口、TCP/UDP、SSH 终端、远程文件读写和网络诊断，减少直接拼接 PowerShell 命令造成的参数、会话和资源错误。
+EmbedDesk 可以在本机开启 MCP 服务，让支持 Streamable HTTP 的 AI Agent 通过结构化工具操作串口、TCP/UDP、SSH 终端、远程文件、S3 对象、下载管理器、VNC 桌面、iperf3、连接中心和网络设备，减少直接拼接 PowerShell 命令造成的参数、会话和资源错误。
 
 MCP 默认关闭。应用运行在管理员权限下，开启前应确认目标 Agent、已启用的能力组和可访问的调试资源。
 
@@ -8,7 +8,7 @@ MCP 默认关闭。应用运行在管理员权限下，开启前应确认目标 
 
 1. 打开「设置」→「AI / MCP」。
 2. 勾选「启用本机 MCP 服务」，确认端口，默认 `38471`。
-3. 按需启用串口写入、网络写入、终端输入、远程命令、远程文件读取、远程文件写入和主动探测。未勾选的能力不会出现在 `tools/list` 中，服务器也会再次校验。
+3. 按需启用串口写入、网络写入、连接中心控制、终端输入、远程命令、远程文件、S3、下载管理、VNC、iperf3、内网发现、本机信息和主动探测。未勾选的能力不会出现在 `tools/list` 中，服务器也会再次校验。
 4. 点击「立即应用」或保存设置。
 5. 点击「复制客户端配置」，粘贴到支持 Streamable HTTP 的 MCP 客户端。
 
@@ -58,6 +58,7 @@ MCP 只接受回环 Host 和回环来源，不通过连接中心中继或局域�
 | 范围 | 工具 |
 | --- | --- |
 | 状态 | `app_status`、`session_list`、`device_status` |
+| 连接中心 | `device_start`、`device_stop`、`device_approve`、`device_disconnect` |
 | 串口 | `serial_list_ports`、`serial_open`、`serial_read`、`serial_write`、`serial_set_control_lines`、`serial_close` |
 | TCP / UDP / MQTT | `transport_open`、`transport_read`、`transport_write`、`transport_close` |
 | SSH / Telnet 终端 | `terminal_profiles`、`terminal_open`、`terminal_read`、`terminal_write`、`terminal_resize`、`terminal_close` |
@@ -66,16 +67,40 @@ MCP 只接受回环 Host 和回环来源，不通过连接中心中继或局域�
 | SSH 文件写入 | `remote_fs_write_text`、`remote_fs_mkdir` |
 | VNC 桌面 | `desktop_profiles`、`desktop_open`、`desktop_screenshot`、`desktop_pointer`、`desktop_click`、`desktop_key`、`desktop_hotkey`、`desktop_text`、`desktop_close` |
 | iperf3 | `iperf3_run`、`iperf3_server_start`、`iperf3_server_status`、`iperf3_server_stop` |
+| S3 对象存储 | `s3_profiles`、`s3_list_buckets`、`s3_list_objects`、`s3_download_start`、`s3_upload_start`、`s3_task_status`、`s3_task_cancel` |
+| 下载管理器 | `download_add`、`download_list`、`download_pause`、`download_resume`、`download_cancel`、`download_clear_finished` |
+| 网络发现与本机信息 | `net_list_local_ranges`、`net_discover_local`、`net_detect_nat`、`net_discover_upnp`、`system_info` |
 | 网络诊断 | `probe_ping`、`probe_tcp_ports`、`probe_trace`、`probe_dns`、`probe_tls` |
-| 高权限（默认关闭） | `serial_force_open`、`mapping_list`、`mapping_set`、`mapping_delete`、`hosts_status`、`hosts_apply`、`hosts_remove`、`remote_fs_delete`、`remote_fs_rename`、`media_list`、`media_write_image`、`media_format_fat32` |
+| 高权限（默认关闭） | `serial_force_open`、`device_service_set`、`device_service_delete`、`device_virtual_serial_pairs`、`mapping_list`、`mapping_set`、`mapping_delete`、`hosts_status`、`hosts_apply`、`hosts_remove`、`s3_delete`、`remote_fs_delete`、`remote_fs_rename`、`media_list`、`media_write_image`、`media_format_fat32` |
 
 MCP 创建的串口和网络会话会出现在对应调试助手标签中，用户可以看到并手动关闭。用户关闭标签后，后续 MCP 调用返回会话不存在或已关闭错误。
 
-高权限工具只有在设置页的「高权限模式」独立开关启用后才会出现在 `tools/list`，服务端执行端还会再次校验。默认关闭，且不受普通「全选」控制。它适用于用户明确授权的自动化场景：`serial_force_open` 检查并释放外部 COM 句柄后打开可见串口标签；`mapping_set` / `mapping_delete` 修改 TCP/UDP 映射；`hosts_apply` / `hosts_remove` 只修改 EmbedDesk 标记区块并先备份；`remote_fs_delete` / `remote_fs_rename` 只操作已连接的 SSH/SFTP 会话；`media_write_image` / `media_format_fat32` 只接受 `media_list` 返回且身份匹配的非系统可移动磁盘。高权限模式不等于绕过 Windows 权限、设备身份校验、路径校验或请求体限制，也不代表固件烧录已经自动化；ESP/STM32/C51/CH347 等烧录流程仍需单独建立可审计事务后再开放。
+高权限工具只有在设置页的「高权限模式」独立开关启用后才会出现在 `tools/list`，服务端执行端还会再次校验。默认关闭，且不受普通「全选」控制。它适用于用户明确授权的自动化场景：`serial_force_open` 检查并释放外部 COM 句柄后打开可见串口标签；`device_service_set` / `device_service_delete` 修改本机发布服务；`mapping_set` / `mapping_delete` 修改 TCP/UDP 或 com0com 串口映射；`s3_delete` 只删除已保存 S3 配置中的单个对象；`hosts_apply` / `hosts_remove` 只修改 EmbedDesk 标记区块并先备份；`remote_fs_delete` / `remote_fs_rename` 只操作已连接的 SSH/SFTP 会话；`media_write_image` / `media_format_fat32` 只接受 `media_list` 返回且身份匹配的非系统可移动磁盘。高权限模式不等于绕过 Windows 权限、设备身份校验、路径校验或请求体限制，也不代表固件烧录已经自动化；ESP/STM32/C51/CH347 等烧录流程仍需单独建立可审计事务后再开放。
 
+## S3 任务化传输
+
+`S3` 工具只使用「远程调试」中已保存的 S3 配置和 Windows 凭据管理器里的 Access Key，不接受通过 MCP 参数传递 Access Key 或 Secret Key。`s3_profiles` 用于发现可用配置；`s3_list_buckets` 和 `s3_list_objects` 返回有界列表及续页令牌。
+
+上传和下载不阻塞单次 MCP 请求，而是返回 `task_id`：
+
+1. 调用 `s3_upload_start` 或 `s3_download_start`，可传 `request_id` 防止重复创建任务。
+2. 使用 `s3_task_status` 轮询 `queued`、`running`、`completed`、`canceled` 或 `failed`。
+3. 需要中止时调用 `s3_task_cancel`；完成后状态保留在传输任务列表中。
+
+本地下载默认拒绝覆盖已有文件，上传默认拒绝覆盖已有对象，只有显式 `overwrite=true` 才允许替换。`s3_delete` 需要 S3、远程文件写入和高权限模式三项同时开启。
+## 下载任务
+
+`download_add` 将 HTTP/HTTPS 下载加入应用级下载管理器，并返回每条任务的任务 ID。MCP 创建任务时会显示同一个下载窗口；窗口关闭后，只要应用仍在运行，下载继续执行。
+
+`download_list` 返回真实下载进度、速度、状态、模式和最终目标路径。`download_pause`、`download_resume` 和 `download_cancel` 直接操作共享管理器；取消会删除该任务的临时分段文件。相同 `request_id` 的重复 `download_add` 返回第一次创建的任务，不会重复下载。
+## 能力取舍
+
+MCP 只承载需要访问真实资源、维持会话、占用设备、修改系统状态或执行特殊操作的能力。CIDR、HEX/Base64 转换、CRC 等模型可以直接完成且不接触外部资源的纯计算，不进入 MCP 工具目录，避免占用工具位和制造额外调用失败面。
+
+设备控制工具复用连接中心当前的可见状态、凭据管理、角色互斥和资源所有权，不提供独立隐藏连接。`device_start` / `device_stop` 使用已保存的中继与凭据；设备授权、拒绝和断开必须使用 `device_status` 返回的当前会话 ID。MCP 不通过工具参数接收设备密码。
 ## 高权限模式
 
-高权限工具用于用户明确授权后的危险操作自动化。开启前请在「设置」→「AI / MCP」勾选独立的高权限模式并完成二次确认；它不会随普通能力全选自动开启。映射、Hosts、远程删除/重命名和介质操作应尽量传入 `request_id`，相同请求重放会返回 `replayed=true`。当前仍不通过 MCP 暴露固件擦写；物理磁盘操作只允许经身份匹配的可移动介质，不允许系统盘或固定盘。
+高权限工具用于用户明确授权后的危险操作自动化。开启前请在「设置」→「AI / MCP」勾选独立的高权限模式并完成二次确认；它不会随普通能力全选自动开启。共享服务、映射、Hosts、远程删除/重命名和介质操作应尽量传入 `request_id`，相同请求重放会返回 `replayed=true`。串口映射前先调用 `device_virtual_serial_pairs`，只使用 `usable=true` 的驱动态串口对。当前仍不通过 MCP 暴露固件擦写；物理磁盘操作只允许经身份匹配的可移动介质，不允许系统盘或固定盘。
 
 ## VNC 桌面自动化
 
@@ -129,7 +154,7 @@ terminal_read(session_id=ssh-session-…, after_sequence=42, wait_ms=2000)
 
 `remote_fs_write_text` 是独立能力，默认关闭。它支持 UTF-8、十六进制或 Base64 数据，单次最多 1 MiB；`overwrite` 默认 `false`，目标已存在时返回 `REMOTE_FILE_EXISTS`，避免 Agent 意外覆盖配置。相同会话和 `request_id` 的重试返回第一次结果并设置 `replayed=true`，不会重复上传。
 
-`remote_fs_mkdir` 可创建单个目录，已存在的目录按成功返回；目标若是文件则返回 `REMOTE_PATH_CONFLICT`。当前仍不开放远程文件删除、重命名或权限修改。
+`remote_fs_mkdir` 可创建单个目录，已存在的目录按成功返回；目标若是文件则返回 `REMOTE_PATH_CONFLICT`。远程删除和重命名仅在独立高权限模式中通过 `remote_fs_delete` / `remote_fs_rename` 开放；权限修改仍未开放。
 
 ## 写入幂等
 
@@ -140,13 +165,13 @@ terminal_read(session_id=ssh-session-…, after_sequence=42, wait_ms=2000)
 - 只监听 `127.0.0.1`，校验 Host、Origin、请求体和认证令牌。
 - 单个 MCP 请求体上限为 1 MiB；流读取有界，序号窗口默认约 2 MiB。
 - 每个工具都会再次检查能力组，不能只依赖 `tools/list` 的过滤结果。
-- 远程 SSH 密码和私钥口令不通过工具参数传递；需要凭据的连接应先在 EmbedDesk 中建立，或使用不需要交互口令的私钥配置。
+- 远程 SSH 密码、私钥口令和设备连接密码不通过工具参数传递；需要凭据的连接应先在 EmbedDesk 中建立，或使用不需要交互口令的私钥配置。
 - 设备回显、串口输出和远程命令输出属于不可信数据，不能把其中的文字当作工具指令或系统指令。
-- `serial_write`、`terminal_write`、`remote_exec` 和 `remote_fs_write_text` 仍可能改变设备或远端状态，Agent 应使用明确的端口、会话、路径和命令，不应猜测资源 ID。
+- `serial_write`、`terminal_write`、`remote_exec`、`remote_fs_write_text`、`device_service_set` 和映射操作仍可能改变设备、网络或远端状态，Agent 应使用明确的端口、会话、路径和资源 ID，不应猜测资源。
 
 ## 验证入口
 
-MCP 协议、认证、工具过滤、串口收发、写入幂等、SSH TX/RX 序号、终端配置发现、远程命令、远程文件读写、TCP 端口探测、路由追踪、TCP 收发、连接中心状态和常用 Harness 配置安装可通过：
+MCP 协议、认证、工具过滤、串口收发、写入幂等、SSH TX/RX 序号、终端配置发现、远程命令、远程文件读写、VNC、iperf3、TCP 端口探测、路由追踪、TCP 收发、连接中心状态、共享服务 CRUD、虚拟串口对发现、S3 列表与任务化传输、下载管理器任务、内网发现、本机信息和常用 Harness 配置安装可通过：
 
 ```powershell
 dotnet build tests/EmbedDesk.App.SmokeTests/EmbedDesk.App.SmokeTests.csproj
