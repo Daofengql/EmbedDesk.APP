@@ -57,6 +57,38 @@ public sealed class McpToolCatalog
                 Add(tools, nameof(McpAutomationTools.DeviceDisconnectAsync), "device_disconnect", "Disconnect one active device peer by session id.");
             }
             Add(tools, nameof(McpAutomationTools.TerminalProfilesAsync), "terminal_profiles", "List saved SSH and Telnet profiles and the local Shell target without exposing stored credentials.", readOnly: true);
+            if (_settings.AllowAppManagement)
+            {
+                Add(tools, nameof(McpAutomationTools.AppLogsReadAsync), "app_logs_read", "Read bounded application log entries after a monotonic sequence cursor.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.AppLogsClearAsync), "app_logs_clear", "Clear the in-memory application log window.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.RemoteProfilesAsync), "remote_profiles", "List saved SSH, Telnet, RDP, VNC and S3 connection profiles without exposing credentials.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.RemoteProfileSaveAsync), "remote_profile_save", "Create or update one non-secret remote connection profile. Existing passwords and credential references are preserved.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.RemoteProfileDeleteAsync), "remote_profile_delete", "Delete one saved remote connection profile and its saved S3 credential reference.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.RemoteCredentialPromptAsync), "remote_profile_credential_prompt", "Open a local user prompt for a password, private-key passphrase or S3 credential without exposing it to MCP.");
+                Add(tools, nameof(McpAutomationTools.SshKeysAsync), "ssh_keys", "List private-key file paths registered for SSH profiles without reading key contents.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.SshKeyAddAsync), "ssh_key_add", "Register an existing local private-key file path for SSH profiles without reading its contents.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.SshKeyRemoveAsync), "ssh_key_remove", "Remove one private-key file path from the SSH key list without deleting the file.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.StcpTunnelsAsync), "stcp_tunnels", "List saved STCP service and visitor profiles without exposing shared secrets.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.StcpTunnelSaveAsync), "stcp_tunnel_save", "Create or update one STCP profile. A blank secret preserves the stored value or generates a new one for a new profile.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.StcpTunnelDeleteAsync), "stcp_tunnel_delete", "Delete one saved STCP profile and its shared secret.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.ConfigurationExportAsync), "configuration_export", "Export non-secret connection profiles and tunnel settings to an atomic JSON file.");
+                Add(tools, nameof(McpAutomationTools.ConfigurationImportAsync), "configuration_import", "Validate and merge a non-secret EmbedDesk configuration JSON file.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.HostsProfilesAsync), "hosts_profiles", "List local Hosts management profiles and draft rules.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.HostsProfileSaveAsync), "hosts_profile_save", "Create or replace one local Hosts draft profile without changing the system Hosts file.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.HostsProfileDeleteAsync), "hosts_profile_delete", "Delete one local Hosts draft profile without changing the system Hosts file.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.HostsExportAsync), "hosts_export", "Export local Hosts draft profiles without exporting the system Hosts file.");
+                Add(tools, nameof(McpAutomationTools.HostsImportAsync), "hosts_import", "Import and validate local Hosts draft profiles without changing the system Hosts file.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.HostsBackupsAsync), "hosts_backups", "List backup files created before EmbedDesk Hosts changes.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.NetworkPresetsAsync), "network_presets", "List saved TCP, UDP and MQTT connection presets.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.NetworkPresetSaveAsync), "network_preset_save", "Create or update one TCP, UDP or MQTT connection preset.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.NetworkPresetDeleteAsync), "network_preset_delete", "Delete one saved network connection preset.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.SerialBridgePresetsAsync), "serial_bridge_presets", "List saved network serial bridge client presets.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.SerialBridgePresetSaveAsync), "serial_bridge_preset_save", "Create or update one network serial bridge client preset.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.SerialBridgePresetDeleteAsync), "serial_bridge_preset_delete", "Delete one saved network serial bridge client preset.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.DebugPresetsAsync), "debug_presets", "List saved debug assistant connection presets.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.DebugPresetSaveAsync), "debug_preset_save", "Create or update one serial, TCP or UDP debug assistant preset.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.DebugPresetDeleteAsync), "debug_preset_delete", "Delete one saved debug assistant connection preset.", destructive: true, idempotent: true);
+            }
             Add(tools, nameof(McpAutomationTools.TerminalOpenAsync), "terminal_open", "Open a configured SSH or Telnet profile, or use profile_name=local for the local Shell.");
             Add(tools, nameof(McpAutomationTools.TerminalReadAsync), "terminal_read", "Read terminal RX/TX chunks after a sequence cursor. Use sequence from terminal_write to avoid reading the write echo.");
             if (_settings.AllowTerminalWrites)
@@ -104,6 +136,7 @@ public sealed class McpToolCatalog
                 Add(tools, nameof(McpAutomationTools.HostsStatusAsync), "hosts_status", "Read the EmbedDesk-managed Windows Hosts block.", readOnly: true);
                 Add(tools, nameof(McpAutomationTools.HostsApplyAsync), "hosts_apply", "Replace the EmbedDesk-managed Windows Hosts block after creating a full backup.", destructive: true, idempotent: true);
                 Add(tools, nameof(McpAutomationTools.HostsRemoveAsync), "hosts_remove", "Remove the EmbedDesk-managed Windows Hosts block after creating a full backup.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.HostsRestoreAsync), "hosts_restore_backup", "Restore one Hosts backup after creating another full safety backup.", destructive: true, idempotent: true);
                 if (_settings.AllowRemoteFileWrites)
                 {
                     Add(tools, nameof(McpAutomationTools.RemoteFileDeleteAsync), "remote_fs_delete", "Permanently delete one remote file or empty directory through SFTP.", destructive: true, idempotent: true);
@@ -180,6 +213,39 @@ public sealed class McpToolCatalog
                 Add(tools, nameof(McpAutomationTools.PidExportAsync), "pid_export_csv", "Export retained PID samples to a CSV file.");
                 Add(tools, nameof(McpAutomationTools.PidCloseAsync), "pid_close", "Close an MCP PID debug tab.", destructive: true, idempotent: true);
             }
+            if (_settings.AllowTlsCertificateTools)
+            {
+                Add(tools, nameof(McpAutomationTools.TlsGenerateKeyAsync), "tls_generate_key", "Generate a private/public key pair and write only file paths to MCP output.");
+                Add(tools, nameof(McpAutomationTools.TlsGenerateCsrAsync), "tls_generate_csr", "Generate a key pair and certificate signing request, writing certificate material to files.");
+                Add(tools, nameof(McpAutomationTools.TlsGenerateCertificateAsync), "tls_generate_certificate", "Generate a self-signed certificate and key files with explicit SAN and usage settings.");
+                Add(tools, nameof(McpAutomationTools.TlsIssueCertificateAsync), "tls_issue_certificate", "Issue an end-entity certificate from a CSR and local CA files.");
+                Add(tools, nameof(McpAutomationTools.TlsInspectCertificateAsync), "tls_inspect_certificate", "Inspect a local PEM or DER certificate without changing trust stores.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.TlsImportPkcs12Async), "tls_import_pkcs12", "Import a PKCS#12 file into separate certificate and private-key files.");
+                Add(tools, nameof(McpAutomationTools.TlsExportPkcs12Async), "tls_export_pkcs12", "Export a certificate and private key to PKCS#12, generating a password when omitted.");
+            }
+            if (_settings.AllowRecordingTools)
+            {
+                Add(tools, nameof(McpAutomationTools.RecordingSourcesAsync), "recording_sources", "List live serial and network sessions that can be recorded.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.RecordingStartAsync), "recording_start", "Start recording one live serial or network session to a bounded .edbgtrace file.");
+                Add(tools, nameof(McpAutomationTools.RecordingStopAsync), "recording_stop", "Stop a recording and finalize the .edbgtrace file.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.RecordingStatusAsync), "recording_status", "Read recording or replay task progress and terminal state.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.RecordingInspectAsync), "recording_inspect", "Validate and inspect a .edbgtrace file without replaying it.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.RecordingExportAsync), "recording_export_source", "Export the bounded retained history of one live session to .edbgtrace.");
+                Add(tools, nameof(McpAutomationTools.RecordingReplayAsync), "recording_replay", "Replay a .edbgtrace file with original timing, optionally resending TX to a live serial session.", destructive: true);
+                Add(tools, nameof(McpAutomationTools.RecordingCancelAsync), "recording_cancel", "Cancel a recording or replay task and wait for cleanup.", destructive: true, idempotent: true);
+            }
+            if (_settings.AllowBinaryEditor)
+            {
+                Add(tools, nameof(McpAutomationTools.BinaryOpenAsync), "binary_open", "Open a file in a visible paged binary editor and return its session id.");
+                Add(tools, nameof(McpAutomationTools.BinaryStatusAsync), "binary_status", "Read binary editor file length, modified-byte count and undo state.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.BinaryReadAsync), "binary_read", "Read a bounded byte range from an open binary editor.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.BinarySearchAsync), "binary_search", "Search hex, base64 or UTF-8 bytes in an open binary editor.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.BinaryReplaceAsync), "binary_replace", "Overwrite 1-256 bytes in the binary editor without publishing them until save.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.BinaryUndoAsync), "binary_undo", "Undo the last binary editor change.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.BinaryRedoAsync), "binary_redo", "Redo the last undone binary editor change.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.BinarySaveAsync), "binary_save", "Atomically save binary editor changes to the original file or a new path.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.BinaryCloseAsync), "binary_close", "Close a visible binary editor and discard unsaved changes after explicit MCP selection.", destructive: true, idempotent: true);
+            }
             if (_settings.AllowCameraTools)
             {
                 Add(tools, nameof(McpAutomationTools.CameraOpenAsync), "camera_open", "Open a visible camera debug tab over serial, TCP or UDP and connect it.");
@@ -222,7 +288,7 @@ public sealed class McpToolCatalog
             Title = DescriptionFor(toolName),
             ReadOnly = readOnly,
             Destructive = readOnly ? false : destructive ? true : null,
-            Idempotent = idempotent || toolName is "serial_read" or "transport_read" or "terminal_read" or "app_status" or "session_list" or "device_status" or "device_virtual_serial_pairs" or "s3_profiles" or "s3_list_buckets" or "s3_list_objects" or "s3_task_status" or "download_list" or "pid_snapshot" or "camera_status" or "camera_capture",
+            Idempotent = idempotent || toolName is "serial_read" or "transport_read" or "terminal_read" or "app_status" or "session_list" or "device_status" or "device_virtual_serial_pairs" or "s3_profiles" or "s3_list_buckets" or "s3_list_objects" or "s3_task_status" or "download_list" or "pid_snapshot" or "camera_status" or "camera_capture" or "app_logs_read" or "remote_profiles" or "ssh_keys" or "stcp_tunnels" or "hosts_profiles" or "hosts_backups" or "network_presets" or "serial_bridge_presets" or "debug_presets" or "recording_sources" or "recording_status" or "recording_inspect" or "binary_status" or "binary_read" or "binary_search" or "tls_inspect_certificate",
             OpenWorld = toolName is "probe_ping" or "probe_tcp_ports" or "probe_trace" or "probe_dns" or "probe_tls" or "transport_open" or "iperf3_run" or "net_discover_local" or "net_detect_nat" or "net_discover_upnp" or "device_start" or "device_approve" or "device_disconnect" or "s3_profiles" or "s3_list_buckets" or "s3_list_objects" or "s3_download_start" or "s3_upload_start" or "s3_delete" or "download_add" or "pid_open" or "camera_open" or "camera_register_read" or "camera_register_write",
             UseStructuredContent = true
         }));
@@ -256,6 +322,60 @@ public sealed class McpToolCatalog
         "device_service_delete" => "删除共享服务",
         "device_virtual_serial_pairs" => "虚拟串口对列表",
         "terminal_profiles" => "终端配置列表",
+        "app_logs_read" => "运行日志读取",
+        "app_logs_clear" => "清理运行日志",
+        "remote_profiles" => "远程连接配置列表",
+        "remote_profile_save" => "保存远程连接配置",
+        "remote_profile_delete" => "删除远程连接配置",
+        "remote_profile_credential_prompt" => "输入远程连接凭据",
+        "ssh_keys" => "SSH 密钥列表",
+        "ssh_key_add" => "登记 SSH 私钥",
+        "ssh_key_remove" => "移除 SSH 私钥",
+        "stcp_tunnels" => "STCP 配置列表",
+        "stcp_tunnel_save" => "保存 STCP 配置",
+        "stcp_tunnel_delete" => "删除 STCP 配置",
+        "configuration_export" => "导出配置",
+        "configuration_import" => "导入配置",
+        "hosts_profiles" => "Hosts 方案列表",
+        "hosts_profile_save" => "保存 Hosts 方案",
+        "hosts_profile_delete" => "删除 Hosts 方案",
+        "hosts_export" => "导出 Hosts 方案",
+        "hosts_import" => "导入 Hosts 方案",
+        "hosts_backups" => "Hosts 备份列表",
+        "hosts_restore_backup" => "恢复 Hosts 备份",
+        "network_presets" => "网络连接预设列表",
+        "network_preset_save" => "保存网络连接预设",
+        "network_preset_delete" => "删除网络连接预设",
+        "serial_bridge_presets" => "网络串口预设列表",
+        "serial_bridge_preset_save" => "保存网络串口预设",
+        "serial_bridge_preset_delete" => "删除网络串口预设",
+        "debug_presets" => "调试连接预设列表",
+        "debug_preset_save" => "保存调试连接预设",
+        "debug_preset_delete" => "删除调试连接预设",
+        "recording_sources" => "录制来源列表",
+        "recording_start" => "开始流量录制",
+        "recording_stop" => "停止流量录制",
+        "recording_status" => "录制任务状态",
+        "recording_inspect" => "检查流量录制",
+        "recording_export_source" => "导出会话历史",
+        "recording_replay" => "回放流量录制",
+        "recording_cancel" => "取消录制任务",
+        "binary_open" => "打开二进制编辑器",
+        "binary_status" => "二进制编辑状态",
+        "binary_read" => "读取二进制文件",
+        "binary_search" => "搜索二进制文件",
+        "binary_replace" => "覆盖二进制字节",
+        "binary_undo" => "撤销二进制修改",
+        "binary_redo" => "重做二进制修改",
+        "binary_save" => "保存二进制文件",
+        "binary_close" => "关闭二进制编辑器",
+        "tls_generate_key" => "生成 TLS 密钥",
+        "tls_generate_csr" => "生成 TLS CSR",
+        "tls_generate_certificate" => "生成自签名证书",
+        "tls_issue_certificate" => "签发 TLS 证书",
+        "tls_inspect_certificate" => "解析 TLS 证书",
+        "tls_import_pkcs12" => "导入 PKCS#12",
+        "tls_export_pkcs12" => "导出 PKCS#12",
         "terminal_open" => "打开终端",
         "terminal_read" => "读取终端",
         "terminal_write" => "写入终端",
@@ -471,6 +591,280 @@ public sealed class McpAutomationTools(IMcpAutomationHost mcpHost)
     [Description("List saved SSH and Telnet profiles without credentials.")]
     public Task<IReadOnlyList<McpTerminalProfile>> TerminalProfilesAsync(CancellationToken cancellationToken = default) =>
         mcpHost.ListTerminalProfilesAsync(cancellationToken);
+
+    [Description("Read bounded application logs after a sequence cursor.")]
+    public Task<McpLogPage> AppLogsReadAsync(long after_sequence = 0, int limit = 200, string? category = null,
+        string? kind = null, string? search = null, CancellationToken cancellationToken = default) =>
+        mcpHost.ReadLogsAsync(after_sequence, limit, category, kind, search, cancellationToken);
+
+    [Description("Clear the in-memory application log window.")]
+    public Task<McpLogClearResult> AppLogsClearAsync(CancellationToken cancellationToken = default) =>
+        mcpHost.ClearLogsAsync(cancellationToken);
+
+    [Description("List saved remote connection profiles without secrets.")]
+    public Task<IReadOnlyList<McpRemoteProfile>> RemoteProfilesAsync(CancellationToken cancellationToken = default) =>
+        mcpHost.ListRemoteProfilesAsync(cancellationToken);
+
+    [Description("Create or update one non-secret remote connection profile.")]
+    public Task<McpRemoteProfile> RemoteProfileSaveAsync(string name, string protocol, string host = "", int port = 0,
+        string username = "", bool accept_unknown_host_key = false, string authentication_mode = "password",
+        string private_key_path = "", string s3_region = "us-east-1", string s3_bucket = "",
+        string? existing_name = null, CancellationToken cancellationToken = default) =>
+        mcpHost.SaveRemoteProfileAsync(name, protocol, host, port, username, accept_unknown_host_key,
+            authentication_mode, private_key_path, s3_region, s3_bucket, existing_name, cancellationToken);
+
+    [Description("Delete one saved remote connection profile.")]
+    public Task<McpRemoteProfile> RemoteProfileDeleteAsync(string name, CancellationToken cancellationToken = default) =>
+        mcpHost.DeleteRemoteProfileAsync(name, cancellationToken);
+
+    [Description("Prompt the local user for one remote credential without passing the secret through MCP.")]
+    public Task<McpCredentialPromptResult> RemoteCredentialPromptAsync(string name,
+        string credential_kind = "auto", CancellationToken cancellationToken = default) =>
+        mcpHost.PromptRemoteCredentialAsync(name, credential_kind, cancellationToken);
+
+    [Description("List registered SSH private-key paths.")]
+    public Task<IReadOnlyList<string>> SshKeysAsync(CancellationToken cancellationToken = default) =>
+        mcpHost.ListSshKeysAsync(cancellationToken);
+
+    [Description("Register an existing local private-key file path.")]
+    public Task<McpSshKeyChange> SshKeyAddAsync(string path, CancellationToken cancellationToken = default) =>
+        mcpHost.AddSshKeyAsync(path, cancellationToken);
+
+    [Description("Remove one registered SSH private-key path without deleting the file.")]
+    public Task<McpSshKeyChange> SshKeyRemoveAsync(string path, CancellationToken cancellationToken = default) =>
+        mcpHost.RemoveSshKeyAsync(path, cancellationToken);
+
+    [Description("List saved STCP profiles without shared secrets.")]
+    public Task<IReadOnlyList<McpStcpTunnel>> StcpTunnelsAsync(CancellationToken cancellationToken = default) =>
+        mcpHost.ListStcpTunnelsAsync(cancellationToken);
+
+    [Description("Create or update one STCP profile.")]
+    public Task<McpStcpTunnelSaveResult> StcpTunnelSaveAsync(string name, string role, string server_address,
+        int server_port = 7000, string service_name = "default", string target_host = "127.0.0.1",
+        int target_port = 22, int local_port = 0, int max_bytes_per_second = 0, bool enabled = true,
+        string? profile_id = null, string? secret = null, CancellationToken cancellationToken = default) =>
+        mcpHost.SaveStcpTunnelAsync(profile_id, name, role, server_address, server_port, service_name, target_host,
+            target_port, local_port, max_bytes_per_second, enabled, secret, cancellationToken);
+
+    [Description("Delete one saved STCP profile and its shared secret.")]
+    public Task<McpStcpTunnel> StcpTunnelDeleteAsync(string profile_id, CancellationToken cancellationToken = default) =>
+        mcpHost.DeleteStcpTunnelAsync(profile_id, cancellationToken);
+
+    [Description("Export non-secret configuration to an atomic JSON file.")]
+    public Task<McpConfigurationExportResult> ConfigurationExportAsync(string path, bool overwrite = false,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.ExportConfigurationAsync(path, overwrite, cancellationToken);
+
+    [Description("Import and merge a non-secret configuration JSON file.")]
+    public Task<McpConfigurationImportResult> ConfigurationImportAsync(string path,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.ImportConfigurationAsync(path, cancellationToken);
+
+    [Description("List local Hosts draft profiles.")]
+    public Task<McpHostsProfiles> HostsProfilesAsync(CancellationToken cancellationToken = default) =>
+        mcpHost.ListHostsProfilesAsync(cancellationToken);
+
+    [Description("Create or replace one local Hosts draft profile.")]
+    public Task<McpHostsProfiles> HostsProfileSaveAsync(string name, IReadOnlyList<McpHostsRule> rules,
+        bool select = true, CancellationToken cancellationToken = default) =>
+        mcpHost.SaveHostsProfileAsync(name, rules, select, cancellationToken);
+
+    [Description("Delete one local Hosts draft profile.")]
+    public Task<McpHostsProfiles> HostsProfileDeleteAsync(string name,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.DeleteHostsProfileAsync(name, cancellationToken);
+
+    [Description("Export local Hosts draft profiles.")]
+    public Task<McpHostsConfigurationResult> HostsExportAsync(string path, bool overwrite = false,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.ExportHostsProfilesAsync(path, overwrite, cancellationToken);
+
+    [Description("Import local Hosts draft profiles.")]
+    public Task<McpHostsConfigurationResult> HostsImportAsync(string path,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.ImportHostsProfilesAsync(path, cancellationToken);
+
+    [Description("List Hosts backups created by EmbedDesk.")]
+    public Task<IReadOnlyList<McpHostsBackup>> HostsBackupsAsync(CancellationToken cancellationToken = default) =>
+        mcpHost.ListHostsBackupsAsync(cancellationToken);
+
+    [Description("Restore one Hosts backup after creating a safety backup.")]
+    public Task<McpHostsRestoreResult> HostsRestoreAsync(string path,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.RestoreHostsBackupAsync(path, cancellationToken);
+
+    [Description("List saved network connection presets.")]
+    public Task<IReadOnlyList<McpNetworkPreset>> NetworkPresetsAsync(CancellationToken cancellationToken = default) =>
+        mcpHost.ListNetworkPresetsAsync(cancellationToken);
+
+    [Description("Create or update one network connection preset.")]
+    public Task<McpNetworkPreset> NetworkPresetSaveAsync(string name, string protocol, string mode,
+        string local_host = "0.0.0.0", int local_port = 9000, string client_local_address = "",
+        string remote_host = "127.0.0.1", int remote_port = 9000, bool auto_reconnect = false,
+        bool treat_as_http = false, string mqtt_topic = "embeddesk", string mqtt_username = "",
+        bool mqtt_use_tls = false, string? preset_id = null, CancellationToken cancellationToken = default) =>
+        mcpHost.SaveNetworkPresetAsync(preset_id, name, protocol, mode, local_host, local_port,
+            client_local_address, remote_host, remote_port, auto_reconnect, treat_as_http, mqtt_topic,
+            mqtt_username, mqtt_use_tls, cancellationToken);
+
+    [Description("Delete one saved network connection preset.")]
+    public Task<McpNetworkPreset> NetworkPresetDeleteAsync(string preset_id,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.DeleteNetworkPresetAsync(preset_id, cancellationToken);
+
+    [Description("List saved network serial bridge presets.")]
+    public Task<IReadOnlyList<McpSerialBridgePreset>> SerialBridgePresetsAsync(
+        CancellationToken cancellationToken = default) =>
+        mcpHost.ListSerialBridgePresetsAsync(cancellationToken);
+
+    [Description("Create or update one network serial bridge preset.")]
+    public Task<McpSerialBridgePreset> SerialBridgePresetSaveAsync(string name, string host, int port = 9100,
+        string? preset_id = null, CancellationToken cancellationToken = default) =>
+        mcpHost.SaveSerialBridgePresetAsync(preset_id, name, host, port, cancellationToken);
+
+    [Description("Delete one network serial bridge preset.")]
+    public Task<McpSerialBridgePreset> SerialBridgePresetDeleteAsync(string preset_id,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.DeleteSerialBridgePresetAsync(preset_id, cancellationToken);
+
+    [Description("List saved debug assistant presets.")]
+    public Task<IReadOnlyList<McpDebugPreset>> DebugPresetsAsync(CancellationToken cancellationToken = default) =>
+        mcpHost.ListDebugPresetsAsync(cancellationToken);
+
+    [Description("Create or update one debug assistant preset.")]
+    public Task<McpDebugPreset> DebugPresetSaveAsync(string name, string transport = "serial",
+        string host = "127.0.0.1", int port = 9000, string port_name = "", int baud_rate = 115200,
+        int data_bits = 8, string parity = "none", string stop_bits = "one", string flow_control = "none",
+        string local_host = "0.0.0.0", int local_port = 0, int timeout_milliseconds = 10000,
+        string? preset_id = null, CancellationToken cancellationToken = default) =>
+        mcpHost.SaveDebugPresetAsync(preset_id, name, transport, host, port, port_name, baud_rate, data_bits,
+            parity, stop_bits, flow_control, local_host, local_port, timeout_milliseconds, cancellationToken);
+
+    [Description("Delete one saved debug assistant preset.")]
+    public Task<McpDebugPreset> DebugPresetDeleteAsync(string preset_id,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.DeleteDebugPresetAsync(preset_id, cancellationToken);
+
+    [Description("List live sessions available for traffic recording.")]
+    public Task<IReadOnlyList<McpRecordingSource>> RecordingSourcesAsync(CancellationToken cancellationToken = default) =>
+        mcpHost.ListRecordingSourcesAsync(cancellationToken);
+
+    [Description("Start recording one live session to .edbgtrace.")]
+    public Task<McpRecordingTask> RecordingStartAsync(string session_id, string path, bool overwrite = false,
+        string? request_id = null, CancellationToken cancellationToken = default) =>
+        mcpHost.StartRecordingAsync(session_id, path, overwrite, request_id, cancellationToken);
+
+    [Description("Stop a recording task and finalize its file.")]
+    public Task<McpRecordingTask> RecordingStopAsync(string task_id, CancellationToken cancellationToken = default) =>
+        mcpHost.StopRecordingAsync(task_id, cancellationToken);
+
+    [Description("Read recording or replay task status.")]
+    public Task<McpRecordingTask> RecordingStatusAsync(string task_id, CancellationToken cancellationToken = default) =>
+        mcpHost.GetRecordingStatusAsync(task_id, cancellationToken);
+
+    [Description("Inspect a .edbgtrace file without replaying it.")]
+    public Task<McpRecordingInfo> RecordingInspectAsync(string path, CancellationToken cancellationToken = default) =>
+        mcpHost.InspectRecordingAsync(path, cancellationToken);
+
+    [Description("Export one live session history to .edbgtrace.")]
+    public Task<McpRecordingTask> RecordingExportAsync(string session_id, string path, bool overwrite = false,
+        string? request_id = null, CancellationToken cancellationToken = default) =>
+        mcpHost.ExportRecordingSourceAsync(session_id, path, overwrite, request_id, cancellationToken);
+
+    [Description("Replay a .edbgtrace file, optionally resending TX to a serial session.")]
+    public Task<McpRecordingTask> RecordingReplayAsync(string path, string? target_session_id = null,
+        double speed = 1, string? request_id = null, CancellationToken cancellationToken = default) =>
+        mcpHost.ReplayRecordingAsync(path, target_session_id, speed, request_id, cancellationToken);
+
+    [Description("Cancel a recording or replay task.")]
+    public Task<McpRecordingTask> RecordingCancelAsync(string task_id, CancellationToken cancellationToken = default) =>
+        mcpHost.CancelRecordingTaskAsync(task_id, cancellationToken);
+
+    [Description("Open a file in the visible binary editor.")]
+    public Task<McpBinarySessionInfo> BinaryOpenAsync(string path, CancellationToken cancellationToken = default) =>
+        mcpHost.OpenBinaryFileAsync(path, cancellationToken);
+
+    [Description("Read binary editor status.")]
+    public Task<McpBinarySessionInfo> BinaryStatusAsync(string session_id, CancellationToken cancellationToken = default) =>
+        mcpHost.GetBinaryStatusAsync(session_id, cancellationToken);
+
+    [Description("Read a bounded byte range from the binary editor.")]
+    public Task<McpBinaryReadResult> BinaryReadAsync(string session_id, long offset, int length = 4096,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.ReadBinaryAsync(session_id, offset, length, cancellationToken);
+
+    [Description("Search bytes in the binary editor.")]
+    public Task<McpBinarySearchResult> BinarySearchAsync(string session_id, string pattern,
+        string encoding = "hex", long start = 0, CancellationToken cancellationToken = default) =>
+        mcpHost.SearchBinaryAsync(session_id, pattern, encoding, start, cancellationToken);
+
+    [Description("Overwrite 1-256 bytes in the binary editor without saving.")]
+    public Task<McpBinarySessionInfo> BinaryReplaceAsync(string session_id, long offset, string data,
+        string encoding = "hex", CancellationToken cancellationToken = default) =>
+        mcpHost.ReplaceBinaryAsync(session_id, offset, data, encoding, cancellationToken);
+
+    [Description("Undo the last binary editor change.")]
+    public Task<McpBinarySessionInfo> BinaryUndoAsync(string session_id, CancellationToken cancellationToken = default) =>
+        mcpHost.UndoBinaryAsync(session_id, cancellationToken);
+
+    [Description("Redo the last undone binary editor change.")]
+    public Task<McpBinarySessionInfo> BinaryRedoAsync(string session_id, CancellationToken cancellationToken = default) =>
+        mcpHost.RedoBinaryAsync(session_id, cancellationToken);
+
+    [Description("Atomically save binary editor changes.")]
+    public Task<McpBinaryMutationResult> BinarySaveAsync(string session_id, string? path = null,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.SaveBinaryAsync(session_id, path, cancellationToken);
+
+    [Description("Close the binary editor session.")]
+    public Task BinaryCloseAsync(string session_id, CancellationToken cancellationToken = default) =>
+        mcpHost.CloseBinaryAsync(session_id, cancellationToken);
+
+    [Description("Generate a private/public key pair into files.")]
+    public Task<McpTlsArtifactResult> TlsGenerateKeyAsync(string algorithm, string private_key_path,
+        string public_key_path, bool overwrite = false, CancellationToken cancellationToken = default) =>
+        mcpHost.GenerateTlsKeyAsync(algorithm, private_key_path, public_key_path, overwrite, cancellationToken);
+
+    [Description("Generate a key pair and certificate signing request into files.")]
+    public Task<McpTlsArtifactResult> TlsGenerateCsrAsync(string algorithm, string subject,
+        IReadOnlyList<string> subject_alternative_names, string csr_path, string private_key_path,
+        string public_key_path, bool overwrite = false, CancellationToken cancellationToken = default) =>
+        mcpHost.GenerateTlsCsrAsync(algorithm, subject, subject_alternative_names, csr_path,
+            private_key_path, public_key_path, overwrite, cancellationToken);
+
+    [Description("Generate a self-signed certificate and key files.")]
+    public Task<McpTlsArtifactResult> TlsGenerateCertificateAsync(string algorithm, string subject,
+        IReadOnlyList<string> subject_alternative_names, int valid_days, string certificate_path,
+        string private_key_path, string public_key_path, bool certificate_authority = false,
+        bool server_authentication = true, bool client_authentication = true, bool overwrite = false,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.GenerateTlsCertificateAsync(algorithm, subject, subject_alternative_names, valid_days,
+            certificate_authority, server_authentication, client_authentication, certificate_path,
+            private_key_path, public_key_path, overwrite, cancellationToken);
+
+    [Description("Issue an end-entity certificate from a CSR and local CA files.")]
+    public Task<McpTlsArtifactResult> TlsIssueCertificateAsync(string csr_path, string ca_certificate_path,
+        string ca_private_key_path, int valid_days, string output_path, bool overwrite = false,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.IssueTlsCertificateAsync(csr_path, ca_certificate_path, ca_private_key_path,
+            valid_days, output_path, overwrite, cancellationToken);
+
+    [Description("Inspect a local certificate.")]
+    public Task<McpTlsCertificateInfo> TlsInspectCertificateAsync(string path,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.InspectTlsCertificateAsync(path, cancellationToken);
+
+    [Description("Import PKCS#12 into separate certificate and key files.")]
+    public Task<McpTlsArtifactResult> TlsImportPkcs12Async(string path, string password,
+        string certificate_path, string private_key_path, bool overwrite = false,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.ImportTlsPkcs12Async(path, password, certificate_path, private_key_path, overwrite, cancellationToken);
+
+    [Description("Export a certificate and private key to PKCS#12.")]
+    public Task<McpTlsArtifactResult> TlsExportPkcs12Async(string certificate_path, string private_key_path,
+        string output_path, string? password = null, bool overwrite = false,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.ExportTlsPkcs12Async(certificate_path, private_key_path, password, output_path, overwrite, cancellationToken);
 
     [Description("Open a configured SSH or Telnet profile.")]
     public Task<McpSessionInfo> TerminalOpenAsync(string profile_name, CancellationToken cancellationToken = default) =>

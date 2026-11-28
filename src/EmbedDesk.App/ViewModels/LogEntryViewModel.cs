@@ -5,14 +5,17 @@ namespace EmbedDesk.App.ViewModels;
 
 public sealed class LogEntryViewModel : ObservableObject
 {
-    public LogEntryViewModel(DateTimeOffset timestamp, string category, string message, TransportEventKind kind)
+    public LogEntryViewModel(DateTimeOffset timestamp, string category, string message, TransportEventKind kind,
+        long sequence = 0)
     {
+        Sequence = sequence;
         Timestamp = timestamp;
         Category = category;
         Message = LogText.Clean(message);
         Kind = kind;
     }
 
+    public long Sequence { get; }
     public DateTimeOffset Timestamp { get; }
     public string Category { get; }
     public string Message { get; }

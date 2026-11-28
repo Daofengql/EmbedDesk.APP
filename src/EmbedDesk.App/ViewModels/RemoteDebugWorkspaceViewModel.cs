@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using EmbedDesk.Core.Abstractions;
 using EmbedDesk.Core.Models;
+using ModelContextProtocol;
 
 namespace EmbedDesk.App.ViewModels;
 
@@ -515,6 +516,64 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
 
         return new ConfigurationMergeResult(added, skipped);
     }
+
+    internal RemoteConnectionProfile SaveProfileForAutomation(RemoteConnectionProfile profile, string? existingName)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        var name = (profile.Name ?? string.Empty).Trim();
+        if (name.Length is < 1 or > 64 || name.Any(char.IsControl))
+            throw new ArgumentException("Profile name must contain 1-64 visible characters.", nameof(profile));
+
+        var target = !string.IsNullOrWhiteSpace(existingName)
+            ? Profiles.FirstOrDefault(item => string.Equals(item.Name, existingName.Trim(), StringComparison.OrdinalIgnoreCase))
+            : Profiles.FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(existingName) && target is null)
+            throw new McpException("REMOTE_PROFILE_NOT_FOUND: The profile to update no longer exists.");
+        if (Profiles.Any(item => !ReferenceEquals(item, target) && string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)))
+            throw new McpException("REMOTE_PROFILE_NAME_EXISTS: Another saved profile already uses this name.");
+
+        if (target is null)
+        {
+            if (Profiles.Count >= 100) throw new McpException("REMOTE_PROFILE_LIMIT: At most 100 remote profiles can be saved.");
+            target = Clone(profile);
+            target.Name = name;
+            Profiles.Add(target);
+        }
+        else
+        {
+            target.Name = name;
+            target.Protocol = profile.Protocol;
+            target.Host = profile.Host;
+            target.Port = profile.Port;
+            target.Username = profile.Username;
+            target.AcceptUnknownHostKey = profile.AcceptUnknownHostKey;
+            target.AuthenticationMode = profile.AuthenticationMode;
+            target.PrivateKeyPath = profile.PrivateKeyPath;
+            target.S3Region = profile.S3Region;
+            target.S3Bucket = profile.S3Bucket;
+            if (profile.Protocol != RemoteProtocol.S3)
+            {
+                target.S3CredentialTarget = string.Empty;
+                target.RememberS3Credentials = false;
+            }
+        }
+
+        SelectedProfile = target;
+        SaveProfiles();
+        DeleteProfileCommand.NotifyCanExecuteChanged();
+        return target;
+    }
+
+    internal RemoteConnectionProfile DeleteProfileForAutomation(string name)
+    {
+        var profile = Profiles.FirstOrDefault(item => string.Equals(item.Name, name?.Trim(), StringComparison.OrdinalIgnoreCase))
+            ?? throw new McpException("REMOTE_PROFILE_NOT_FOUND: The saved remote profile no longer exists.");
+        RemoveProfile(profile);
+        return profile;
+    }
+
+    internal bool IsProfileOpenForAutomation(string name) =>
+        _profileSources.Values.Any(profile => string.Equals(profile.Name, name, StringComparison.OrdinalIgnoreCase));
 
     public void RemoveProfile(RemoteConnectionProfile profile)
     {

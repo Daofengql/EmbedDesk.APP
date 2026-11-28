@@ -50,6 +50,56 @@ public partial class BinaryEditorWindow : Window, IDebugToolWindow
     }
 
     private long LastOffset => _document is null ? 0 : Math.Max(0, ((_document.Length + 15) / 16 - HexView.VisibleRows) * 16);
+    internal string AutomationFilePath => _document?.FilePath ?? string.Empty;
+    internal long AutomationLength => _document?.Length ?? 0;
+    internal int AutomationModifiedBytes => _document?.ModifiedBytes ?? 0;
+    internal bool AutomationCanUndo => _document?.CanUndo == true;
+    internal bool AutomationCanRedo => _document?.CanRedo == true;
+
+    internal async Task OpenForAutomationAsync(string path, CancellationToken token)
+    {
+        var next = new BinaryFileDocument(path);
+        if (_document is not null) await _document.DisposeAsync();
+        _document = next; _offset = _selection = 0; await RefreshAsync(token);
+    }
+
+    internal async Task<byte[]> ReadForAutomationAsync(long offset, int count, CancellationToken token)
+    {
+        if (_document is null) throw new InvalidOperationException("BINARY_NOT_OPEN: Open a binary file first.");
+        return await _document.ReadAsync(offset, count, token);
+    }
+
+    internal async Task ReplaceForAutomationAsync(long offset, byte[] data, CancellationToken token)
+    {
+        if (_document is null) throw new InvalidOperationException("BINARY_NOT_OPEN: Open a binary file first.");
+        await _document.ReplaceAsync(offset, data, token);
+        await RefreshAsync(token);
+    }
+
+    internal async Task<long> FindForAutomationAsync(byte[] pattern, long start, CancellationToken token)
+    {
+        if (_document is null) throw new InvalidOperationException("BINARY_NOT_OPEN: Open a binary file first.");
+        var found = await _document.FindAsync(pattern, start, token);
+        if (found >= 0) { _selection = found; _offset = found / 16 * 16; await RefreshAsync(token); }
+        return found;
+    }
+
+    internal async Task UndoForAutomationAsync() { _document?.Undo(); if (_document is not null) await RefreshAsync(CancellationToken.None); }
+    internal async Task RedoForAutomationAsync() { _document?.Redo(); if (_document is not null) await RefreshAsync(CancellationToken.None); }
+
+    internal async Task SaveForAutomationAsync(string path, CancellationToken token)
+    {
+        if (_document is null) throw new InvalidOperationException("BINARY_NOT_OPEN: Open a binary file first.");
+        await _document.SaveAsync(path, token);
+        await RefreshAsync(token);
+    }
+
+    internal async Task CloseForAutomationAsync()
+    {
+        await ShutdownAsync();
+        if (!IsVisible) return;
+    }
+
     private bool CanDiscard() => !HasUnsavedChanges || new ConfirmationWindow("未保存的修改", "放弃未保存的二进制修改？", "放弃修改") { Owner = this }.ShowDialog() == true;
 
     private async void Open_Click(object sender, RoutedEventArgs e)

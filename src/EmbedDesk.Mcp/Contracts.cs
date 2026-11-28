@@ -24,6 +24,10 @@ public sealed class McpServerSettings
     public bool AllowLanFiles { get; set; }
     public bool AllowPidTools { get; set; }
     public bool AllowCameraTools { get; set; }
+    public bool AllowAppManagement { get; set; }
+    public bool AllowRecordingTools { get; set; }
+    public bool AllowBinaryEditor { get; set; }
+    public bool AllowTlsCertificateTools { get; set; }
 
     public McpServerSettings Clone() => new()
     {
@@ -47,7 +51,11 @@ public sealed class McpServerSettings
         AllowDownloads = AllowDownloads,
         AllowLanFiles = AllowLanFiles,
         AllowPidTools = AllowPidTools,
-        AllowCameraTools = AllowCameraTools
+        AllowCameraTools = AllowCameraTools,
+        AllowAppManagement = AllowAppManagement,
+        AllowRecordingTools = AllowRecordingTools,
+        AllowBinaryEditor = AllowBinaryEditor,
+        AllowTlsCertificateTools = AllowTlsCertificateTools
     };
 
     public void Normalize()
@@ -86,7 +94,11 @@ public sealed record McpCapabilitySummary(
     bool Downloads,
     bool LanFiles,
     bool PidTools,
-    bool CameraTools);
+    bool CameraTools,
+    bool AppManagement,
+    bool RecordingTools,
+    bool BinaryEditor,
+    bool TlsCertificateTools);
 
 public sealed record McpSessionInfo(
     string SessionId,
@@ -177,6 +189,189 @@ public sealed record McpTerminalProfile(
     int Port,
     string Username,
     bool IsLocal);
+
+public sealed record McpLogEntry(
+    long Sequence,
+    DateTimeOffset Timestamp,
+    string Category,
+    string Message,
+    string Kind,
+    string FullText);
+
+public sealed record McpLogPage(
+    long NextSequence,
+    long LastSequence,
+    bool HasMore,
+    IReadOnlyList<McpLogEntry> Entries);
+
+public sealed record McpLogClearResult(int Removed, long LastSequence);
+
+public sealed record McpRemoteProfile(
+    string Name,
+    string Protocol,
+    string Host,
+    int Port,
+    string Username,
+    bool AcceptUnknownHostKey,
+    string AuthenticationMode,
+    string PrivateKeyPath,
+    string S3Region,
+    string S3Bucket,
+    bool HasStoredCredential,
+    bool IsOpen);
+
+public sealed record McpSshKeyChange(string Path, bool Registered);
+
+public sealed record McpCredentialPromptResult(
+    string ProfileName,
+    string CredentialKind,
+    bool Supplied,
+    string Detail);
+
+public sealed record McpStcpTunnel(
+    string ProfileId,
+    string Name,
+    string Role,
+    string ServerAddress,
+    int ServerPort,
+    string ServiceName,
+    string TargetHost,
+    int TargetPort,
+    int LocalPort,
+    int MaxBytesPerSecond,
+    bool Enabled,
+    bool HasSecret);
+
+public sealed record McpStcpTunnelSaveResult(
+    McpStcpTunnel Profile,
+    bool Created,
+    string? GeneratedSecret);
+
+public sealed record McpConfigurationExportResult(
+    string Path,
+    int Bytes,
+    int RemoteProfiles,
+    int NetworkProfiles,
+    int SerialBridgeProfiles,
+    int StcpProfiles,
+    int DebugProfiles);
+
+public sealed record McpConfigurationImportResult(
+    string Path,
+    int RemoteProfiles,
+    int NetworkProfiles,
+    int SerialBridgeProfiles,
+    int StcpProfiles,
+    int DebugProfiles,
+    int Added,
+    int Skipped);
+
+public sealed record McpNetworkPreset(
+    string PresetId,
+    string Name,
+    string Protocol,
+    string Mode,
+    string LocalHost,
+    int LocalPort,
+    string ClientLocalAddress,
+    string RemoteHost,
+    int RemotePort,
+    bool AutoReconnect,
+    bool TreatAsHttp,
+    string MqttTopic,
+    string MqttUsername,
+    bool MqttUseTls);
+
+public sealed record McpSerialBridgePreset(string PresetId, string Name, string Host, int Port);
+
+public sealed record McpDebugPreset(
+    string PresetId,
+    string Name,
+    string Transport,
+    string Host,
+    int Port,
+    string PortName,
+    int BaudRate,
+    int DataBits,
+    string Parity,
+    string StopBits,
+    string FlowControl,
+    string LocalHost,
+    int LocalPort,
+    int TimeoutMilliseconds);
+
+public sealed record McpRecordingSource(string SessionId, string Title, string Kind);
+
+public sealed record McpRecordingTask(
+    string TaskId,
+    string Operation,
+    string State,
+    string SourceSessionId,
+    string Source,
+    string Path,
+    long Bytes,
+    long Records,
+    string Detail,
+    DateTimeOffset StartedAt,
+    DateTimeOffset UpdatedAt);
+
+public sealed record McpRecordingInfo(
+    string Path,
+    string Source,
+    int Records,
+    long Bytes,
+    DateTimeOffset? FirstTimestamp,
+    DateTimeOffset? LastTimestamp);
+
+public sealed record McpBinarySessionInfo(
+    string SessionId,
+    string Path,
+    long Length,
+    int ModifiedBytes,
+    bool CanUndo,
+    bool CanRedo);
+
+public sealed record McpBinaryReadResult(
+    string SessionId,
+    long Offset,
+    int Length,
+    string DataBase64,
+    string Hex);
+
+public sealed record McpBinaryMutationResult(
+    string SessionId,
+    string Operation,
+    long Offset,
+    int Bytes,
+    bool Saved,
+    string Path);
+
+public sealed record McpBinarySearchResult(string SessionId, long Offset, bool Found);
+
+public sealed record McpTlsArtifactResult(
+    string Operation,
+    string CertificatePath,
+    string PrivateKeyPath,
+    string PublicKeyPath,
+    string CsrPath,
+    string Pkcs12Path,
+    string? GeneratedPassword);
+
+public sealed record McpTlsCertificateInfo(
+    string Path,
+    string Subject,
+    string Issuer,
+    string SerialNumber,
+    DateTimeOffset NotBefore,
+    DateTimeOffset NotAfter,
+    string SignatureAlgorithm,
+    string PublicKeyAlgorithm,
+    string PublicKeySize,
+    string SubjectAlternativeNames,
+    string KeyUsage,
+    string ExtendedKeyUsage,
+    string Sha256,
+    bool IsCertificateAuthority);
 
 public sealed record McpPortCheck(
     string Address,
@@ -314,6 +509,16 @@ public sealed record McpHostsRule(bool Enabled, string Domain, string Address, s
 public sealed record McpHostsStatus(bool ManagedBlockPresent, IReadOnlyList<McpHostsRule> Rules);
 
 public sealed record McpHostsApplyResult(int AppliedRules, string BackupPath, string? RequestId, bool Replayed);
+
+public sealed record McpHostsProfile(string Name, bool Selected, IReadOnlyList<McpHostsRule> Rules);
+
+public sealed record McpHostsProfiles(IReadOnlyList<McpHostsProfile> Profiles, string SelectedProfile);
+
+public sealed record McpHostsConfigurationResult(string Path, int Profiles, int Rules);
+
+public sealed record McpHostsBackup(string Path, string FileName, DateTimeOffset Modified, long Length);
+
+public sealed record McpHostsRestoreResult(string BackupPath, string SafetyBackupPath, bool FlushedDns);
 
 public sealed record McpRemotePathResult(
     string SessionId,

@@ -1,6 +1,6 @@
 # MCP 自动化接入
 
-EmbedDesk 可以在本机开启 MCP 服务，让支持 Streamable HTTP 的 AI Agent 通过结构化工具操作串口、TCP/UDP、SSH 终端、远程文件、S3 对象、下载管理器、局域网文件、PID、摄像头、VNC 桌面、iperf3、连接中心和网络设备，减少直接拼接 PowerShell 命令造成的参数、会话和资源错误。
+EmbedDesk 可以在本机开启 MCP 服务，让支持 Streamable HTTP 的 AI Agent 通过结构化工具操作串口、TCP/UDP、SSH 终端、远程连接配置、远程文件、S3 对象、下载管理器、局域网文件、PID、摄像头、VNC 桌面、iperf3、连接中心、网络设备、流量录制、二进制文件和 TLS 文件资源，减少直接拼接 PowerShell 命令造成的参数、会话和资源错误。
 
 MCP 默认关闭。应用运行在管理员权限下，开启前应确认目标 Agent、已启用的能力组和可访问的调试资源。
 
@@ -8,7 +8,7 @@ MCP 默认关闭。应用运行在管理员权限下，开启前应确认目标 
 
 1. 打开「设置」→「AI / MCP」。
 2. 勾选「启用本机 MCP 服务」，确认端口，默认 `38471`。
-3. 按需启用串口写入、网络写入、连接中心控制、终端输入、远程命令、远程文件、S3、下载管理、局域网文件、PID、摄像头、VNC、iperf3、内网发现、本机信息和主动探测。未勾选的能力不会出现在 `tools/list` 中，服务器也会再次校验。
+3. 按需启用串口写入、网络写入、连接中心控制、终端输入、远程命令、远程文件、S3、下载管理、局域网文件、PID、摄像头、VNC、iperf3、内网发现、本机信息、主动探测、配置与日志、流量录制、二进制编辑器及 TLS 证书工具。未勾选的能力不会出现在 `tools/list` 中，服务器也会再次校验。
 4. 点击「立即应用」或保存设置。
 5. 点击「复制客户端配置」，粘贴到支持 Streamable HTTP 的 MCP 客户端。
 
@@ -73,13 +73,18 @@ MCP 只接受回环 Host 和回环来源，不通过连接中心中继或局域�
 | 局域网文件 | `lan_files_start_server`、`lan_files_stop_server`、`lan_files_status`、`lan_files_discover`、`lan_files_list`、`lan_files_upload_start`、`lan_files_download_start`、`lan_files_task_status`、`lan_files_task_cancel` |
 | PID 调试 | `pid_open`、`pid_snapshot`、`pid_set_parameters`、`pid_set_target`、`pid_set_period`、`pid_control`、`pid_clear_samples`、`pid_export_csv`、`pid_close` |
 | 摄像头调试 | `camera_open`、`camera_status`、`camera_capture`、`camera_register_read`、`camera_register_write`、`camera_close` |
+| 远程配置、日志与预设 | `app_logs_read`、`app_logs_clear`、`remote_profiles`、`remote_profile_save`、`remote_profile_delete`、`remote_profile_credential_prompt`、`ssh_keys`、`ssh_key_add`、`ssh_key_remove`、`stcp_tunnels`、`stcp_tunnel_save`、`stcp_tunnel_delete`、`network_presets`、`serial_bridge_presets`、`debug_presets`、`configuration_export`、`configuration_import` |
+| Hosts 方案 | `hosts_profiles`、`hosts_profile_save`、`hosts_profile_delete`、`hosts_export`、`hosts_import`、`hosts_backups` |
+| 流量录制 | `recording_sources`、`recording_start`、`recording_stop`、`recording_status`、`recording_inspect`、`recording_export_source`、`recording_replay`、`recording_cancel` |
+| 二进制编辑器 | `binary_open`、`binary_status`、`binary_read`、`binary_search`、`binary_replace`、`binary_undo`、`binary_redo`、`binary_save`、`binary_close` |
+| TLS 证书与密钥 | `tls_generate_key`、`tls_generate_csr`、`tls_generate_certificate`、`tls_issue_certificate`、`tls_inspect_certificate`、`tls_import_pkcs12`、`tls_export_pkcs12` |
 | 网络发现与本机信息 | `net_list_local_ranges`、`net_discover_local`、`net_detect_nat`、`net_discover_upnp`、`system_info` |
 | 网络诊断 | `probe_ping`、`probe_tcp_ports`、`probe_trace`、`probe_dns`、`probe_tls` |
-| 高权限（默认关闭） | `serial_force_open`、`device_service_set`、`device_service_delete`、`device_virtual_serial_pairs`、`mapping_list`、`mapping_set`、`mapping_delete`、`hosts_status`、`hosts_apply`、`hosts_remove`、`s3_delete`、`remote_fs_delete`、`remote_fs_rename`、`media_list`、`media_write_image`、`media_format_fat32` |
+| 高权限（默认关闭） | `serial_force_open`、`device_service_set`、`device_service_delete`、`device_virtual_serial_pairs`、`mapping_list`、`mapping_set`、`mapping_delete`、`hosts_status`、`hosts_apply`、`hosts_remove`、`s3_delete`、`remote_fs_delete`、`remote_fs_rename`、`media_list`、`media_write_image`、`media_format_fat32`、`hosts_restore_backup` |
 
 MCP 创建的串口和网络会话会出现在对应调试助手标签中，用户可以看到并手动关闭。用户关闭标签后，后续 MCP 调用返回会话不存在或已关闭错误。
 
-高权限工具只有在设置页的「高权限模式」独立开关启用后才会出现在 `tools/list`，服务端执行端还会再次校验。默认关闭，且不受普通「全选」控制。它适用于用户明确授权的自动化场景：`serial_force_open` 检查并释放外部 COM 句柄后打开可见串口标签；`device_service_set` / `device_service_delete` 修改本机发布服务；`mapping_set` / `mapping_delete` 修改 TCP/UDP 或 com0com 串口映射；`s3_delete` 只删除已保存 S3 配置中的单个对象；`hosts_apply` / `hosts_remove` 只修改 EmbedDesk 标记区块并先备份；`remote_fs_delete` / `remote_fs_rename` 只操作已连接的 SSH/SFTP 会话；`media_write_image` / `media_format_fat32` 只接受 `media_list` 返回且身份匹配的非系统可移动磁盘。高权限模式不等于绕过 Windows 权限、设备身份校验、路径校验或请求体限制，也不代表固件烧录已经自动化；ESP/STM32/C51/CH347 等烧录流程仍需单独建立可审计事务后再开放。
+高权限工具只有在设置页的「高权限模式」独立开关启用后才会出现在 `tools/list`，服务端执行端还会再次校验。默认关闭，且不受普通「全选」控制。它适用于用户明确授权的自动化场景：`serial_force_open` 检查并释放外部 COM 句柄后打开可见串口标签；`device_service_set` / `device_service_delete` 修改本机发布服务；`mapping_set` / `mapping_delete` 修改 TCP/UDP 或 com0com 串口映射；`s3_delete` 只删除已保存 S3 配置中的单个对象；`hosts_apply` / `hosts_remove` 只修改 EmbedDesk 标记区块并先备份，`hosts_restore_backup` 只接受 EmbedDesk Hosts 备份目录内的文件且恢复前再次备份；`remote_fs_delete` / `remote_fs_rename` 只操作已连接的 SSH/SFTP 会话；`media_write_image` / `media_format_fat32` 只接受 `media_list` 返回且身份匹配的非系统可移动磁盘。高权限模式不等于绕过 Windows 权限、设备身份校验、路径校验或请求体限制，也不代表固件烧录已经自动化；ESP/STM32/C51/CH347 等烧录流程仍需单独建立可审计事务后再开放。
 
 ## S3 任务化传输
 
@@ -102,6 +107,22 @@ MCP 创建的串口和网络会话会出现在对应调试助手标签中，用�
 局域网文件工具复用同一个应用级文件服务。`lan_files_start_server` 暴露用户指定目录，返回本次访问码与监听地址；`lan_files_stop_server` 释放服务。`lan_files_discover` 使用 UDP 发现，`lan_files_list` 浏览远端共享目录。上传和下载返回 `task_id`，通过 `lan_files_task_status` 轮询，通过 `lan_files_task_cancel` 取消；取消后断点数据保留，可再次选择同一路径继续。文件和访问码不加密，只用于可信局域网。
 
 PID 与摄像头工具直接控制可见的「调试助手」标签，而不是创建隐藏连接。`pid_open` 和 `camera_open` 支持串口、TCP 客户端、TCP 服务端和固定目标 UDP，复用现有调试连接面板。PID 返回五通道结构化目标、实际值、P/I/D、周期和采样数，并支持参数下发、目标值、周期、启动/停止/复位、清空和 CSV 导出。摄像头返回检测到的格式、帧/错误/字节计数，`camera_capture` 返回原生 PNG，寄存器读写等待开发板确认或超时。
+## 配置、日志与连接资源
+
+`app_logs_read` 使用单调序号读取有界运行日志，`app_logs_clear` 只清理当前进程内日志窗口。`remote_profile_save` 管理非秘密连接元数据，已有密码、私钥口令和 S3 凭据引用不会被覆盖或回读。`remote_profile_credential_prompt` 会打开本机窗口交给用户亲自输入密码、私钥口令或 S3 凭据，成功提示只表示凭据已装入当前进程，不会通过 MCP 返回，也不会持久化。
+
+SSH 密钥工具只登记和移除本地私钥文件路径，不读取密钥内容。STCP、TCP/UDP/MQTT、网络串口和调试助手预设均复用应用设置存储；配置导入导出不包含密码、私钥、S3 Secret、STCP 共享密钥或活动会话。Hosts 方案导入导出只处理草稿，不会隐式修改系统 Hosts。
+
+## 录制、回放与二进制文件
+
+录制工具直接订阅活动的串口或网络会话。录制写入同目录临时文件，停止并校验完成后才发布最终 `.edbgtrace`；失败或取消不会留下可被误认为完整录制的目标文件。`recording_export_source` 使用会话有界历史，`recording_replay` 按原时间节奏回放，只有指定串口目标时才重发 TX，RX 永不发送。
+
+二进制编辑器使用可见窗口和分页读取。`binary_read` 与 `binary_search` 有单次大小限制，`binary_replace` 只改内存补丁，只有 `binary_save` 会通过临时文件完整写入后原子替换目标。关闭未保存会话会按显式 MCP 选择丢弃未发布补丁，不绕过原文件权限或磁盘空间限制。
+
+## TLS 文件操作与秘密边界
+
+TLS 工具覆盖密钥、CSR、自签名证书、CA 签发、证书解析和 PKCS#12 导入导出。私钥只写入用户指定文件并以路径返回，不放入结构化结果；PFX 未提供密码时生成一次性随机密码并在该次导出结果中返回。摘要、HMAC、对称加解密、签名验签等可直接由数据计算完成的算法仍不批量加入 MCP。工具不会修改 Windows 信任存储。
+
 ## 能力取舍
 
 MCP 只承载需要访问真实资源、维持会话、占用设备、修改系统状态或执行特殊操作的能力。CIDR、HEX/Base64 转换、CRC 等模型可以直接完成且不接触外部资源的纯计算，不进入 MCP 工具目录，避免占用工具位和制造额外调用失败面。
@@ -190,7 +211,7 @@ terminal_read(session_id=ssh-session-…, after_sequence=42, wait_ms=2000)
 
 ## 验证入口
 
-MCP 协议、认证、工具过滤、串口收发、写入幂等、SSH TX/RX 序号、终端配置发现、远程命令、远程文件读写、VNC、iperf3、TCP 端口探测、路由追踪、TCP 收发、连接中心状态、共享服务 CRUD、虚拟串口对发现、S3 列表与任务化传输、下载管理器任务、内网发现、本机信息和常用 Harness 配置安装可通过：
+MCP 协议、认证、工具过滤、串口收发、写入幂等、SSH TX/RX 序号、终端配置发现、远程命令、远程文件读写、VNC、iperf3、TCP 端口探测、路由追踪、TCP 收发、连接中心状态、共享服务 CRUD、虚拟串口对发现、S3 列表与任务化传输、下载管理器任务、内网发现、本机信息、配置/日志/预设/Hosts 草稿、录制回放、二进制编辑、TLS 文件操作和常用 Harness 配置安装可通过：
 
 ```powershell
 dotnet build tests/EmbedDesk.App.SmokeTests/EmbedDesk.App.SmokeTests.csproj

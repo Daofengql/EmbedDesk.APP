@@ -20,7 +20,9 @@ using EmbedDesk.Infrastructure.Networking;
 using EmbedDesk.Infrastructure.Remote;
 using EmbedDesk.Infrastructure.Serial;
 using EmbedDesk.Infrastructure.SystemInfo;
+using EmbedDesk.Infrastructure.Security;
 using EmbedDesk.Mcp;
+using EmbedDesk.Protocols;
 using ModelContextProtocol;
 
 namespace EmbedDesk.App.Mcp;
@@ -54,7 +56,13 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     private readonly object _downloadStartSync = new();    private readonly ConcurrentDictionary<string, LanFileTaskEntry> _lanFileTasks = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _lanTaskRequests = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> _lanTaskOrder = new();
-    private readonly object _lanTaskStartSync = new();    private readonly ConcurrentDictionary<string, DebugAutomationSession> _debugSessions = new(StringComparer.Ordinal);    private readonly ConcurrentDictionary<string, RemoteFileTaskEntry> _remoteFileTasks = new(StringComparer.Ordinal);
+    private readonly object _lanTaskStartSync = new();    private readonly ConcurrentDictionary<string, DebugAutomationSession> _debugSessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, RecordingTaskEntry> _recordingTasks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _recordingRequests = new(StringComparer.Ordinal);
+    private readonly ConcurrentQueue<string> _recordingTaskOrder = new();
+    private readonly object _recordingStartSync = new();
+    private readonly ConcurrentDictionary<string, BinaryAutomationSession> _binarySessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, RemoteFileTaskEntry> _remoteFileTasks = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _remoteFileTaskRequests = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> _remoteFileTaskOrder = new();
     private readonly object _remoteFileTaskStartSync = new();
@@ -85,7 +93,7 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
             sessions.Count + desktopCount + iperfCount + debugCount,
             new McpCapabilitySummary(true, _settings.AllowSerialWrites, true, _settings.AllowTransportWrites, _settings.AllowDeviceControl,
                 true, _settings.AllowTerminalWrites, _settings.AllowRemoteExec, _settings.AllowActiveProbes, _settings.AllowRemoteFiles,
-                _settings.AllowRemoteFileWrites, _settings.AllowHighRiskOperations, _settings.AllowDesktopScreenshots, _settings.AllowDesktopInput, _settings.AllowIperf3, _settings.AllowNetworkDiscovery, _settings.AllowSystemInfo, _settings.AllowS3, _settings.AllowDownloads, _settings.AllowLanFiles, _settings.AllowPidTools, _settings.AllowCameraTools),
+                _settings.AllowRemoteFileWrites, _settings.AllowHighRiskOperations, _settings.AllowDesktopScreenshots, _settings.AllowDesktopInput, _settings.AllowIperf3, _settings.AllowNetworkDiscovery, _settings.AllowSystemInfo, _settings.AllowS3, _settings.AllowDownloads, _settings.AllowLanFiles, _settings.AllowPidTools, _settings.AllowCameraTools, _settings.AllowAppManagement, _settings.AllowRecordingTools, _settings.AllowBinaryEditor, _settings.AllowTlsCertificateTools),
             _settings.AllowHighRiskOperations
                 ? "Loopback-only, bearer-token protected. High-risk tools can bypass native confirmation for explicitly scoped operations."
                 : "Loopback-only, bearer-token protected. Destructive device and media operations require high-risk mode.");
@@ -953,6 +961,924 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
                 pair.Problem.Length == 0, pair.Problem))
             .ToArray(), cancellationToken);
     }
+    public Task<McpLogPage> ReadLogsAsync(long afterSequence, int limit, string? category, string? kind,
+        string? search, CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        return OnUiAsync(() =>
+        {
+            var take = Math.Clamp(limit, 1, 1000);
+            var cursor = Math.Max(0, afterSequence);
+            var lastSequence = _model.Logs.FirstOrDefault()?.Sequence ?? 0;
+            var normalizedCategory = category?.Trim();
+            var normalizedKind = kind?.Trim();
+            var normalizedSearch = search?.Trim();
+            var matches = _model.Logs
+                .Where(row => row.Sequence > cursor)
+                .Where(row => string.IsNullOrWhiteSpace(normalizedCategory)
+                    || string.Equals(row.Category, normalizedCategory, StringComparison.OrdinalIgnoreCase))
+                .Where(row => string.IsNullOrWhiteSpace(normalizedKind)
+                    || string.Equals(row.Kind.ToString(), normalizedKind, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(row.KindLabel, normalizedKind, StringComparison.OrdinalIgnoreCase))
+                .Where(row => string.IsNullOrWhiteSpace(normalizedSearch)
+                    || row.FullText.Contains(normalizedSearch, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(row => row.Sequence)
+                .ToArray();
+            var page = matches.Take(take).Select(ToLogEntry).ToArray();
+            var next = page.Length > 0 ? page[^1].Sequence : lastSequence;
+            return new McpLogPage(next, lastSequence, matches.Length > page.Length, page);
+        });
+    }
+
+    public Task<McpLogClearResult> ClearLogsAsync(CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        return OnUiAsync(() =>
+        {
+            var removed = _model.Logs.Count;
+            _model.Logs.Clear();
+            return new McpLogClearResult(removed, 0);
+        });
+    }
+
+    public Task<IReadOnlyList<McpRemoteProfile>> ListRemoteProfilesAsync(CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        return OnUiAsync<IReadOnlyList<McpRemoteProfile>>(() =>
+        {
+            var workspace = _model.RemoteDebug
+                ?? throw new McpException("REMOTE_WORKSPACE_UNAVAILABLE: The remote workspace is not mounted.");
+            return workspace.Profiles.Select(profile => ToRemoteProfile(profile,
+                workspace.IsProfileOpenForAutomation(profile.Name))).ToArray();
+        });
+    }
+
+    public Task<McpRemoteProfile> SaveRemoteProfileAsync(string name, string protocol, string host, int port,
+        string username, bool acceptUnknownHostKey, string authenticationMode, string privateKeyPath,
+        string s3Region, string s3Bucket, string? existingName, CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        return OnUiAsync(() =>
+        {
+            var workspace = _model.RemoteDebug
+                ?? throw new McpException("REMOTE_WORKSPACE_UNAVAILABLE: The remote workspace is not mounted.");
+            var parsedProtocol = ParseRemoteProtocol(protocol);
+            var normalizedName = RequireVisibleText(name, 64, "name");
+            var normalizedHost = (host ?? string.Empty).Trim();
+            var normalizedUsername = (username ?? string.Empty).Trim();
+            if (normalizedHost.Length > 255 || normalizedHost.Any(char.IsControl))
+                throw new ArgumentException("host must be at most 255 visible characters.");
+            if (normalizedUsername.Length > 255 || normalizedUsername.Any(char.IsControl))
+                throw new ArgumentException("username must be at most 255 visible characters.");
+            if (port == 0) port = RemoteProfileEditorViewModel.DefaultPort(parsedProtocol);
+            if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
+
+            var parsedAuthentication = ParseAuthenticationMode(authenticationMode);
+            var normalizedKeyPath = (privateKeyPath ?? string.Empty).Trim();
+            if (parsedProtocol == RemoteProtocol.Ssh && parsedAuthentication == RemoteAuthenticationMode.PrivateKey)
+            {
+                if (normalizedKeyPath.Length == 0 || !File.Exists(normalizedKeyPath))
+                    throw new McpException("SSH_KEY_NOT_FOUND: The selected private-key file does not exist.");
+                workspace.AddSshKey(Path.GetFullPath(normalizedKeyPath));
+            }
+            else
+            {
+                normalizedKeyPath = string.Empty;
+            }
+
+            if (parsedProtocol != RemoteProtocol.S3 && normalizedHost.Length == 0)
+                throw new ArgumentException("host is required for non-S3 profiles.");
+            var normalizedRegion = (s3Region ?? string.Empty).Trim();
+            if (normalizedRegion.Length is < 1 or > 64 || normalizedRegion.Any(char.IsControl))
+                throw new ArgumentException("s3_region must contain 1-64 visible characters.");
+            var normalizedBucket = (s3Bucket ?? string.Empty).Trim();
+            if (normalizedBucket.Length > 255 || normalizedBucket.Any(char.IsControl))
+                throw new ArgumentException("s3_bucket must be at most 255 visible characters.");
+
+            var draft = new RemoteConnectionProfile
+            {
+                Name = normalizedName,
+                Protocol = parsedProtocol,
+                Host = normalizedHost,
+                Port = port,
+                Username = normalizedUsername,
+                AcceptUnknownHostKey = acceptUnknownHostKey,
+                AuthenticationMode = parsedAuthentication,
+                PrivateKeyPath = normalizedKeyPath,
+                S3Region = normalizedRegion,
+                S3Bucket = normalizedBucket
+            };
+            var saved = workspace.SaveProfileForAutomation(draft, existingName);
+            return ToRemoteProfile(saved, workspace.IsProfileOpenForAutomation(saved.Name));
+        });
+    }
+
+    public Task<McpRemoteProfile> DeleteRemoteProfileAsync(string name, CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        return OnUiAsync(() =>
+        {
+            var workspace = _model.RemoteDebug
+                ?? throw new McpException("REMOTE_WORKSPACE_UNAVAILABLE: The remote workspace is not mounted.");
+            var wasOpen = workspace.IsProfileOpenForAutomation(name);
+            var removed = workspace.DeleteProfileForAutomation(name);
+            return ToRemoteProfile(removed, wasOpen);
+        });
+    }
+
+    public Task<McpCredentialPromptResult> PromptRemoteCredentialAsync(string name, string credentialKind,
+        CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        cancellationToken.ThrowIfCancellationRequested();
+        return OnUiAsync(() =>
+        {
+            var workspace = _model.RemoteDebug
+                ?? throw new McpException("REMOTE_WORKSPACE_UNAVAILABLE: The remote workspace is not mounted.");
+            var profile = workspace.Profiles.FirstOrDefault(item =>
+                string.Equals(item.Name, name?.Trim(), StringComparison.OrdinalIgnoreCase))
+                ?? throw new McpException("REMOTE_PROFILE_NOT_FOUND: The saved remote profile no longer exists.");
+            var kind = (credentialKind ?? "auto").Trim().ToLowerInvariant();
+            if (kind == "auto")
+                kind = profile.Protocol == RemoteProtocol.S3 ? "s3"
+                    : profile.AuthenticationMode == RemoteAuthenticationMode.PrivateKey ? "private_key_passphrase"
+                    : "password";
+            if (kind is not ("password" or "private_key_passphrase" or "s3"))
+                throw new ArgumentException("credential_kind must be auto, password, private_key_passphrase or s3.");
+            if (kind == "s3" && profile.Protocol != RemoteProtocol.S3)
+                throw new ArgumentException("S3 credentials are only valid for S3 profiles.");
+            if (kind != "s3" && profile.Protocol == RemoteProtocol.S3)
+                throw new ArgumentException("Use credential_kind=s3 for S3 profiles.");
+            var dialog = new RemoteCredentialPromptWindow(profile, kind)
+            {
+                Owner = Application.Current?.MainWindow is { IsVisible: true } owner ? owner : null
+            };
+            if (dialog.ShowDialog() != true)
+                return new McpCredentialPromptResult(profile.Name, kind, false, "用户取消了凭据输入。");
+            if (kind == "s3")
+            {
+                profile.S3AccessKeyId = dialog.AccessKeyId;
+                profile.S3SecretAccessKey = dialog.Secret;
+            }
+            else if (kind == "private_key_passphrase")
+            {
+                profile.PrivateKeyPassphrase = dialog.Secret;
+            }
+            else
+            {
+                profile.Password = dialog.Secret;
+            }
+            return new McpCredentialPromptResult(profile.Name, kind, true,
+                "凭据已放入当前进程内，未通过 MCP 返回，也未写入配置文件。");
+        });
+    }
+
+    public Task<IReadOnlyList<string>> ListSshKeysAsync(CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        return OnUiAsync<IReadOnlyList<string>>(() =>
+            (_model.RemoteDebug ?? throw new McpException("REMOTE_WORKSPACE_UNAVAILABLE: The remote workspace is not mounted."))
+            .SshKeys.ToArray());
+    }
+
+    public Task<McpSshKeyChange> AddSshKeyAsync(string path, CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        return OnUiAsync(() =>
+        {
+            if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("path is required.");
+            var fullPath = Path.GetFullPath(path.Trim());
+            if (!File.Exists(fullPath)) throw new McpException("SSH_KEY_NOT_FOUND: The private-key file does not exist.");
+            var workspace = _model.RemoteDebug
+                ?? throw new McpException("REMOTE_WORKSPACE_UNAVAILABLE: The remote workspace is not mounted.");
+            workspace.AddSshKey(fullPath);
+            return new McpSshKeyChange(fullPath, true);
+        });
+    }
+
+    public Task<McpSshKeyChange> RemoveSshKeyAsync(string path, CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        return OnUiAsync(() =>
+        {
+            if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("path is required.");
+            var fullPath = Path.GetFullPath(path.Trim());
+            var workspace = _model.RemoteDebug
+                ?? throw new McpException("REMOTE_WORKSPACE_UNAVAILABLE: The remote workspace is not mounted.");
+            var existing = workspace.SshKeys.FirstOrDefault(item =>
+                string.Equals(item, fullPath, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null) workspace.RemoveSshKey(existing);
+            return new McpSshKeyChange(fullPath, false);
+        });
+    }
+
+    public Task<IReadOnlyList<McpStcpTunnel>> ListStcpTunnelsAsync(CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        return OnUiAsync<IReadOnlyList<McpStcpTunnel>>(() =>
+            _model.AppSettings.GetStcpTunnels().Select(profile => ToStcpTunnel(profile, HasStcpSecret(profile))).ToArray());
+    }
+
+    public Task<McpStcpTunnelSaveResult> SaveStcpTunnelAsync(string? profileId, string name, string role,
+        string serverAddress, int serverPort, string serviceName, string targetHost, int targetPort,
+        int localPort, int maxBytesPerSecond, bool enabled, string? secret,
+        CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        return OnUiAsync(() =>
+        {
+            Guid id;
+            StcpTunnelProfile? existing = null;
+            if (string.IsNullOrWhiteSpace(profileId))
+            {
+                id = Guid.NewGuid();
+            }
+            else
+            {
+                if (!Guid.TryParse(profileId.Trim(), out id))
+                    throw new ArgumentException("profile_id must be a GUID.");
+                existing = _model.AppSettings.GetStcpTunnels().FirstOrDefault(item => item.Id == id)
+                    ?? throw new McpException("STCP_PROFILE_NOT_FOUND: The saved STCP profile no longer exists.");
+            }
+
+            var credentialTarget = existing?.CredentialTarget;
+            if (string.IsNullOrWhiteSpace(credentialTarget)) credentialTarget = StcpTunnelProfile.CreateCredentialTarget(id);
+            var suppliedSecret = secret ?? string.Empty;
+            var existingSecret = existing is null ? null : StcpCredentialStore.Read(existing.CredentialTarget);
+            string? generatedSecret = null;
+            var effectiveSecret = suppliedSecret.Length > 0 ? suppliedSecret : existingSecret;
+            if (string.IsNullOrEmpty(effectiveSecret))
+            {
+                effectiveSecret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+                    .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+                generatedSecret = effectiveSecret;
+            }
+
+            var profile = new StcpTunnelProfile
+            {
+                Id = id,
+                Name = RequireVisibleText(name, 64, "name"),
+                Role = ParseStcpRole(role),
+                ServerAddress = RequireVisibleText(serverAddress, 255, "server_address"),
+                ServerPort = serverPort,
+                ServiceName = RequireVisibleText(serviceName, 64, "service_name"),
+                TargetHost = (targetHost ?? string.Empty).Trim(),
+                TargetPort = targetPort,
+                LocalPort = localPort,
+                MaxBytesPerSecond = maxBytesPerSecond,
+                Enabled = enabled,
+                CredentialTarget = credentialTarget
+            };
+            profile.Validate();
+            StcpProtocol.Validate(profile.ToDefinition(effectiveSecret));
+            var created = existing is null;
+            try
+            {
+                StcpCredentialStore.Save(credentialTarget, effectiveSecret);
+                _model.AppSettings.SaveStcpTunnel(profile);
+            }
+            catch
+            {
+                if (created) { try { StcpCredentialStore.Delete(credentialTarget); } catch { } }
+                throw;
+            }
+            return new McpStcpTunnelSaveResult(ToStcpTunnel(profile, true), created, generatedSecret);
+        });
+    }
+
+    public Task<McpStcpTunnel> DeleteStcpTunnelAsync(string profileId, CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        return OnUiAsync(() =>
+        {
+            if (!Guid.TryParse(profileId?.Trim(), out var id)) throw new ArgumentException("profile_id must be a GUID.");
+            var profile = _model.AppSettings.GetStcpTunnels().FirstOrDefault(item => item.Id == id)
+                ?? throw new McpException("STCP_PROFILE_NOT_FOUND: The saved STCP profile no longer exists.");
+            var hadSecret = HasStcpSecret(profile);
+            StcpCredentialStore.Delete(profile.CredentialTarget);
+            _model.AppSettings.DeleteStcpTunnel(id);
+            return ToStcpTunnel(profile, hadSecret);
+        });
+    }
+
+    public Task<McpConfigurationExportResult> ExportConfigurationAsync(string path, bool overwrite,
+        CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("path is required.");
+        var fullPath = Path.GetFullPath(path.Trim());
+        var parent = Path.GetDirectoryName(fullPath);
+        if (string.IsNullOrWhiteSpace(parent) || !Directory.Exists(parent))
+            throw new McpException("CONFIGURATION_DIRECTORY_NOT_FOUND: The export destination directory does not exist.");
+        if (File.Exists(fullPath) && !overwrite)
+            throw new McpException("CONFIGURATION_EXISTS: The destination file already exists; pass overwrite=true to replace it.");
+
+        return OnUiAsync(() =>
+        {
+            var remote = _model.RemoteDebug?.Profiles ?? [];
+            var network = _model.GetNetworkPresets();
+            var serialBridge = _model.GetSerialBridgePresets();
+            var stcp = _model.AppSettings.GetStcpTunnels();
+            var debug = _model.AppSettings.GetDebugPresets();
+            var bytes = ConfigurationTransferService.Export(remote, network, serialBridge, stcp, debug);
+            WriteAtomicFile(fullPath, bytes);
+            return new McpConfigurationExportResult(fullPath, bytes.Length, remote.Count, network.Count,
+                serialBridge.Count, stcp.Count, debug.Count);
+        });
+    }
+
+    public Task<McpConfigurationImportResult> ImportConfigurationAsync(string path,
+        CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("path is required.");
+        var fullPath = Path.GetFullPath(path.Trim());
+        if (!File.Exists(fullPath)) throw new McpException("CONFIGURATION_NOT_FOUND: The configuration file does not exist.");
+        var length = new FileInfo(fullPath).Length;
+        if (length is <= 0 or > ConfigurationTransferService.MaximumFileBytes)
+            throw new McpException("CONFIGURATION_TOO_LARGE: The configuration file is empty or exceeds 1 MiB.");
+        var imported = ConfigurationTransferService.Import(File.ReadAllBytes(fullPath));
+        return OnUiAsync(() =>
+        {
+            var merged = _model.ImportConfiguration(imported);
+            return new McpConfigurationImportResult(fullPath, imported.RemoteProfiles.Count,
+                imported.NetworkPresets.Count, imported.SerialBridgePresets.Count, imported.StcpTunnels.Count,
+                imported.DebugPresets.Count, merged.Added, merged.Skipped);
+        });
+    }
+
+    public Task<IReadOnlyList<McpNetworkPreset>> ListNetworkPresetsAsync(CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        return OnUiAsync<IReadOnlyList<McpNetworkPreset>>(() =>
+            _model.GetNetworkPresets().Select(ToNetworkPreset).ToArray());
+    }
+
+    public Task<McpNetworkPreset> SaveNetworkPresetAsync(string? presetId, string name, string protocol, string mode,
+        string localHost, int localPort, string clientLocalAddress, string remoteHost, int remotePort,
+        bool autoReconnect, bool treatAsHttp, string mqttTopic, string mqttUsername, bool mqttUseTls,
+        CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        var id = ParseOptionalGuid(presetId);
+        var preset = new NetworkConnectionPreset
+        {
+            Id = id ?? Guid.NewGuid(),
+            Name = RequireVisibleText(name, 64, "name"),
+            Protocol = ParseTransportProtocol(protocol),
+            Mode = ParseTransportMode(mode),
+            LocalHost = RequireVisibleText(localHost, 255, "local_host"),
+            LocalPort = localPort,
+            ClientLocalAddress = clientLocalAddress?.Trim() ?? string.Empty,
+            RemoteHost = RequireVisibleText(remoteHost, 255, "remote_host"),
+            RemotePort = remotePort,
+            AutoReconnect = autoReconnect,
+            TreatAsHttp = treatAsHttp,
+            MqttTopic = mqttTopic?.Trim() ?? string.Empty,
+            MqttUsername = mqttUsername?.Trim() ?? string.Empty,
+            MqttUseTls = mqttUseTls
+        };
+        return OnUiAsync(() =>
+        {
+            _model.SaveNetworkPreset(preset);
+            return ToNetworkPreset(preset);
+        });
+    }
+
+    public Task<McpNetworkPreset> DeleteNetworkPresetAsync(string presetId, CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        if (!Guid.TryParse(presetId?.Trim(), out var id)) throw new ArgumentException("preset_id must be a GUID.");
+        return OnUiAsync(() =>
+        {
+            var preset = _model.GetNetworkPresets().FirstOrDefault(item => item.Id == id)
+                ?? throw new McpException("NETWORK_PRESET_NOT_FOUND: The saved network preset no longer exists.");
+            _model.DeleteNetworkPreset(id);
+            return ToNetworkPreset(preset);
+        });
+    }
+
+    public Task<IReadOnlyList<McpSerialBridgePreset>> ListSerialBridgePresetsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        return OnUiAsync<IReadOnlyList<McpSerialBridgePreset>>(() =>
+            _model.GetSerialBridgePresets().Select(ToSerialBridgePreset).ToArray());
+    }
+
+    public Task<McpSerialBridgePreset> SaveSerialBridgePresetAsync(string? presetId, string name, string host,
+        int port, CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        var preset = new SerialBridgeClientPreset
+        {
+            Id = ParseOptionalGuid(presetId) ?? Guid.NewGuid(),
+            Name = RequireVisibleText(name, 64, "name"),
+            Host = RequireVisibleText(host, 255, "host"),
+            Port = port
+        };
+        return OnUiAsync(() =>
+        {
+            _model.SaveSerialBridgePreset(preset);
+            return ToSerialBridgePreset(preset);
+        });
+    }
+
+    public Task<McpSerialBridgePreset> DeleteSerialBridgePresetAsync(string presetId,
+        CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        if (!Guid.TryParse(presetId?.Trim(), out var id)) throw new ArgumentException("preset_id must be a GUID.");
+        return OnUiAsync(() =>
+        {
+            var preset = _model.GetSerialBridgePresets().FirstOrDefault(item => item.Id == id)
+                ?? throw new McpException("SERIAL_BRIDGE_PRESET_NOT_FOUND: The saved serial bridge preset no longer exists.");
+            _model.DeleteSerialBridgePreset(id);
+            return ToSerialBridgePreset(preset);
+        });
+    }
+
+    public Task<IReadOnlyList<McpDebugPreset>> ListDebugPresetsAsync(CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        return OnUiAsync<IReadOnlyList<McpDebugPreset>>(() =>
+            _model.AppSettings.GetDebugPresets().Select(ToDebugPreset).ToArray());
+    }
+
+    public Task<McpDebugPreset> SaveDebugPresetAsync(string? presetId, string name, string transport, string host,
+        int port, string portName, int baudRate, int dataBits, string parity, string stopBits, string flowControl,
+        string localHost, int localPort, int timeoutMilliseconds, CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        var endpoint = BuildDebugEndpoint(transport, host, port, portName, baudRate, dataBits, parity, stopBits,
+            flowControl) with
+        {
+            LocalHost = localHost?.Trim() ?? "0.0.0.0",
+            LocalPort = localPort,
+            TimeoutMilliseconds = timeoutMilliseconds
+        };
+        DebugConnectionPreset.Validate(endpoint, allowUnconfiguredSerial: false);
+        var preset = new DebugConnectionPreset
+        {
+            Id = ParseOptionalGuid(presetId) ?? Guid.NewGuid(),
+            Name = RequireVisibleText(name, 64, "name"),
+            Endpoint = endpoint
+        };
+        return OnUiAsync(() =>
+        {
+            _model.AppSettings.SaveDebugPreset(preset);
+            return ToDebugPreset(preset);
+        });
+    }
+
+    public Task<McpDebugPreset> DeleteDebugPresetAsync(string presetId, CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        if (!Guid.TryParse(presetId?.Trim(), out var id)) throw new ArgumentException("preset_id must be a GUID.");
+        return OnUiAsync(() =>
+        {
+            var preset = _model.AppSettings.GetDebugPresets().FirstOrDefault(item => item.Id == id)
+                ?? throw new McpException("DEBUG_PRESET_NOT_FOUND: The saved debug preset no longer exists.");
+            _model.AppSettings.DeleteDebugPreset(id);
+            return ToDebugPreset(preset);
+        });
+    }
+
+    public Task<IReadOnlyList<McpRecordingSource>> ListRecordingSourcesAsync(CancellationToken cancellationToken = default)
+    {
+        RequireRecordingTools();
+        return OnUiAsync<IReadOnlyList<McpRecordingSource>>(() => _tracked.Values
+            .Where(session => session.Kind is "serial" or "transport")
+            .Select(session => new McpRecordingSource(session.SessionId, session.ToInfo().Title, session.Kind))
+            .OrderBy(source => source.Title, StringComparer.CurrentCultureIgnoreCase).ToArray());
+    }
+
+    public async Task<McpRecordingTask> StartRecordingAsync(string sessionId, string path, bool overwrite,
+        string? requestId, CancellationToken cancellationToken = default)
+    {
+        RequireRecordingTools();
+        var fullPath = NormalizeRecordingOutputPath(path, overwrite);
+        var source = await OnUiAsync(() =>
+        {
+            if (!_tracked.TryGetValue(sessionId ?? string.Empty, out var tracked) || tracked.Kind is not ("serial" or "transport"))
+                throw new McpException("RECORDING_SOURCE_NOT_FOUND: The live serial or network session no longer exists.");
+            return (tracked.Terminal, tracked.ToInfo().Title, tracked.SessionId);
+        });
+        var requestKey = RecordingRequestKey("recording_start", requestId);
+        lock (_recordingStartSync)
+        {
+            if (requestKey is not null && _recordingRequests.TryGetValue(requestKey, out var existingId)
+                && _recordingTasks.TryGetValue(existingId, out var existing)) return ToRecordingTask(existing);
+            var taskId = Guid.NewGuid().ToString("N");
+            var entry = new RecordingTaskEntry(taskId, "record", source.SessionId, source.Title, fullPath)
+                { Buffer = source.Terminal };
+            entry.Writer = new TrafficRecordingWriter(new FileStream(entry.TemporaryPath, FileMode.CreateNew,
+                FileAccess.Write, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.WriteThrough), source.Title);
+            entry.CaptureHandler = (timestamp, received, data) => CaptureRecording(entry, timestamp, received, data);
+            entry.Buffer.TrafficCaptured += entry.CaptureHandler;
+            _recordingTasks[taskId] = entry; _recordingTaskOrder.Enqueue(taskId); RememberRecordingRequest(requestKey, taskId);
+            entry.Work = ObserveRecordingAsync(entry);
+            return ToRecordingTask(entry);
+        }
+    }
+
+    public async Task<McpRecordingTask> StopRecordingAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        RequireRecordingTools();
+        var entry = FindRecordingTask(taskId);
+        if (entry.Operation != "record") throw new McpException("RECORDING_OPERATION_INVALID: Only a recording task can be stopped.");
+        DetachRecordingSource(entry);
+        if (entry.Writer is { } writer && entry.State == "recording")
+        {
+            entry.State = "stopping"; entry.Detail = "正在完成录制文件。"; await writer.DisposeAsync();
+        }
+        await AwaitRecordingWorkAsync(entry);
+        return ToRecordingTask(entry);
+    }
+
+    public Task<McpRecordingTask> GetRecordingStatusAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        RequireRecordingTools();
+        return Task.FromResult(ToRecordingTask(FindRecordingTask(taskId)));
+    }
+
+    public async Task<McpRecordingInfo> InspectRecordingAsync(string path, CancellationToken cancellationToken = default)
+    {
+        RequireRecordingTools();
+        if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("path is required.");
+        var fullPath = Path.GetFullPath(path.Trim());
+        if (!File.Exists(fullPath)) throw new McpException("RECORDING_NOT_FOUND: The .edbgtrace file does not exist.");
+        await using var file = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        var recording = await TrafficRecordingFile.LoadAsync(file, cancellationToken);
+        return new McpRecordingInfo(fullPath, recording.Source, recording.Records.Count,
+            recording.Records.Sum(record => (long)record.Data.Length),
+            recording.Records.Count == 0 ? null : recording.Records[0].Timestamp,
+            recording.Records.Count == 0 ? null : recording.Records[^1].Timestamp);
+    }
+
+    public async Task<McpRecordingTask> ExportRecordingSourceAsync(string sessionId, string path, bool overwrite,
+        string? requestId, CancellationToken cancellationToken = default)
+    {
+        RequireRecordingTools();
+        var fullPath = NormalizeRecordingOutputPath(path, overwrite);
+        var source = await OnUiAsync(() =>
+        {
+            if (!_tracked.TryGetValue(sessionId ?? string.Empty, out var tracked) || tracked.Kind is not ("serial" or "transport"))
+                throw new McpException("RECORDING_SOURCE_NOT_FOUND: The live serial or network session no longer exists.");
+            return (Records: tracked.Terminal.Entries.Select(entry => new TrafficRecord(entry.Timestamp,
+                entry.IsReceived, entry.Data.ToArray())).ToArray(), tracked.ToInfo().Title, tracked.SessionId);
+        });
+        var requestKey = RecordingRequestKey("recording_export", requestId);
+        lock (_recordingStartSync)
+        {
+            if (requestKey is not null && _recordingRequests.TryGetValue(requestKey, out var existingId)
+                && _recordingTasks.TryGetValue(existingId, out var existing)) return ToRecordingTask(existing);
+            var taskId = Guid.NewGuid().ToString("N");
+            var entry = new RecordingTaskEntry(taskId, "export", source.SessionId, source.Title, fullPath)
+                { State = "running", Detail = "正在导出会话历史。" };
+            _recordingTasks[taskId] = entry; _recordingTaskOrder.Enqueue(taskId); RememberRecordingRequest(requestKey, taskId);
+            entry.Work = ExportRecordingCoreAsync(entry, source.Records);
+            return ToRecordingTask(entry);
+        }
+    }
+
+    public async Task<McpRecordingTask> ReplayRecordingAsync(string path, string? targetSessionId, double speed,
+        string? requestId, CancellationToken cancellationToken = default)
+    {
+        RequireRecordingTools();
+        if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("path is required.");
+        if (!double.IsFinite(speed) || speed is < 0.1 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(speed), "speed must be between 0.1 and 100.");
+        var fullPath = Path.GetFullPath(path.Trim());
+        if (!File.Exists(fullPath)) throw new McpException("RECORDING_NOT_FOUND: The .edbgtrace file does not exist.");
+        SerialSessionViewModel? target = null;
+        if (!string.IsNullOrWhiteSpace(targetSessionId))
+            target = await OnUiAsync(() => _tracked.TryGetValue(targetSessionId.Trim(), out var tracked)
+                ? tracked.Owner as SerialSessionViewModel : null)
+                ?? throw new McpException("RECORDING_TARGET_NOT_SERIAL: The target session is not a live serial tab.");
+        var requestKey = RecordingRequestKey("recording_replay", requestId);
+        lock (_recordingStartSync)
+        {
+            if (requestKey is not null && _recordingRequests.TryGetValue(requestKey, out var existingId)
+                && _recordingTasks.TryGetValue(existingId, out var existing)) return ToRecordingTask(existing);
+            var taskId = Guid.NewGuid().ToString("N");
+            var entry = new RecordingTaskEntry(taskId, "replay", targetSessionId ?? string.Empty,
+                Path.GetFileName(fullPath), fullPath) { State = "loading", Detail = "正在读取录制文件。" };
+            _recordingTasks[taskId] = entry; _recordingTaskOrder.Enqueue(taskId); RememberRecordingRequest(requestKey, taskId);
+            entry.Work = ReplayRecordingCoreAsync(entry, target, speed);
+            return ToRecordingTask(entry);
+        }
+    }
+
+    public async Task<McpRecordingTask> CancelRecordingTaskAsync(string taskId,
+        CancellationToken cancellationToken = default)
+    {
+        RequireRecordingTools();
+        var entry = FindRecordingTask(taskId);
+        if (entry.State is "completed" or "failed" or "canceled") return ToRecordingTask(entry);
+        entry.State = "canceling"; entry.Detail = "正在取消并清理任务。"; entry.Cancellation.Cancel();
+        DetachRecordingSource(entry);
+        if (entry.Writer is { } writer) await writer.DisposeAsync();
+        await AwaitRecordingWorkAsync(entry);
+        entry.State = "canceled"; entry.UpdatedAt = DateTimeOffset.UtcNow;
+        return ToRecordingTask(entry);
+    }
+
+    public Task<McpBinarySessionInfo> OpenBinaryFileAsync(string path, CancellationToken cancellationToken = default)
+    {
+        RequireBinaryEditor();
+        if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("path is required.");
+        var fullPath = Path.GetFullPath(path.Trim());
+        if (!File.Exists(fullPath)) throw new McpException("BINARY_FILE_NOT_FOUND: The selected file does not exist.");
+        return OnUiAsync(async () =>
+        {
+            var sessionId = Guid.NewGuid().ToString("N");
+            var window = new BinaryEditorWindow();
+            window.Closed += (_, _) => { _binarySessions.TryRemove(sessionId, out var removed); removed?.Gate.Dispose(); };
+            window.Show();
+            try
+            {
+                await window.OpenForAutomationAsync(fullPath, cancellationToken);
+                var session = new BinaryAutomationSession(sessionId, window);
+                _binarySessions[sessionId] = session;
+                return ToBinaryInfo(session);
+            }
+            catch
+            {
+                await window.CloseForAutomationAsync();
+                window.Close();
+                throw;
+            }
+        });
+    }
+
+    public Task<McpBinarySessionInfo> GetBinaryStatusAsync(string sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        RequireBinaryEditor();
+        return OnUiAsync(() => ToBinaryInfo(FindBinary(sessionId)));
+    }
+
+    public async Task<McpBinaryReadResult> ReadBinaryAsync(string sessionId, long offset, int length,
+        CancellationToken cancellationToken = default)
+    {
+        RequireBinaryEditor();
+        if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
+        if (length is < 1 or > 65536) throw new ArgumentOutOfRangeException(nameof(length), "length must be 1-65536.");
+        var session = FindBinary(sessionId);
+        await session.Gate.WaitAsync(cancellationToken);
+        try
+        {
+            var bytes = await OnUiAsync(() => session.Window.ReadForAutomationAsync(offset, length, cancellationToken));
+            return new McpBinaryReadResult(sessionId, offset, bytes.Length, Convert.ToBase64String(bytes),
+                Convert.ToHexString(bytes));
+        }
+        finally { session.Gate.Release(); }
+    }
+
+    public async Task<McpBinarySearchResult> SearchBinaryAsync(string sessionId, string pattern, string encoding,
+        long start, CancellationToken cancellationToken = default)
+    {
+        RequireBinaryEditor();
+        var bytes = DecodeAutomationBytes(pattern, encoding, 256, allowEmpty: false);
+        if (start < 0) throw new ArgumentOutOfRangeException(nameof(start));
+        var session = FindBinary(sessionId);
+        await session.Gate.WaitAsync(cancellationToken);
+        try
+        {
+            var found = await OnUiAsync(() => session.Window.FindForAutomationAsync(bytes, start, cancellationToken));
+            return new McpBinarySearchResult(sessionId, found, found >= 0);
+        }
+        finally { session.Gate.Release(); }
+    }
+
+    public async Task<McpBinarySessionInfo> ReplaceBinaryAsync(string sessionId, long offset, string data,
+        string encoding, CancellationToken cancellationToken = default)
+    {
+        RequireBinaryEditor();
+        var bytes = DecodeAutomationBytes(data, encoding, 256, allowEmpty: false);
+        if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
+        var session = FindBinary(sessionId);
+        await session.Gate.WaitAsync(cancellationToken);
+        try
+        {
+            await OnUiTaskAsync(() => session.Window.ReplaceForAutomationAsync(offset, bytes, cancellationToken));
+            return await OnUiAsync(() => ToBinaryInfo(session));
+        }
+        finally { session.Gate.Release(); }
+    }
+
+    public async Task<McpBinarySessionInfo> UndoBinaryAsync(string sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        RequireBinaryEditor();
+        var session = FindBinary(sessionId);
+        await session.Gate.WaitAsync(cancellationToken);
+        try
+        {
+            await OnUiTaskAsync(() => session.Window.UndoForAutomationAsync());
+            return await OnUiAsync(() => ToBinaryInfo(session));
+        }
+        finally { session.Gate.Release(); }
+    }
+
+    public async Task<McpBinarySessionInfo> RedoBinaryAsync(string sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        RequireBinaryEditor();
+        var session = FindBinary(sessionId);
+        await session.Gate.WaitAsync(cancellationToken);
+        try
+        {
+            await OnUiTaskAsync(() => session.Window.RedoForAutomationAsync());
+            return await OnUiAsync(() => ToBinaryInfo(session));
+        }
+        finally { session.Gate.Release(); }
+    }
+
+    public async Task<McpBinaryMutationResult> SaveBinaryAsync(string sessionId, string? path,
+        CancellationToken cancellationToken = default)
+    {
+        RequireBinaryEditor();
+        var session = FindBinary(sessionId);
+        var target = string.IsNullOrWhiteSpace(path)
+            ? await OnUiAsync(() => session.Window.AutomationFilePath)
+            : NormalizeOutputPath(path, "path");
+        await session.Gate.WaitAsync(cancellationToken);
+        try
+        {
+            var modified = await OnUiAsync(() => session.Window.AutomationModifiedBytes);
+            await OnUiTaskAsync(() => session.Window.SaveForAutomationAsync(target, cancellationToken));
+            return new McpBinaryMutationResult(sessionId, "save", 0, modified, true, target);
+        }
+        finally { session.Gate.Release(); }
+    }
+
+    public async Task CloseBinaryAsync(string sessionId, CancellationToken cancellationToken = default)
+    {
+        RequireBinaryEditor();
+        if (!_binarySessions.TryRemove(sessionId, out var session)) return;
+        await session.Gate.WaitAsync(cancellationToken);
+        try
+        {
+            await OnUiTaskAsync(async () =>
+            {
+                await session.Window.CloseForAutomationAsync();
+                session.Window.Close();
+            });
+        }
+        finally
+        {
+            session.Gate.Release();
+            session.Gate.Dispose();
+        }
+    }
+
+    public Task<McpTlsArtifactResult> GenerateTlsKeyAsync(string algorithm, string privateKeyPath,
+        string publicKeyPath, bool overwrite, CancellationToken cancellationToken = default)
+    {
+        RequireTlsCertificateTools();
+        var privatePath = PrepareTlsOutputPath(privateKeyPath, overwrite);
+        var publicPath = PrepareTlsOutputPath(publicKeyPath, overwrite);
+        if (string.Equals(privatePath, publicPath, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Private-key and public-key paths must differ.");
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var key = CertificateCryptoService.GenerateKey(ParseCertificateAlgorithm(algorithm));
+            WriteTextAtomically(privatePath, key.PrivateKeyPem);
+            WriteTextAtomically(publicPath, key.PublicKeyPem);
+            return new McpTlsArtifactResult("generate_key", string.Empty, privatePath, publicPath,
+                string.Empty, string.Empty, null);
+        }, cancellationToken);
+    }
+
+    public Task<McpTlsArtifactResult> GenerateTlsCsrAsync(string algorithm, string subject,
+        IReadOnlyList<string> subjectAlternativeNames, string csrPath, string privateKeyPath,
+        string publicKeyPath, bool overwrite, CancellationToken cancellationToken = default)
+    {
+        RequireTlsCertificateTools();
+        var csr = PrepareTlsOutputPath(csrPath, overwrite);
+        var privatePath = PrepareTlsOutputPath(privateKeyPath, overwrite);
+        var publicPath = PrepareTlsOutputPath(publicKeyPath, overwrite);
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var artifact = CertificateCryptoService.CreateSigningRequest(ParseCertificateAlgorithm(algorithm),
+                subject ?? string.Empty, subjectAlternativeNames ?? []);
+            WriteTextAtomically(csr, artifact.RequestPem);
+            WriteTextAtomically(privatePath, artifact.Key.PrivateKeyPem);
+            WriteTextAtomically(publicPath, artifact.Key.PublicKeyPem);
+            return new McpTlsArtifactResult("generate_csr", string.Empty, privatePath, publicPath, csr,
+                string.Empty, null);
+        }, cancellationToken);
+    }
+
+    public Task<McpTlsArtifactResult> GenerateTlsCertificateAsync(string algorithm, string subject,
+        IReadOnlyList<string> subjectAlternativeNames, int validDays, bool certificateAuthority,
+        bool serverAuthentication, bool clientAuthentication, string certificatePath,
+        string privateKeyPath, string publicKeyPath, bool overwrite, CancellationToken cancellationToken = default)
+    {
+        RequireTlsCertificateTools();
+        var certificate = PrepareTlsOutputPath(certificatePath, overwrite);
+        var privatePath = PrepareTlsOutputPath(privateKeyPath, overwrite);
+        var publicPath = PrepareTlsOutputPath(publicKeyPath, overwrite);
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var artifact = CertificateCryptoService.CreateSelfSigned(ParseCertificateAlgorithm(algorithm),
+                subject ?? string.Empty, subjectAlternativeNames ?? [], validDays, certificateAuthority,
+                serverAuthentication, clientAuthentication);
+            WriteTextAtomically(certificate, artifact.CertificatePem);
+            WriteTextAtomically(privatePath, artifact.Key.PrivateKeyPem);
+            WriteTextAtomically(publicPath, artifact.Key.PublicKeyPem);
+            return new McpTlsArtifactResult("generate_certificate", certificate, privatePath, publicPath,
+                string.Empty, string.Empty, null);
+        }, cancellationToken);
+    }
+
+    public Task<McpTlsArtifactResult> IssueTlsCertificateAsync(string csrPath, string caCertificatePath,
+        string caPrivateKeyPath, int validDays, string outputPath, bool overwrite,
+        CancellationToken cancellationToken = default)
+    {
+        RequireTlsCertificateTools();
+        var csrPathFull = RequireExistingFilePath(csrPath, "csr_path");
+        var caCertificateFull = RequireExistingFilePath(caCertificatePath, "ca_certificate_path");
+        var caKeyFull = RequireExistingFilePath(caPrivateKeyPath, "ca_private_key_path");
+        var output = PrepareTlsOutputPath(outputPath, overwrite);
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var requestPem = File.ReadAllText(csrPathFull);
+            var requestDer = CertificateCryptoService.ReadPem(requestPem, "CERTIFICATE REQUEST");
+            var caDer = CertificateCryptoService.ReadCertificate(caCertificateFull);
+            var caKeyPem = File.ReadAllText(caKeyFull);
+            var issuedDer = CertificateCryptoService.IssueCertificate(requestDer, caDer, caKeyPem, validDays);
+            WriteTextAtomically(output, CertificateCryptoService.ToPem("CERTIFICATE", issuedDer));
+            return new McpTlsArtifactResult("issue_certificate", output, string.Empty, string.Empty,
+                string.Empty, string.Empty, null);
+        }, cancellationToken);
+    }
+
+    public Task<McpTlsCertificateInfo> InspectTlsCertificateAsync(string path,
+        CancellationToken cancellationToken = default)
+    {
+        RequireTlsCertificateTools();
+        var fullPath = RequireExistingFilePath(path, "path");
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var details = CertificateCryptoService.InspectCertificate(CertificateCryptoService.ReadCertificate(fullPath));
+            return new McpTlsCertificateInfo(fullPath, details.Subject, details.Issuer, details.SerialNumber,
+                details.NotBefore, details.NotAfter, details.SignatureAlgorithm, details.PublicKeyAlgorithm,
+                details.PublicKeySize, details.SubjectAlternativeNames, details.KeyUsage,
+                details.ExtendedKeyUsage, details.Sha256, details.IsCertificateAuthority);
+        }, cancellationToken);
+    }
+
+    public Task<McpTlsArtifactResult> ImportTlsPkcs12Async(string path, string password,
+        string certificatePath, string privateKeyPath, bool overwrite, CancellationToken cancellationToken = default)
+    {
+        RequireTlsCertificateTools();
+        var input = RequireExistingFilePath(path, "path");
+        var certificate = PrepareTlsOutputPath(certificatePath, overwrite);
+        var privatePath = PrepareTlsOutputPath(privateKeyPath, overwrite);
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var imported = CertificateCryptoService.ImportPkcs12(CertificateCryptoService.ReadFile(input),
+                password ?? string.Empty);
+            WriteTextAtomically(certificate, imported.CertificatePem);
+            WriteTextAtomically(privatePath, imported.PrivateKeyPem);
+            return new McpTlsArtifactResult("import_pkcs12", certificate, privatePath, string.Empty,
+                string.Empty, string.Empty, null);
+        }, cancellationToken);
+    }
+
+    public Task<McpTlsArtifactResult> ExportTlsPkcs12Async(string certificatePath, string privateKeyPath,
+        string? password, string outputPath, bool overwrite, CancellationToken cancellationToken = default)
+    {
+        RequireTlsCertificateTools();
+        var certificate = RequireExistingFilePath(certificatePath, "certificate_path");
+        var privatePath = RequireExistingFilePath(privateKeyPath, "private_key_path");
+        var output = PrepareTlsOutputPath(outputPath, overwrite);
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var effectivePassword = string.IsNullOrEmpty(password)
+                ? Convert.ToBase64String(RandomNumberGenerator.GetBytes(24)).TrimEnd('=')
+                    .Replace('+', '-').Replace('/', '_')
+                : password;
+            var certificateDer = CertificateCryptoService.ReadCertificate(certificate);
+            var privateKeyPem = File.ReadAllText(privatePath);
+            var bytes = CertificateCryptoService.ExportPkcs12(certificateDer, privateKeyPem, effectivePassword);
+            WriteAtomicFile(output, bytes);
+            return new McpTlsArtifactResult("export_pkcs12", string.Empty, string.Empty, string.Empty,
+                string.Empty, output, string.IsNullOrEmpty(password) ? effectivePassword : null);
+        }, cancellationToken);
+    }
+
     public Task<IReadOnlyList<McpTerminalProfile>> ListTerminalProfilesAsync(CancellationToken cancellationToken = default) => OnUiAsync<IReadOnlyList<McpTerminalProfile>>(() =>
     {
         var profiles = new List<McpTerminalProfile>
@@ -1728,6 +2654,136 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         }, cancellationToken);
     }
 
+    public Task<McpHostsProfiles> ListHostsProfilesAsync(CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var store = new HostsManagerSettingsStore(_settingsDirectory);
+            return ToHostsProfiles(store.Load());
+        }, cancellationToken);
+    }
+
+    public Task<McpHostsProfiles> SaveHostsProfileAsync(string name, IReadOnlyList<McpHostsRule> rules,
+        bool select, CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        ArgumentNullException.ThrowIfNull(rules);
+        var normalizedName = RequireVisibleText(name, 64, "name");
+        var mappings = rules.Select(rule => new HostsMapping
+        {
+            Enabled = rule.Enabled,
+            Domain = rule?.Domain ?? string.Empty,
+            Address = rule?.Address ?? string.Empty,
+            Comment = rule?.Comment ?? string.Empty
+        }).ToArray();
+        _ = HostsMapping.Validate(mappings);
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var store = new HostsManagerSettingsStore(_settingsDirectory);
+            var settings = store.Load();
+            var profiles = settings.Profiles.ToList();
+            var index = profiles.FindIndex(profile => string.Equals(profile.Name, normalizedName, StringComparison.OrdinalIgnoreCase));
+            var saved = new HostsProfile { Name = normalizedName, Rules = mappings };
+            if (index < 0)
+            {
+                if (profiles.Count >= 50) throw new McpException("HOSTS_PROFILE_LIMIT: At most 50 Hosts profiles can be saved.");
+                profiles.Add(saved);
+                index = profiles.Count - 1;
+            }
+            else
+            {
+                profiles[index] = saved;
+            }
+            var selected = select ? index : Math.Clamp(settings.SelectedProfile, 0, profiles.Count - 1);
+            var updated = new HostsManagerSettings { SelectedProfile = selected, Profiles = profiles.ToArray() };
+            store.Save(updated);
+            return ToHostsProfiles(updated);
+        }, cancellationToken);
+    }
+
+    public Task<McpHostsProfiles> DeleteHostsProfileAsync(string name, CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        var normalizedName = RequireVisibleText(name, 64, "name");
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var store = new HostsManagerSettingsStore(_settingsDirectory);
+            var settings = store.Load();
+            var profiles = settings.Profiles.ToList();
+            if (profiles.Count <= 1)
+                throw new McpException("HOSTS_PROFILE_REQUIRED: At least one Hosts profile must remain.");
+            var index = profiles.FindIndex(profile => string.Equals(profile.Name, normalizedName, StringComparison.OrdinalIgnoreCase));
+            if (index < 0) throw new McpException("HOSTS_PROFILE_NOT_FOUND: The Hosts profile no longer exists.");
+            profiles.RemoveAt(index);
+            var selected = settings.SelectedProfile;
+            if (index < selected) selected--;
+            selected = Math.Clamp(selected, 0, profiles.Count - 1);
+            var updated = new HostsManagerSettings { SelectedProfile = selected, Profiles = profiles.ToArray() };
+            store.Save(updated);
+            return ToHostsProfiles(updated);
+        }, cancellationToken);
+    }
+
+    public Task<McpHostsConfigurationResult> ExportHostsProfilesAsync(string path, bool overwrite,
+        CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        var fullPath = NormalizeOutputPath(path, "path");
+        if (File.Exists(fullPath) && !overwrite)
+            throw new McpException("HOSTS_CONFIGURATION_EXISTS: The destination file already exists; pass overwrite=true to replace it.");
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var store = new HostsManagerSettingsStore(_settingsDirectory);
+            var settings = store.Load();
+            var bytes = HostsManagerSettingsStore.Serialize(settings);
+            WriteAtomicFile(fullPath, bytes);
+            return new McpHostsConfigurationResult(fullPath, settings.Profiles.Length,
+                settings.Profiles.Sum(profile => profile.Rules.Length));
+        }, cancellationToken);
+    }
+
+    public Task<McpHostsConfigurationResult> ImportHostsProfilesAsync(string path,
+        CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("path is required.");
+        var fullPath = Path.GetFullPath(path.Trim());
+        if (!File.Exists(fullPath)) throw new McpException("HOSTS_CONFIGURATION_NOT_FOUND: The Hosts profile file does not exist.");
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var settings = HostsManagerSettingsStore.Parse(HostsManagerSettingsStore.ReadBounded(fullPath));
+            var store = new HostsManagerSettingsStore(_settingsDirectory);
+            _ = store.Load();
+            store.Save(settings);
+            return new McpHostsConfigurationResult(fullPath, settings.Profiles.Length,
+                settings.Profiles.Sum(profile => profile.Rules.Length));
+        }, cancellationToken);
+    }
+
+    public Task<IReadOnlyList<McpHostsBackup>> ListHostsBackupsAsync(CancellationToken cancellationToken = default)
+    {
+        RequireAppManagement();
+        return Task.Run<IReadOnlyList<McpHostsBackup>>(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var directory = new HostsManagerSettingsStore(_settingsDirectory).BackupDirectory;
+            if (!Directory.Exists(directory)) return [];
+            return Directory.EnumerateFiles(directory, "hosts-*.bak", SearchOption.TopDirectoryOnly)
+                .Select(path => new FileInfo(path))
+                .OrderByDescending(file => file.LastWriteTimeUtc)
+                .Take(200)
+                .Select(file => new McpHostsBackup(file.FullName, file.Name,
+                    new DateTimeOffset(file.LastWriteTimeUtc), file.Length))
+                .ToArray();
+        }, cancellationToken);
+    }
+
     public async Task<McpHostsApplyResult> ApplyHostsAsync(IReadOnlyList<McpHostsRule> rules, string? requestId,
         CancellationToken cancellationToken = default)
     {
@@ -1765,6 +2821,29 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
             return new McpHostsApplyResult(0, backup, requestId, false);
         }, cancellationToken));
     }
+    public async Task<McpHostsRestoreResult> RestoreHostsBackupAsync(string path,
+        CancellationToken cancellationToken = default)
+    {
+        RequireHighRisk();
+        if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("path is required.");
+        var directory = Path.GetFullPath(new HostsManagerSettingsStore(_settingsDirectory).BackupDirectory);
+        var fullPath = Path.GetFullPath(path.Trim());
+        var prefix = directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            throw new McpException("HOSTS_BACKUP_PATH_INVALID: Only files in the EmbedDesk Hosts backup directory can be restored.");
+        if (!File.Exists(fullPath)) throw new McpException("HOSTS_BACKUP_NOT_FOUND: The selected Hosts backup no longer exists.");
+        var bytes = HostsManagerSettingsStore.ReadBounded(fullPath);
+        _ = HostsFileService.Decode(bytes);
+        return await Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var snapshot = _hosts.Read();
+            var safetyBackup = _hosts.Apply(snapshot, bytes, directory);
+            var flushed = HostsFileService.FlushDnsCache();
+            return new McpHostsRestoreResult(fullPath, safetyBackup, flushed);
+        }, cancellationToken);
+    }
+
     public async Task<McpRemotePathResult> DeleteRemotePathAsync(string sessionId, string path, bool directory,
         string? requestId, CancellationToken cancellationToken = default)
     {
@@ -2356,6 +3435,317 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     {
         public void Report(S3TransferProgress value) => report(value);
     }
+    private static string NormalizeRecordingOutputPath(string path, bool overwrite)
+    {
+        var fullPath = NormalizeOutputPath(path, "path");
+        if (File.Exists(fullPath) && !overwrite)
+            throw new McpException("RECORDING_EXISTS: The destination file already exists; pass overwrite=true to replace it.");
+        return fullPath;
+    }
+
+    private static string? RecordingRequestKey(string operation, string? requestId) =>
+        string.IsNullOrWhiteSpace(requestId) ? null : operation + ":" + requestId.Trim();
+
+    private void RememberRecordingRequest(string? key, string taskId)
+    {
+        if (key is null) return;
+        _recordingRequests[key] = taskId;
+        while (_recordingTaskOrder.Count > 512 && _recordingTaskOrder.TryDequeue(out var oldId))
+        {
+            if (_recordingTasks.TryGetValue(oldId, out var old) && old.State is "completed" or "failed" or "canceled")
+                _recordingTasks.TryRemove(oldId, out _);
+        }
+    }
+
+    private static void CaptureRecording(RecordingTaskEntry entry, DateTimeOffset timestamp, bool received,
+        ReadOnlyMemory<byte> data)
+    {
+        if (entry.Writer?.TryAppend(timestamp, received, data) != true) return;
+        Interlocked.Add(ref entry.Bytes, data.Length); Interlocked.Increment(ref entry.Records);
+        entry.UpdatedAt = DateTimeOffset.UtcNow;
+    }
+
+    private static void DetachRecordingSource(RecordingTaskEntry entry)
+    {
+        if (entry.Buffer is not null && entry.CaptureHandler is not null)
+            entry.Buffer.TrafficCaptured -= entry.CaptureHandler;
+        entry.CaptureHandler = null;
+    }
+
+    private async Task AwaitRecordingWorkAsync(RecordingTaskEntry entry)
+    {
+        try { await entry.Work; }
+        catch (OperationCanceledException) { entry.State = "canceled"; }
+        catch (Exception ex) { entry.State = "failed"; entry.Detail = ex.Message; }
+    }
+
+    private async Task ObserveRecordingAsync(RecordingTaskEntry entry)
+    {
+        try
+        {
+            await entry.Writer!.Completion;
+            if (entry.Cancellation.IsCancellationRequested)
+            {
+                entry.State = "canceled"; entry.Detail = "录制已取消。"; TryDeleteFile(entry.TemporaryPath);
+            }
+            else if (entry.Writer.Failure is { } failure)
+            {
+                entry.State = "failed"; entry.Detail = failure.Message; TryDeleteFile(entry.TemporaryPath);
+            }
+            else
+            {
+                PublishTemporaryFile(entry.TemporaryPath, entry.Path);
+                entry.State = "completed"; entry.Detail = "录制文件已保存。";
+            }
+        }
+        catch (Exception ex)
+        {
+            entry.State = "failed"; entry.Detail = ex.Message; TryDeleteFile(entry.TemporaryPath);
+        }
+        finally { DetachRecordingSource(entry); entry.UpdatedAt = DateTimeOffset.UtcNow; }
+    }
+
+    private async Task ExportRecordingCoreAsync(RecordingTaskEntry entry, IReadOnlyList<TrafficRecord> records)
+    {
+        try
+        {
+            entry.Cancellation.Token.ThrowIfCancellationRequested();
+            await using (var file = new FileStream(entry.TemporaryPath, FileMode.CreateNew, FileAccess.Write,
+                FileShare.None, 65536, FileOptions.Asynchronous | FileOptions.WriteThrough))
+            {
+                await TrafficRecordingFile.SaveAsync(file, new TrafficRecording(entry.Source, records),
+                    entry.Cancellation.Token);
+                await file.FlushAsync(entry.Cancellation.Token); file.Flush(true);
+            }
+            entry.Cancellation.Token.ThrowIfCancellationRequested();
+            PublishTemporaryFile(entry.TemporaryPath, entry.Path);
+            Interlocked.Exchange(ref entry.Bytes, records.Sum(record => (long)record.Data.Length));
+            Interlocked.Exchange(ref entry.Records, records.Count);
+            entry.State = "completed"; entry.Detail = "会话历史已导出。";
+        }
+        catch (OperationCanceledException) { entry.State = "canceled"; entry.Detail = "导出已取消。"; TryDeleteFile(entry.TemporaryPath); }
+        catch (Exception ex) { entry.State = "failed"; entry.Detail = ex.Message; TryDeleteFile(entry.TemporaryPath); }
+        finally { entry.UpdatedAt = DateTimeOffset.UtcNow; }
+    }
+
+    private async Task ReplayRecordingCoreAsync(RecordingTaskEntry entry, SerialSessionViewModel? target, double speed)
+    {
+        try
+        {
+            TrafficRecording recording;
+            await using (var file = new FileStream(entry.Path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                65536, FileOptions.Asynchronous | FileOptions.SequentialScan))
+                recording = await TrafficRecordingFile.LoadAsync(file, entry.Cancellation.Token);
+            Interlocked.Exchange(ref entry.Bytes, recording.Records.Sum(record => (long)record.Data.Length));
+            Interlocked.Exchange(ref entry.Records, recording.Records.Count);
+            entry.State = "running"; entry.Detail = target is null ? "正在按原始时间回放。" : "正在向串口重发 TX。";
+            if (target is not null)
+                await OnUiTaskAsync(() => target.ReplayRecordingAsync(recording.Records, speed, entry.Cancellation.Token));
+            else
+                await TrafficRecordingFile.ReplayAsync(recording.Records, speed, (_, token) =>
+                {
+                    token.ThrowIfCancellationRequested(); entry.UpdatedAt = DateTimeOffset.UtcNow; return Task.CompletedTask;
+                }, entry.Cancellation.Token);
+            entry.State = "completed"; entry.Detail = "回放完成。";
+        }
+        catch (OperationCanceledException) { entry.State = "canceled"; entry.Detail = "回放已取消。"; }
+        catch (Exception ex) { entry.State = "failed"; entry.Detail = ex.Message; }
+        finally { entry.UpdatedAt = DateTimeOffset.UtcNow; }
+    }
+
+    private static void PublishTemporaryFile(string temporaryPath, string path)
+    {
+        if (File.Exists(path)) File.Replace(temporaryPath, path, null);
+        else File.Move(temporaryPath, path);
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private static McpRecordingTask ToRecordingTask(RecordingTaskEntry entry)
+    {
+        lock (entry.Sync)
+            return new McpRecordingTask(entry.TaskId, entry.Operation, entry.State, entry.SourceSessionId,
+                entry.Source, entry.Path, Interlocked.Read(ref entry.Bytes), Interlocked.Read(ref entry.Records),
+                entry.Detail, entry.StartedAt, entry.UpdatedAt);
+    }
+
+    private static byte[] DecodeAutomationBytes(string value, string encoding, int maximumBytes, bool allowEmpty)
+    {
+        value ??= string.Empty;
+        var format = (encoding ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "hex" => ByteFormat.Hex,
+            "base64" or "b64" => ByteFormat.Base64,
+            "utf8" or "utf-8" => ByteFormat.Utf8,
+            "ascii" => ByteFormat.Ascii,
+            "utf16le" or "utf-16le" => ByteFormat.Utf16Le,
+            _ => throw new ArgumentException("encoding must be hex, base64, utf8, ascii or utf16le.")
+        };
+        var bytes = ByteUtilities.Decode(value, format);
+        if ((!allowEmpty && bytes.Length == 0) || bytes.Length > maximumBytes)
+            throw new ArgumentException($"Byte data must contain 1-{maximumBytes} bytes.");
+        return bytes;
+    }
+
+    private static McpBinarySessionInfo ToBinaryInfo(BinaryAutomationSession session) => new(
+        session.SessionId, session.Window.AutomationFilePath, session.Window.AutomationLength,
+        session.Window.AutomationModifiedBytes, session.Window.AutomationCanUndo, session.Window.AutomationCanRedo);
+
+    private static CertificateKeyAlgorithm ParseCertificateAlgorithm(string value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "rsa2048" or "rsa-2048" => CertificateKeyAlgorithm.Rsa2048,
+        "rsa3072" or "rsa-3072" => CertificateKeyAlgorithm.Rsa3072,
+        "rsa4096" or "rsa-4096" => CertificateKeyAlgorithm.Rsa4096,
+        "ecdsap256" or "p256" => CertificateKeyAlgorithm.EcdsaP256,
+        "ecdsap384" or "p384" => CertificateKeyAlgorithm.EcdsaP384,
+        "ecdsap521" or "p521" => CertificateKeyAlgorithm.EcdsaP521,
+        "ed25519" => CertificateKeyAlgorithm.Ed25519,
+        "ed448" => CertificateKeyAlgorithm.Ed448,
+        "sm2" => CertificateKeyAlgorithm.Sm2,
+        _ => throw new ArgumentException("algorithm must be rsa2048, rsa3072, rsa4096, ecdsap256, ecdsap384, ecdsap521, ed25519, ed448 or sm2.")
+    };
+
+    private static string PrepareTlsOutputPath(string path, bool overwrite)
+    {
+        var fullPath = NormalizeOutputPath(path, "path");
+        if (File.Exists(fullPath) && !overwrite)
+            throw new McpException("TLS_OUTPUT_EXISTS: The destination file already exists; pass overwrite=true to replace it.");
+        return fullPath;
+    }
+
+    private static string RequireExistingFilePath(string path, string parameterName)
+    {
+        if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException($"{parameterName} is required.");
+        var fullPath = Path.GetFullPath(path.Trim());
+        if (!File.Exists(fullPath)) throw new McpException($"{parameterName.ToUpperInvariant()}_NOT_FOUND: The selected file does not exist.");
+        return fullPath;
+    }
+
+    private static void WriteTextAtomically(string path, string value) =>
+        WriteAtomicFile(path, new System.Text.UTF8Encoding(false).GetBytes(value));
+
+    private void RequireTlsCertificateTools()
+    {
+        if (!_settings.AllowTlsCertificateTools)
+            throw new McpException("TLS_CERTIFICATE_TOOLS_DISABLED: Enable TLS certificate tools in EmbedDesk MCP settings before using this tool.");
+    }
+
+    private void RequireRecordingTools()
+    {
+        if (!_settings.AllowRecordingTools)
+            throw new McpException("RECORDING_DISABLED: Enable traffic recording tools in EmbedDesk MCP settings before using this tool.");
+    }
+
+    private void RequireBinaryEditor()
+    {
+        if (!_settings.AllowBinaryEditor)
+            throw new McpException("BINARY_EDITOR_DISABLED: Enable binary editor tools in EmbedDesk MCP settings before using this tool.");
+    }
+
+    private RecordingTaskEntry FindRecordingTask(string taskId) =>
+        _recordingTasks.TryGetValue(taskId ?? string.Empty, out var entry)
+            ? entry
+            : throw new McpException("RECORDING_TASK_NOT_FOUND: The recording or replay task no longer exists.");
+
+    private BinaryAutomationSession FindBinary(string sessionId) =>
+        _binarySessions.TryGetValue(sessionId ?? string.Empty, out var session)
+            ? session
+            : throw new McpException("BINARY_SESSION_NOT_FOUND: The binary editor tab is no longer open.");
+
+    private void RequireAppManagement()
+    {
+        if (!_settings.AllowAppManagement)
+            throw new McpException("APP_MANAGEMENT_DISABLED: Enable configuration, logs and tunnel management in EmbedDesk MCP settings before using this tool.");
+    }
+
+    private static McpLogEntry ToLogEntry(LogEntryViewModel row) => new(
+        row.Sequence, row.Timestamp, row.Category, row.Message, row.Kind.ToString(), row.FullText);
+
+    private static McpRemoteProfile ToRemoteProfile(RemoteConnectionProfile profile, bool isOpen)
+    {
+        var hasStoredCredential = false;
+        if (!string.IsNullOrWhiteSpace(profile.S3CredentialTarget))
+        {
+            try { hasStoredCredential = S3CredentialStore.Read(profile.S3CredentialTarget) is not null; }
+            catch (System.ComponentModel.Win32Exception) { }
+        }
+        return new McpRemoteProfile(profile.Name, profile.Protocol.ToString().ToLowerInvariant(), profile.Host,
+            profile.Port, profile.Username, profile.AcceptUnknownHostKey,
+            profile.AuthenticationMode.ToString().ToLowerInvariant(), profile.PrivateKeyPath,
+            profile.S3Region, profile.S3Bucket, hasStoredCredential, isOpen);
+    }
+
+    private static RemoteProtocol ParseRemoteProtocol(string value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "ssh" => RemoteProtocol.Ssh,
+        "telnet" => RemoteProtocol.Telnet,
+        "rdp" => RemoteProtocol.Rdp,
+        "vnc" => RemoteProtocol.Vnc,
+        "s3" => RemoteProtocol.S3,
+        _ => throw new ArgumentException("protocol must be ssh, telnet, rdp, vnc or s3.")
+    };
+
+    private static RemoteAuthenticationMode ParseAuthenticationMode(string value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "password" => RemoteAuthenticationMode.Password,
+        "privatekey" or "private-key" or "key" => RemoteAuthenticationMode.PrivateKey,
+        _ => throw new ArgumentException("authentication_mode must be password or private-key.")
+    };
+
+    private static StcpTunnelRole ParseStcpRole(string value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "service" => StcpTunnelRole.Service,
+        "visitor" => StcpTunnelRole.Visitor,
+        _ => throw new ArgumentException("role must be service or visitor.")
+    };
+
+    private static string RequireVisibleText(string? value, int maximumLength, string parameterName)
+    {
+        var normalized = value?.Trim() ?? string.Empty;
+        if (normalized.Length is 0 || normalized.Length > maximumLength || normalized.Any(char.IsControl))
+            throw new ArgumentException($"{parameterName} must contain 1-{maximumLength} visible characters.");
+        return normalized;
+    }
+
+    private static McpStcpTunnel ToStcpTunnel(StcpTunnelProfile profile, bool hasSecret) => new(
+        profile.Id.ToString("D"), profile.Name, profile.Role.ToString().ToLowerInvariant(), profile.ServerAddress,
+        profile.ServerPort, profile.ServiceName, profile.TargetHost, profile.TargetPort, profile.LocalPort,
+        profile.MaxBytesPerSecond, profile.Enabled, hasSecret);
+
+    private static bool HasStcpSecret(StcpTunnelProfile profile)
+    {
+        if (string.IsNullOrWhiteSpace(profile.CredentialTarget)) return false;
+        try { return StcpCredentialStore.Read(profile.CredentialTarget) is not null; }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+    }
+
+    private static void WriteAtomicFile(string path, byte[] bytes)
+    {
+        var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write,
+                       FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+            if (File.Exists(path)) File.Replace(temporary, path, null);
+            else File.Move(temporary, path);
+        }
+        finally
+        {
+            try { if (File.Exists(temporary)) File.Delete(temporary); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
     private void RequireDeviceControl()
     {
         if (!_settings.AllowDeviceControl)
@@ -2381,6 +3771,64 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
 
     private static McpHostsRule ToHostsRule(HostsMapping rule) =>
         new(rule.Enabled, rule.Domain, rule.Address, rule.Comment);
+
+    private static McpHostsProfiles ToHostsProfiles(HostsManagerSettings settings) => new(
+        settings.Profiles.Select((profile, index) => new McpHostsProfile(profile.Name,
+            index == settings.SelectedProfile, profile.Rules.Select(ToHostsRule).ToArray())).ToArray(),
+        settings.Profiles[settings.SelectedProfile].Name);
+
+    private static McpNetworkPreset ToNetworkPreset(NetworkConnectionPreset preset) => new(
+        preset.Id.ToString("D"), preset.Name, preset.Protocol.ToString().ToLowerInvariant(),
+        preset.Mode.ToString().ToLowerInvariant(), preset.LocalHost, preset.LocalPort,
+        preset.ClientLocalAddress, preset.RemoteHost, preset.RemotePort, preset.AutoReconnect,
+        preset.TreatAsHttp, preset.MqttTopic, preset.MqttUsername, preset.MqttUseTls);
+
+    private static McpSerialBridgePreset ToSerialBridgePreset(SerialBridgeClientPreset preset) => new(
+        preset.Id.ToString("D"), preset.Name, preset.Host, preset.Port);
+
+    private static McpDebugPreset ToDebugPreset(DebugConnectionPreset preset)
+    {
+        var endpoint = preset.Endpoint;
+        var serial = endpoint.Serial;
+        return new McpDebugPreset(preset.Id.ToString("D"), preset.Name,
+            endpoint.Transport.ToString().ToLowerInvariant(), endpoint.Host, endpoint.Port,
+            serial?.PortName ?? string.Empty, serial?.BaudRate ?? 0, serial?.DataBits ?? 0,
+            serial is null ? string.Empty : serial.Parity.ToString().ToLowerInvariant(),
+            serial is null ? string.Empty : serial.StopBits.ToString().ToLowerInvariant(),
+            serial is null ? string.Empty : serial.Handshake.ToString().ToLowerInvariant(),
+            endpoint.LocalHost, endpoint.LocalPort, endpoint.TimeoutMilliseconds);
+    }
+
+    private static Guid? ParseOptionalGuid(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        return Guid.TryParse(value.Trim(), out var id) ? id : throw new ArgumentException("preset_id must be a GUID.");
+    }
+
+    private static TransportProtocol ParseTransportProtocol(string value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "tcp" => TransportProtocol.Tcp,
+        "udp" => TransportProtocol.Udp,
+        "mqtt" => TransportProtocol.Mqtt,
+        _ => throw new ArgumentException("protocol must be tcp, udp or mqtt.")
+    };
+
+    private static TransportMode ParseTransportMode(string value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "client" => TransportMode.Client,
+        "server" => TransportMode.Server,
+        _ => throw new ArgumentException("mode must be client or server.")
+    };
+
+    private static string NormalizeOutputPath(string path, string parameterName)
+    {
+        if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException($"{parameterName} is required.");
+        var fullPath = Path.GetFullPath(path.Trim());
+        var parent = Path.GetDirectoryName(fullPath);
+        if (string.IsNullOrWhiteSpace(parent) || !Directory.Exists(parent))
+            throw new McpException("OUTPUT_DIRECTORY_NOT_FOUND: The destination directory does not exist.");
+        return fullPath;
+    }
 
     private static SharedServiceKind ParseSharedServiceKind(string value) => value?.Trim().ToLowerInvariant() switch
     {
@@ -2716,6 +4164,20 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         foreach (var task in sshFileTasks) task.Cancellation.Cancel();
         await Task.WhenAll(sshFileTasks.Select(task => task.Work));
         foreach (var task in sshFileTasks) task.Cancellation.Dispose();
+        var recordingTasks = _recordingTasks.Values.ToArray();
+        foreach (var task in recordingTasks) { task.Cancellation.Cancel(); DetachRecordingSource(task); }
+        foreach (var task in recordingTasks)
+            if (task.Writer is { } writer) await writer.DisposeAsync();
+        await Task.WhenAll(recordingTasks.Select(task => task.Work));
+        foreach (var task in recordingTasks) task.Cancellation.Dispose();
+        _recordingTasks.Clear();
+        var binarySessions = _binarySessions.Values.ToArray();
+        _binarySessions.Clear();
+        foreach (var session in binarySessions)
+        {
+            await OnUiTaskAsync(async () => { await session.Window.CloseForAutomationAsync(); session.Window.Close(); });
+            session.Gate.Dispose();
+        }
         var servers = _iperfServers.Values.ToArray();
         _iperfServers.Clear();
         await Task.WhenAll(servers.Select(handle => handle.StopAsync()));
@@ -2809,6 +4271,36 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
             finally { _stop.Dispose(); }
         }
     }
+    private sealed class RecordingTaskEntry(string taskId, string operation, string sourceSessionId,
+        string source, string path)
+    {
+        internal object Sync { get; } = new();
+        internal string TaskId { get; } = taskId;
+        internal string Operation { get; } = operation;
+        internal string SourceSessionId { get; } = sourceSessionId;
+        internal string Source { get; } = source;
+        internal string Path { get; } = path;
+        internal string TemporaryPath { get; } = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        internal TerminalBufferViewModel? Buffer { get; init; }
+        internal TrafficRecordingWriter? Writer { get; set; }
+        internal Action<DateTimeOffset, bool, ReadOnlyMemory<byte>>? CaptureHandler { get; set; }
+        internal long Bytes;
+        internal long Records;
+        internal string State { get; set; } = "recording";
+        internal string Detail { get; set; } = "正在录制原始收发数据。";
+        internal DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
+        internal DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+        internal CancellationTokenSource Cancellation { get; } = new();
+        internal Task Work { get; set; } = Task.CompletedTask;
+    }
+
+    private sealed class BinaryAutomationSession(string sessionId, BinaryEditorWindow window)
+    {
+        internal string SessionId { get; } = sessionId;
+        internal BinaryEditorWindow Window { get; } = window;
+        internal SemaphoreSlim Gate { get; } = new(1, 1);
+    }
+
     private sealed class TrackedSession
     {
         private readonly object _writeGate = new();

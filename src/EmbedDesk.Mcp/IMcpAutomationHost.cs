@@ -119,6 +119,86 @@ public interface IMcpAutomationHost : IAsyncDisposable
         int qualityOfService, bool retain, string? requestId, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<McpTerminalProfile>> ListTerminalProfilesAsync(CancellationToken cancellationToken = default);
+    Task<McpLogPage> ReadLogsAsync(long afterSequence, int limit, string? category, string? kind, string? search,
+        CancellationToken cancellationToken = default);
+    Task<McpLogClearResult> ClearLogsAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpRemoteProfile>> ListRemoteProfilesAsync(CancellationToken cancellationToken = default);
+    Task<McpRemoteProfile> SaveRemoteProfileAsync(string name, string protocol, string host, int port,
+        string username, bool acceptUnknownHostKey, string authenticationMode, string privateKeyPath,
+        string s3Region, string s3Bucket, string? existingName, CancellationToken cancellationToken = default);
+    Task<McpRemoteProfile> DeleteRemoteProfileAsync(string name, CancellationToken cancellationToken = default);
+    Task<McpCredentialPromptResult> PromptRemoteCredentialAsync(string name, string credentialKind,
+        CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<string>> ListSshKeysAsync(CancellationToken cancellationToken = default);
+    Task<McpSshKeyChange> AddSshKeyAsync(string path, CancellationToken cancellationToken = default);
+    Task<McpSshKeyChange> RemoveSshKeyAsync(string path, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpStcpTunnel>> ListStcpTunnelsAsync(CancellationToken cancellationToken = default);
+    Task<McpStcpTunnelSaveResult> SaveStcpTunnelAsync(string? profileId, string name, string role,
+        string serverAddress, int serverPort, string serviceName, string targetHost, int targetPort,
+        int localPort, int maxBytesPerSecond, bool enabled, string? secret, CancellationToken cancellationToken = default);
+    Task<McpStcpTunnel> DeleteStcpTunnelAsync(string profileId, CancellationToken cancellationToken = default);
+    Task<McpConfigurationExportResult> ExportConfigurationAsync(string path, bool overwrite,
+        CancellationToken cancellationToken = default);
+    Task<McpConfigurationImportResult> ImportConfigurationAsync(string path,
+        CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpNetworkPreset>> ListNetworkPresetsAsync(CancellationToken cancellationToken = default);
+    Task<McpNetworkPreset> SaveNetworkPresetAsync(string? presetId, string name, string protocol, string mode,
+        string localHost, int localPort, string clientLocalAddress, string remoteHost, int remotePort,
+        bool autoReconnect, bool treatAsHttp, string mqttTopic, string mqttUsername, bool mqttUseTls,
+        CancellationToken cancellationToken = default);
+    Task<McpNetworkPreset> DeleteNetworkPresetAsync(string presetId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpSerialBridgePreset>> ListSerialBridgePresetsAsync(CancellationToken cancellationToken = default);
+    Task<McpSerialBridgePreset> SaveSerialBridgePresetAsync(string? presetId, string name, string host, int port,
+        CancellationToken cancellationToken = default);
+    Task<McpSerialBridgePreset> DeleteSerialBridgePresetAsync(string presetId,
+        CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpDebugPreset>> ListDebugPresetsAsync(CancellationToken cancellationToken = default);
+    Task<McpDebugPreset> SaveDebugPresetAsync(string? presetId, string name, string transport, string host,
+        int port, string portName, int baudRate, int dataBits, string parity, string stopBits, string flowControl,
+        string localHost, int localPort, int timeoutMilliseconds, CancellationToken cancellationToken = default);
+    Task<McpDebugPreset> DeleteDebugPresetAsync(string presetId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpRecordingSource>> ListRecordingSourcesAsync(CancellationToken cancellationToken = default);
+    Task<McpRecordingTask> StartRecordingAsync(string sessionId, string path, bool overwrite, string? requestId,
+        CancellationToken cancellationToken = default);
+    Task<McpRecordingTask> StopRecordingAsync(string taskId, CancellationToken cancellationToken = default);
+    Task<McpRecordingTask> GetRecordingStatusAsync(string taskId, CancellationToken cancellationToken = default);
+    Task<McpRecordingInfo> InspectRecordingAsync(string path, CancellationToken cancellationToken = default);
+    Task<McpRecordingTask> ExportRecordingSourceAsync(string sessionId, string path, bool overwrite,
+        string? requestId, CancellationToken cancellationToken = default);
+    Task<McpRecordingTask> ReplayRecordingAsync(string path, string? targetSessionId, double speed,
+        string? requestId, CancellationToken cancellationToken = default);
+    Task<McpRecordingTask> CancelRecordingTaskAsync(string taskId, CancellationToken cancellationToken = default);
+    Task<McpBinarySessionInfo> OpenBinaryFileAsync(string path, CancellationToken cancellationToken = default);
+    Task<McpBinarySessionInfo> GetBinaryStatusAsync(string sessionId, CancellationToken cancellationToken = default);
+    Task<McpBinaryReadResult> ReadBinaryAsync(string sessionId, long offset, int length,
+        CancellationToken cancellationToken = default);
+    Task<McpBinarySearchResult> SearchBinaryAsync(string sessionId, string pattern, string encoding,
+        long start, CancellationToken cancellationToken = default);
+    Task<McpBinarySessionInfo> ReplaceBinaryAsync(string sessionId, long offset, string data, string encoding,
+        CancellationToken cancellationToken = default);
+    Task<McpBinarySessionInfo> UndoBinaryAsync(string sessionId, CancellationToken cancellationToken = default);
+    Task<McpBinarySessionInfo> RedoBinaryAsync(string sessionId, CancellationToken cancellationToken = default);
+    Task<McpBinaryMutationResult> SaveBinaryAsync(string sessionId, string? path,
+        CancellationToken cancellationToken = default);
+    Task CloseBinaryAsync(string sessionId, CancellationToken cancellationToken = default);
+    Task<McpTlsArtifactResult> GenerateTlsKeyAsync(string algorithm, string privateKeyPath,
+        string publicKeyPath, bool overwrite, CancellationToken cancellationToken = default);
+    Task<McpTlsArtifactResult> GenerateTlsCsrAsync(string algorithm, string subject,
+        IReadOnlyList<string> subjectAlternativeNames, string csrPath, string privateKeyPath,
+        string publicKeyPath, bool overwrite, CancellationToken cancellationToken = default);
+    Task<McpTlsArtifactResult> GenerateTlsCertificateAsync(string algorithm, string subject,
+        IReadOnlyList<string> subjectAlternativeNames, int validDays, bool certificateAuthority,
+        bool serverAuthentication, bool clientAuthentication, string certificatePath,
+        string privateKeyPath, string publicKeyPath, bool overwrite, CancellationToken cancellationToken = default);
+    Task<McpTlsArtifactResult> IssueTlsCertificateAsync(string csrPath, string caCertificatePath,
+        string caPrivateKeyPath, int validDays, string outputPath, bool overwrite,
+        CancellationToken cancellationToken = default);
+    Task<McpTlsCertificateInfo> InspectTlsCertificateAsync(string path,
+        CancellationToken cancellationToken = default);
+    Task<McpTlsArtifactResult> ImportTlsPkcs12Async(string path, string password,
+        string certificatePath, string privateKeyPath, bool overwrite, CancellationToken cancellationToken = default);
+    Task<McpTlsArtifactResult> ExportTlsPkcs12Async(string certificatePath, string privateKeyPath,
+        string? password, string outputPath, bool overwrite, CancellationToken cancellationToken = default);
     Task<McpSessionInfo> OpenTerminalAsync(
         string profileName, CancellationToken cancellationToken = default);
     Task<McpReadPage> ReadTerminalAsync(
@@ -163,6 +243,16 @@ public interface IMcpAutomationHost : IAsyncDisposable
     Task DeleteMappingAsync(string ruleId, CancellationToken cancellationToken = default);
 
     Task<McpHostsStatus> GetHostsStatusAsync(CancellationToken cancellationToken = default);
+    Task<McpHostsProfiles> ListHostsProfilesAsync(CancellationToken cancellationToken = default);
+    Task<McpHostsProfiles> SaveHostsProfileAsync(string name, IReadOnlyList<McpHostsRule> rules, bool select,
+        CancellationToken cancellationToken = default);
+    Task<McpHostsProfiles> DeleteHostsProfileAsync(string name, CancellationToken cancellationToken = default);
+    Task<McpHostsConfigurationResult> ExportHostsProfilesAsync(string path, bool overwrite,
+        CancellationToken cancellationToken = default);
+    Task<McpHostsConfigurationResult> ImportHostsProfilesAsync(string path,
+        CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpHostsBackup>> ListHostsBackupsAsync(CancellationToken cancellationToken = default);
+    Task<McpHostsRestoreResult> RestoreHostsBackupAsync(string path, CancellationToken cancellationToken = default);
     Task<McpHostsApplyResult> ApplyHostsAsync(
         IReadOnlyList<McpHostsRule> rules, string? requestId, CancellationToken cancellationToken = default);
     Task<McpHostsApplyResult> RemoveHostsAsync(string? requestId, CancellationToken cancellationToken = default);

@@ -39,7 +39,7 @@ internal static class McpSmokeChecks
             Enabled = true, Port = port, AllowSerialWrites = true,
             AllowTransportWrites = true, AllowDeviceControl = true, AllowTerminalWrites = true,
             AllowRemoteExec = true, AllowRemoteFiles = true, AllowRemoteFileWrites = true, AllowActiveProbes = true, AllowHighRiskOperations = true,
-            AllowDesktopScreenshots = true, AllowDesktopInput = true, AllowIperf3 = true, AllowNetworkDiscovery = true, AllowSystemInfo = true, AllowS3 = true, AllowDownloads = true, AllowLanFiles = true, AllowPidTools = true, AllowCameraTools = true
+            AllowDesktopScreenshots = true, AllowDesktopInput = true, AllowIperf3 = true, AllowNetworkDiscovery = true, AllowSystemInfo = true, AllowS3 = true, AllowDownloads = true, AllowLanFiles = true, AllowPidTools = true, AllowCameraTools = true, AllowAppManagement = true, AllowRecordingTools = true, AllowBinaryEditor = true, AllowTlsCertificateTools = true
         };
         await model.InitializeAsync();
         await using var vncFixture = new VncMcpFixture();
@@ -642,6 +642,297 @@ internal static class McpSmokeChecks
             Require(registerRead.GetProperty("value").GetString()?.Contains("读取成功", StringComparison.Ordinal) == true,
                 "MCP camera register read returns the device response");
             _ = await CallResultAsync(client, host.Endpoint, token, 940, "camera_close", new { session_id = cameraSessionId });
+
+            model.Logs.Insert(0, new LogEntryViewModel(DateTimeOffset.UtcNow, "MCP Smoke", "bounded log entry",
+                TransportEventKind.Info, 900001));
+            var logPage = await CallAsync(client, host.Endpoint, token, 941, "app_logs_read", new
+            {
+                after_sequence = 900000, limit = 10, category = "MCP Smoke", kind = "info"
+            });
+            Require(logPage.GetProperty("entries").EnumerateArray().Any(item =>
+                    item.GetProperty("message").GetString() == "bounded log entry"),
+                "MCP app_logs_read returns bounded entries after a sequence cursor");
+            _ = await CallAsync(client, host.Endpoint, token, 942, "app_logs_clear", new { });
+            Require(model.Logs.Count == 0, "MCP app_logs_clear clears the in-memory log window");
+
+            var sshKey = Path.Combine(directory, "mcp-private-key.pem");
+            await File.WriteAllTextAsync(sshKey, "synthetic key reference");
+            var keyAdded = await CallAsync(client, host.Endpoint, token, 943, "ssh_key_add", new { path = sshKey });
+            var keyList = await CallAsync(client, host.Endpoint, token, 944, "ssh_keys", new { });
+            var keyArray = AsArray(keyList);
+            Require(keyAdded.GetProperty("registered").GetBoolean()
+                && keyArray.EnumerateArray().Any(item => item.GetString() == Path.GetFullPath(sshKey)),
+                "MCP registers an existing SSH private-key reference without reading its contents");
+
+            const string profileName = "MCP Managed SSH";
+            var savedProfile = await CallAsync(client, host.Endpoint, token, 945, "remote_profile_save", new
+            {
+                name = profileName, protocol = "ssh", host = "192.0.2.10", port = 2222, username = "agent",
+                authentication_mode = "private-key", private_key_path = sshKey, accept_unknown_host_key = true
+            });
+            Require(savedProfile.GetProperty("name").GetString() == profileName
+                && savedProfile.GetProperty("authenticationMode").GetString() == "privatekey",
+                "MCP saves non-secret remote profile metadata");
+            var profileList = await CallAsync(client, host.Endpoint, token, 946, "remote_profiles", new { });
+            Require(AsArray(profileList).EnumerateArray().Any(item => item.GetProperty("name").GetString() == profileName),
+                "MCP remote_profiles lists the saved profile");
+            var renamedProfile = await CallAsync(client, host.Endpoint, token, 947, "remote_profile_save", new
+            {
+                name = "MCP Managed SSH Renamed", protocol = "ssh", host = "192.0.2.10", port = 2222,
+                username = "agent", authentication_mode = "private-key", private_key_path = sshKey,
+                existing_name = profileName
+            });
+            Require(renamedProfile.GetProperty("name").GetString() == "MCP Managed SSH Renamed",
+                "MCP remote_profile_save updates and renames an existing profile");
+
+            var stcpSaved = await CallAsync(client, host.Endpoint, token, 948, "stcp_tunnel_save", new
+            {
+                name = "MCP STCP", role = "visitor", server_address = "relay.example.invalid", server_port = 7000,
+                service_name = "ssh", target_host = "127.0.0.1", target_port = 22, local_port = 22022,
+                max_bytes_per_second = 1048576, enabled = true
+            });
+            var stcpId = stcpSaved.GetProperty("profile").GetProperty("profileId").GetString()
+                ?? throw new InvalidOperationException("STCP save returned no profile id");
+            var generatedStcpSecret = stcpSaved.GetProperty("generatedSecret").GetString();
+            Require(stcpSaved.GetProperty("created").GetBoolean() && !string.IsNullOrEmpty(generatedStcpSecret),
+                "MCP STCP save generates a secret without receiving one");
+            var stcpList = await CallAsync(client, host.Endpoint, token, 949, "stcp_tunnels", new { });
+            Require(AsArray(stcpList).EnumerateArray().Any(item => item.GetProperty("profileId").GetString() == stcpId
+                    && item.GetProperty("hasSecret").GetBoolean()),
+                "MCP lists STCP profiles with credential presence but no secret value");
+
+            var configPath = Path.Combine(directory, "mcp-configuration.json");
+            var exported = await CallAsync(client, host.Endpoint, token, 950, "configuration_export", new
+            {
+                path = configPath, overwrite = false
+            });
+            var exportedText = await File.ReadAllTextAsync(configPath);
+            Require(exported.GetProperty("remoteProfiles").GetInt32() >= 1
+                && exportedText.Contains("MCP Managed SSH Renamed", StringComparison.Ordinal)
+                && !exportedText.Contains(generatedStcpSecret!, StringComparison.Ordinal),
+                "MCP configuration_export writes non-secret profiles and tunnels without shared secrets");
+            _ = await CallAsync(client, host.Endpoint, token, 951, "remote_profile_delete",
+                new { name = "MCP Managed SSH Renamed" });
+            var imported = await CallAsync(client, host.Endpoint, token, 952, "configuration_import", new { path = configPath });
+            Require(imported.GetProperty("added").GetInt32() >= 1,
+                "MCP configuration_import merges a previously exported configuration");
+            var restoredProfiles = await CallAsync(client, host.Endpoint, token, 953, "remote_profiles", new { });
+            Require(AsArray(restoredProfiles).EnumerateArray().Any(item => item.GetProperty("name").GetString() == "MCP Managed SSH Renamed"),
+                "MCP configuration_import restores the removed remote profile");
+            _ = await CallAsync(client, host.Endpoint, token, 954, "stcp_tunnel_delete", new { profile_id = stcpId });
+            _ = await CallAsync(client, host.Endpoint, token, 955, "remote_profile_delete", new { name = "MCP Managed SSH Renamed" });
+            _ = await CallAsync(client, host.Endpoint, token, 956, "ssh_key_remove", new { path = sshKey });
+            var removedKeyList = await CallAsync(client, host.Endpoint, token, 957, "ssh_keys", new { });
+            Require(AsArray(removedKeyList).EnumerateArray().All(item => item.GetString() != Path.GetFullPath(sshKey)),
+                "MCP removes the SSH key reference without deleting the key file");
+
+            var hostsSaved = await CallAsync(client, host.Endpoint, token, 958, "hosts_profile_save", new
+            {
+                name = "MCP Hosts", select = true, rules = new[]
+                {
+                    new { enabled = true, domain = "mcp-agent.test", address = "127.0.0.2", comment = "MCP smoke" }
+                }
+            });
+            Require(hostsSaved.GetProperty("selectedProfile").GetString() == "MCP Hosts"
+                && hostsSaved.GetProperty("profiles").EnumerateArray().Any(item =>
+                    item.GetProperty("name").GetString() == "MCP Hosts"),
+                "MCP hosts_profile_save stores a local draft profile without touching system Hosts");
+            var hostsConfig = Path.Combine(directory, "mcp-hosts-profiles.json");
+            _ = await CallAsync(client, host.Endpoint, token, 959, "hosts_export", new
+            {
+                path = hostsConfig, overwrite = false
+            });
+            Require(File.Exists(hostsConfig), "MCP hosts_export writes local Hosts draft profiles");
+            _ = await CallAsync(client, host.Endpoint, token, 960, "hosts_profile_delete", new { name = "MCP Hosts" });
+            _ = await CallAsync(client, host.Endpoint, token, 961, "hosts_import", new { path = hostsConfig });
+            var hostsRestored = await CallAsync(client, host.Endpoint, token, 962, "hosts_profiles", new { });
+            Require(hostsRestored.GetProperty("profiles").EnumerateArray().Any(item =>
+                    item.GetProperty("name").GetString() == "MCP Hosts"),
+                "MCP hosts_import restores local Hosts draft profiles");
+
+            _ = await CallAsync(client, host.Endpoint, token, 963, "hosts_apply", new
+            {
+                rules = new[] { new { enabled = true, domain = "mcp-agent.test", address = "127.0.0.2", comment = "MCP smoke" } },
+                request_id = "mcp-hosts-restore-seed"
+            });
+            var backups = await CallAsync(client, host.Endpoint, token, 964, "hosts_backups", new { });
+            var backup = AsArray(backups).EnumerateArray().First();
+            var backupPath = backup.GetProperty("path").GetString() ?? throw new InvalidOperationException("Hosts backup returned no path");
+            var restoredHosts = await CallAsync(client, host.Endpoint, token, 965, "hosts_restore_backup", new { path = backupPath });
+            Require(File.Exists(restoredHosts.GetProperty("safetyBackupPath").GetString())
+                && restoredHosts.GetProperty("flushedDns").GetBoolean(),
+                "MCP hosts_restore_backup restores a bounded backup and creates another safety backup");
+            _ = await CallAsync(client, host.Endpoint, token, 966, "hosts_remove", new { request_id = "mcp-hosts-cleanup" });
+            _ = await CallAsync(client, host.Endpoint, token, 967, "hosts_profile_delete", new { name = "MCP Hosts" });
+
+            var networkPreset = await CallAsync(client, host.Endpoint, token, 968, "network_preset_save", new
+            {
+                name = "MCP Network Preset", protocol = "tcp", mode = "client", local_host = "127.0.0.1",
+                local_port = 0, remote_host = "127.0.0.1", remote_port = 9000, auto_reconnect = false
+            });
+            var networkPresetId = networkPreset.GetProperty("presetId").GetString()
+                ?? throw new InvalidOperationException("network_preset_save returned no id");
+            var networkPresets = await CallAsync(client, host.Endpoint, token, 969, "network_presets", new { });
+            Require(AsArray(networkPresets).EnumerateArray().Any(item =>
+                    item.GetProperty("presetId").GetString() == networkPresetId),
+                "MCP network_preset_save persists a reusable TCP connection preset");
+            _ = await CallAsync(client, host.Endpoint, token, 970, "network_preset_delete", new { preset_id = networkPresetId });
+
+            var bridgePreset = await CallAsync(client, host.Endpoint, token, 971, "serial_bridge_preset_save", new
+            {
+                name = "MCP Bridge Preset", host = "127.0.0.1", port = 9100
+            });
+            var bridgePresetId = bridgePreset.GetProperty("presetId").GetString()
+                ?? throw new InvalidOperationException("serial_bridge_preset_save returned no id");
+            var bridgePresets = await CallAsync(client, host.Endpoint, token, 972, "serial_bridge_presets", new { });
+            Require(AsArray(bridgePresets).EnumerateArray().Any(item =>
+                    item.GetProperty("presetId").GetString() == bridgePresetId),
+                "MCP serial_bridge_preset_save persists a network serial preset");
+            _ = await CallAsync(client, host.Endpoint, token, 973, "serial_bridge_preset_delete", new { preset_id = bridgePresetId });
+
+            var debugPreset = await CallAsync(client, host.Endpoint, token, 974, "debug_preset_save", new
+            {
+                name = "MCP Debug Preset", transport = "serial", port_name = "COM3", baud_rate = 115200,
+                data_bits = 8, parity = "none", stop_bits = "one", flow_control = "none"
+            });
+            var debugPresetId = debugPreset.GetProperty("presetId").GetString()
+                ?? throw new InvalidOperationException("debug_preset_save returned no id");
+            var debugPresets = await CallAsync(client, host.Endpoint, token, 975, "debug_presets", new { });
+            Require(AsArray(debugPresets).EnumerateArray().Any(item =>
+                    item.GetProperty("presetId").GetString() == debugPresetId
+                    && item.GetProperty("portName").GetString() == "COM3"),
+                "MCP debug_preset_save persists serial parameters for the debug assistant");
+            _ = await CallAsync(client, host.Endpoint, token, 976, "debug_preset_delete", new { preset_id = debugPresetId });
+
+            var recordingSerial = await CallAsync(client, host.Endpoint, token, 977, "serial_open", new
+            {
+                port_name = "COM3", baud_rate = 115200, name = "MCP Recording Serial"
+            });
+            var recordingSessionId = recordingSerial.GetProperty("sessionId").GetString()
+                ?? throw new InvalidOperationException("recording serial open returned no session id");
+            await Task.Delay(300);
+            var recordingPath = Path.Combine(directory, "mcp-recording.edbgtrace");
+            var recordingStarted = await CallAsync(client, host.Endpoint, token, 978, "recording_start", new
+            {
+                session_id = recordingSessionId, path = recordingPath, request_id = "recording-start-once"
+            });
+            var recordingTaskId = recordingStarted.GetProperty("taskId").GetString()
+                ?? throw new InvalidOperationException("recording_start returned no task id");
+            var recordingTab = model.SerialSessions.Single(tab => tab.IsOpen);
+            recordingTab.Terminal.Add(DateTimeOffset.UtcNow, false, Encoding.UTF8.GetBytes("recorded payload"));
+            var stoppedRecording = await CallAsync(client, host.Endpoint, token, 980, "recording_stop", new { task_id = recordingTaskId });
+            Require(stoppedRecording.GetProperty("state").GetString() == "completed" && File.Exists(recordingPath),
+                "MCP recording_start/stop finalizes a bounded .edbgtrace file");
+            var recordingInfo = await CallAsync(client, host.Endpoint, token, 981, "recording_inspect", new { path = recordingPath });
+            Require(recordingInfo.GetProperty("records").GetInt32() >= 1,
+                "MCP recording_inspect validates and reports recording contents");
+            var exportedRecordingPath = Path.Combine(directory, "mcp-exported.edbgtrace");
+            var exportedHistory = await CallAsync(client, host.Endpoint, token, 982, "recording_export_source", new
+            {
+                session_id = recordingSessionId, path = exportedRecordingPath, request_id = "recording-export-once"
+            });
+            var exportedTaskId = exportedHistory.GetProperty("taskId").GetString()
+                ?? throw new InvalidOperationException("recording_export_source returned no task id");
+            var exportedStatus = await WaitForRecordingTaskAsync(client, host.Endpoint, token, exportedTaskId, 983);
+            Require(exportedStatus.GetProperty("state").GetString() == "completed" && File.Exists(exportedRecordingPath),
+                "MCP recording_export_source writes retained session history");
+            var replayStarted = await CallAsync(client, host.Endpoint, token, 984, "recording_replay", new
+            {
+                path = recordingPath, speed = 100.0, request_id = "recording-replay-once"
+            });
+            var replayTaskId = replayStarted.GetProperty("taskId").GetString()
+                ?? throw new InvalidOperationException("recording_replay returned no task id");
+            var replayStatus = await WaitForRecordingTaskAsync(client, host.Endpoint, token, replayTaskId, 985);
+            Require(replayStatus.GetProperty("state").GetString() == "completed",
+                "MCP recording_replay completes through the bounded recording task");
+            _ = await CallResultAsync(client, host.Endpoint, token, 986, "serial_close", new { session_id = recordingSessionId });
+
+            var binaryPath = Path.Combine(directory, "mcp-binary.bin");
+            var binaryBytes = Enumerable.Range(0, 256).Select(value => (byte)value).ToArray();
+            await File.WriteAllBytesAsync(binaryPath, binaryBytes);
+            var binaryOpened = await CallAsync(client, host.Endpoint, token, 987, "binary_open", new { path = binaryPath });
+            var binarySessionId = binaryOpened.GetProperty("sessionId").GetString()
+                ?? throw new InvalidOperationException("binary_open returned no session id");
+            var binaryRead = await CallAsync(client, host.Endpoint, token, 988, "binary_read", new
+            {
+                session_id = binarySessionId, offset = 32, length = 16
+            });
+            var binaryReadBytes = Convert.FromBase64String(binaryRead.GetProperty("dataBase64").GetString() ?? "");
+            Require(binaryRead.GetProperty("length").GetInt32() == 16 && binaryReadBytes.SequenceEqual(binaryBytes.Skip(32).Take(16)),
+                "MCP binary_read returns the requested byte range");
+            var binarySearch = await CallAsync(client, host.Endpoint, token, 989, "binary_search", new
+            {
+                session_id = binarySessionId, pattern = "00 01 02 03", encoding = "hex", start = 0
+            });
+            Require(binarySearch.GetProperty("found").GetBoolean() && binarySearch.GetProperty("offset").GetInt64() == 0,
+                "MCP binary_search applies a bounded hex search");
+            _ = await CallAsync(client, host.Endpoint, token, 990, "binary_replace", new
+            {
+                session_id = binarySessionId, offset = 20, data = "DE AD BE EF", encoding = "hex"
+            });
+            var binarySaved = await CallAsync(client, host.Endpoint, token, 991, "binary_save", new { session_id = binarySessionId });
+            var savedBytes = await File.ReadAllBytesAsync(binaryPath);
+            Require(binarySaved.GetProperty("saved").GetBoolean()
+                && savedBytes.AsSpan(20, 4).SequenceEqual(new byte[] { 0xDE, 0xAD, 0xBE, 0xEF }),
+                "MCP binary_replace and binary_save publish an atomic edited file");
+            _ = await CallResultAsync(client, host.Endpoint, token, 992, "binary_close", new { session_id = binarySessionId });
+
+            var tlsPrivate = Path.Combine(directory, "mcp-tls-private.pem");
+            var tlsPublic = Path.Combine(directory, "mcp-tls-public.pem");
+            _ = await CallAsync(client, host.Endpoint, token, 993, "tls_generate_key", new
+            {
+                algorithm = "rsa2048", private_key_path = tlsPrivate, public_key_path = tlsPublic
+            });
+            Require(File.Exists(tlsPrivate) && File.Exists(tlsPublic),
+                "MCP tls_generate_key writes key material to files without returning private bytes");
+            var tlsCertificate = Path.Combine(directory, "mcp-tls-cert.pem");
+            var tlsCertificatePrivate = Path.Combine(directory, "mcp-tls-cert-key.pem");
+            var tlsCertificatePublic = Path.Combine(directory, "mcp-tls-cert-public.pem");
+            _ = await CallAsync(client, host.Endpoint, token, 994, "tls_generate_certificate", new
+            {
+                algorithm = "rsa2048", subject = "CN=mcp-agent.test", subject_alternative_names = new[] { "mcp-agent.test" },
+                valid_days = 30, certificate_path = tlsCertificate, private_key_path = tlsCertificatePrivate,
+                public_key_path = tlsCertificatePublic, certificate_authority = true
+            });
+            var tlsInfo = await CallAsync(client, host.Endpoint, token, 995, "tls_inspect_certificate", new { path = tlsCertificate });
+            Require(tlsInfo.GetProperty("subject").GetString()!.Contains("mcp-agent.test", StringComparison.Ordinal)
+                && tlsInfo.GetProperty("isCertificateAuthority").GetBoolean(),
+                "MCP tls_inspect_certificate reads certificate identity and CA usage");
+            var tlsPfx = Path.Combine(directory, "mcp-tls-export.pfx");
+            var tlsExport = await CallAsync(client, host.Endpoint, token, 996, "tls_export_pkcs12", new
+            {
+                certificate_path = tlsCertificate, private_key_path = tlsCertificatePrivate, output_path = tlsPfx
+            });
+            var tlsPassword = tlsExport.GetProperty("generatedPassword").GetString();
+            Require(!string.IsNullOrEmpty(tlsPassword) && File.Exists(tlsPfx),
+                "MCP tls_export_pkcs12 writes a password-protected PFX and returns the one-time password");
+            var importedTlsCert = Path.Combine(directory, "mcp-tls-imported-cert.pem");
+            var importedTlsKey = Path.Combine(directory, "mcp-tls-imported-key.pem");
+            _ = await CallAsync(client, host.Endpoint, token, 997, "tls_import_pkcs12", new
+            {
+                path = tlsPfx, password = tlsPassword, certificate_path = importedTlsCert,
+                private_key_path = importedTlsKey
+            });
+            Require(File.Exists(importedTlsCert) && File.Exists(importedTlsKey),
+                "MCP tls_import_pkcs12 separates a PFX into certificate and key files");
+            var tlsCsr = Path.Combine(directory, "mcp-tls-request.pem");
+            var tlsCsrKey = Path.Combine(directory, "mcp-tls-request-key.pem");
+            var tlsCsrPublic = Path.Combine(directory, "mcp-tls-request-public.pem");
+            _ = await CallAsync(client, host.Endpoint, token, 998, "tls_generate_csr", new
+            {
+                algorithm = "rsa2048", subject = "CN=issued.mcp-agent.test",
+                subject_alternative_names = new[] { "issued.mcp-agent.test" }, csr_path = tlsCsr,
+                private_key_path = tlsCsrKey, public_key_path = tlsCsrPublic
+            });
+            var tlsIssued = Path.Combine(directory, "mcp-tls-issued.pem");
+            _ = await CallAsync(client, host.Endpoint, token, 999, "tls_issue_certificate", new
+            {
+                csr_path = tlsCsr, ca_certificate_path = tlsCertificate, ca_private_key_path = tlsCertificatePrivate,
+                valid_days = 7, output_path = tlsIssued
+            });
+            var issuedInfo = await CallAsync(client, host.Endpoint, token, 1000, "tls_inspect_certificate", new { path = tlsIssued });
+            Require(issuedInfo.GetProperty("issuer").GetString()!.Contains("mcp-agent.test", StringComparison.Ordinal),
+                "MCP tls_issue_certificate signs an end-entity certificate with the local CA");
         }
         finally
         {
@@ -655,6 +946,19 @@ internal static class McpSmokeChecks
             try { Directory.Delete(directory, true); } catch { }
         }
     }
+    private static async Task<JsonElement> WaitForRecordingTaskAsync(HttpClient client, string endpoint, string token,
+        string taskId, int requestId)
+    {
+        for (var attempt = 0; attempt < 200; attempt++)
+        {
+            var status = await CallAsync(client, endpoint, token, requestId + attempt, "recording_status", new { task_id = taskId });
+            var state = status.GetProperty("state").GetString();
+            if (state is "completed" or "failed" or "canceled") return status;
+            await Task.Delay(25);
+        }
+        throw new TimeoutException("Recording task did not reach a terminal state.");
+    }
+
     private static async Task<JsonElement> WaitForRemoteFileTaskAsync(HttpClient client, string endpoint, string token,
         string taskId, int requestId)
     {
@@ -711,6 +1015,12 @@ internal static class McpSmokeChecks
         }
         throw new TimeoutException("S3 transfer task did not reach a terminal state.");
     }
+    private static JsonElement AsArray(JsonElement value) => value.ValueKind == JsonValueKind.Array
+        ? value
+        : value.TryGetProperty("result", out var result) && result.ValueKind == JsonValueKind.Array
+            ? result
+            : throw new InvalidOperationException("MCP structured content was not an array.");
+
     private static async Task<JsonElement> CallAsync(HttpClient client, string endpoint, string token, int id, string tool, object arguments)
     {
         var result = await CallResultAsync(client, endpoint, token, id, tool, arguments);

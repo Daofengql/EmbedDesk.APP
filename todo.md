@@ -2,7 +2,7 @@
 
 > 分析日期：2026-11-28  
 > 基线提交：`8606bf8 chore: checkpoint current working tree`  
-> 当前阶段：MCP 已覆盖本地会话、VNC、iperf3、连接中心、S3、下载、局域网文件、PID/摄像头、SSH 大文件和完整 MQTT；下一阶段补齐远程连接配置、日志/配置传输、录制回放和二进制编辑
+> 当前阶段：除 RDP 自动化、固件烧录和纯计算外，项目既有特殊操作能力已接入 MCP；本轮自动回归、截图检查、单文件打包和 Release 交付验证已完成，真实对端与硬件验收及专项测试仍待完成
 
 ## 实施完成情况（2026-11-29）
 
@@ -18,10 +18,12 @@
 - [x] 串口、网络和终端使用有界序号流缓冲；SSH 写入返回 `next_sequence`，读取从游标继续。
 - [x] 写入 `request_id` 去重、`PORT_BUSY`、`SESSION_CLOSED` 和明确的工具错误。
 - [x] MCP 创建的串口/网络/终端标签在 UI 中可见。普通能力提供全选/全不选；高权限模式独立开关、二次确认，并开放串口强制释放、TCP/UDP/串口映射、共享服务修改、Hosts、远程删除/重命名和可移动介质写入/格式化。
-- [x] 本轮通过解决方案构建、16 个核心测试、`--mcp-check`、`--mcp-harness-check`、`--tray-menu-check`、`--connection-center-window-check`、`--app-settings-check`、`--relay-catalog-check` 和文档站构建。
+- [x] 前序回归通过解决方案构建、16 个核心测试、`--mcp-check`、`--mcp-harness-check`、`--tray-menu-check`、`--connection-center-window-check`、`--app-settings-check`、`--relay-catalog-check` 和文档站构建。
 - [x] 通过官方 C# MCP 客户端、本机端到端和托盘快捷开关测试。
-- [x] 扩展工具合入后在仅含烟雾 EXE 的隔离目录通过 `--packaging-check` 和 `--mcp-check`。
-- [x] 在仅含烟雾 EXE 的隔离目录通过 `--mcp-check`，确认单文件中的 MCP 托管依赖和回环监听可用。
+- [x] 本轮扩展工具合入后，解决方案与 Smoke 项目构建成功，核心测试 16/16 通过；Debug 下通过 `--mcp-check`、`--mcp-harness-check`、`--app-settings-check` 和 `--connection-center-window-check`。
+- [x] 在仅含发布后烟雾测试 EXE 的隔离目录通过 `--packaging-check`、`--mcp-check` 和 `--mcp-harness-check`，确认单文件中的终端资源、MCP 托管依赖和回环监听可用。
+- [x] 人工检查最小尺寸 MCP 设置页顶部、滚动到底部及单文件终端截图，关键控件完整显示、无重叠。
+- [x] 发布精简单文件 `artifacts/release/win-x64/EmbedDesk.App.exe`（15,486,001 字节），同步同目录 `.exe.sha256` 校验文件；目标系统仍需 .NET 8 Desktop Runtime（x64）及 WebView2 Runtime。
 - [ ] 真实 SSH 服务、物理串口、真实第三方 MCP 客户端和开发板验收。
 - [x] 新增连接中心控制能力：`device_start`、`device_stop`、`device_approve`、`device_disconnect`，复用现有中继凭据、角色互斥和可见状态。
 - [x] 新增共享服务与串口映射能力：`device_service_set`、`device_service_delete`、`device_virtual_serial_pairs`，并将 com0com 串口映射接入 `mapping_set`；这些操作同时要求连接中心控制和高权限模式。
@@ -33,10 +35,16 @@
 - [x] 局域网文件已接入 MCP：共享服务、UDP 发现、目录浏览和可续传任务化上传/下载。
 - [x] SSH 大文件传输已任务化：进度、取消、`request_id` 复用，以及下载临时文件原子发布。
 - [x] MQTT 完整配置已接入 MCP：多主题、独立发布主题、QoS、retain、clean session、Keep Alive、MQTT 4/5、TLS CA/客户端证书、遗嘱消息和逐消息主题。
-- [ ] 远程连接配置、SSH 密钥和隧道管理。
-- [ ] 运行日志与配置导入/导出 MCP 工具。
-- [ ] `.edbgtrace` 录制回放和二进制编辑器 MCP 控制。
+- [x] 远程连接配置、SSH 密钥引用、安全凭据弹窗和 STCP 配置已接入 MCP：`remote_profiles`、`remote_profile_save`、`remote_profile_delete`、`remote_profile_credential_prompt`、`ssh_keys`、`ssh_key_add`、`ssh_key_remove`、`stcp_tunnels`、`stcp_tunnel_save`、`stcp_tunnel_delete`。
+- [x] 运行日志、配置导入导出、HTTP/TCP/UDP/MQTT/网络串口/调试预设管理已接入 MCP。
+- [x] Hosts 草稿方案 CRUD、导入导出、备份列表和高权限备份恢复已接入 MCP。
+- [x] `.edbgtrace` 录制、任务状态、检查、会话历史导出、回放和取消已接入 MCP，录制先写临时文件并原子发布。
+- [x] 可见二进制编辑器的打开、状态、分页读取、搜索、覆盖、撤销/重做、原子保存和关闭已接入 MCP。
+- [x] 文件型 TLS 密钥、CSR、自签名证书、CA 签发、证书解析和 PKCS#12 导入导出已接入 MCP；私钥内容不进入结构化结果。
+- [x] 明确不开放 RDP 自动化、ESP/STM32/C51/CH347 固件烧录、固定盘/系统盘写入及 CIDR/编解码/CRC 等纯计算。
 - [ ] 响应体上限、超时/取消和 UI 并发交错专项测试。
+
+验证说明：Debug Smoke 全量重建有 114 个分析器警告，Release 重建也存在分析器警告；构建均为 0 错误，不代表零警告。上述本机模拟、回环与单文件检查不代替真实 SSH、物理串口、开发板或真实第三方 MCP 客户端验收。
 
 ## 1. 总体结论
 

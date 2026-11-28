@@ -25,8 +25,9 @@ public partial class ConfigurationTransferWindow : Window
             IEnumerable<EmbedDesk.Core.Models.RemoteConnectionProfile> remote = _viewModel.RemoteDebug?.Profiles is { } profiles
                 ? profiles
                 : Array.Empty<EmbedDesk.Core.Models.RemoteConnectionProfile>();
-            var bytes = ConfigurationTransferService.Export(remote, [],
-                _viewModel.GetSerialBridgePresets(), _viewModel.AppSettings.GetStcpTunnels());
+            var bytes = ConfigurationTransferService.Export(remote, _viewModel.GetNetworkPresets(),
+                _viewModel.GetSerialBridgePresets(), _viewModel.AppSettings.GetStcpTunnels(),
+                _viewModel.AppSettings.GetDebugPresets());
             var dialog = new SaveFileDialog
             {
                 Title = "导出 EmbedDesk 配置",

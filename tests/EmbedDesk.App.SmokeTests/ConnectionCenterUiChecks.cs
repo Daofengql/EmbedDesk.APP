@@ -101,6 +101,13 @@ internal static class ConnectionCenterUiChecks
             && settings.RelayStatuses.Any(s => s.IsDefault), "relay settings list replaces the retired auto-connect control and marks the default server");
         DeviceConnectionsChecks.Require(settings.FindName("AdmissionKey") is null && settings.FindName("ClearAdmission") is null,
             "connection options no longer contain a global admission key");
+        tabs.SelectedIndex = 4;
+        var mcpScroll = Find<ScrollViewer>((DependencyObject)tabs.SelectedContent);
+        mcpScroll.ScrollToEnd();
+        await CaptureAsync(settings, "settings-mcp-bottom-minimum", 680, 570);
+        CheckInsideWindow(settings, (ComboBox)settings.FindName("McpHarnessTargetBox"),
+            (Button)settings.FindName("InstallMcpHarnessButton"), (Button)settings.FindName("RemoveMcpHarnessButton"),
+            (TextBlock)settings.FindName("McpHint"));
         tabs.SelectedIndex = 0;
         var builtInStatus = settings.RelayStatuses.First(status => status.Profile.BuiltIn);
         var relayList = (ListBox)settings.FindName("RelayServers");

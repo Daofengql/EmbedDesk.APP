@@ -29,6 +29,7 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
     private SerialSessionViewModel? _selectedSerialSession;
     private int _serialSessionNumber;
     private bool _disposed, _bridgeStarting;
+    private long _nextLogSequence;
     private NetworkSessionViewModel? _selectedSession;
     private string _networkSendText = string.Empty;
     private string _activityStatus = "就绪";
@@ -133,7 +134,9 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
     internal ConfigurationMergeResult ImportConfiguration(ImportedConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
-        var result = new ConfigurationMergeResult(0, configuration.DebugPresets.Count + configuration.NetworkPresets.Count)
+        var result = new ConfigurationMergeResult(0, 0)
+            .Add(_appSettings.MergeNetworkPresets(configuration.NetworkPresets))
+            .Add(_appSettings.MergeDebugPresets(configuration.DebugPresets))
             .Add(_appSettings.MergeSerialBridgePresets(configuration.SerialBridgePresets))
             .Add(_appSettings.MergeStcpTunnels(configuration.StcpTunnels));
         if (RemoteDebug is not null) result = result.Add(RemoteDebug.MergeProfiles(configuration.RemoteProfiles));
@@ -517,7 +520,8 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
         var action = new Action(() =>
         {
             if (_disposed) return;
-            Logs.Insert(0, new LogEntryViewModel(DateTimeOffset.Now, category, message, kind));
+            var sequence = Interlocked.Increment(ref _nextLogSequence);
+            Logs.Insert(0, new LogEntryViewModel(DateTimeOffset.Now, category, message, kind, sequence));
             while (Logs.Count > 1000) Logs.RemoveAt(Logs.Count - 1);
             ActivityStatus = LogText.Clean(message);
         });
