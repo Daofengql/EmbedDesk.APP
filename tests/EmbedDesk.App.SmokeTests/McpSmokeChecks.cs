@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -5,6 +7,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
+using EmbedDesk.App.Controls;
 using EmbedDesk.App.Mcp;
 using EmbedDesk.App.ViewModels;
 using EmbedDesk.Core.Models;
@@ -31,9 +34,22 @@ internal static class McpSmokeChecks
         {
             Enabled = true, Port = port, AllowSerialWrites = true,
             AllowTransportWrites = true, AllowTerminalWrites = true,
-            AllowRemoteExec = true, AllowRemoteFiles = true, AllowRemoteFileWrites = true, AllowActiveProbes = true, AllowHighRiskOperations = true
+            AllowRemoteExec = true, AllowRemoteFiles = true, AllowRemoteFileWrites = true, AllowActiveProbes = true, AllowHighRiskOperations = true,
+            AllowDesktopScreenshots = true, AllowDesktopInput = true, AllowIperf3 = true
         };
         await model.InitializeAsync();
+        await using var vncFixture = new VncMcpFixture();
+        model.RemoteDebug!.Profiles.Add(new RemoteConnectionProfile
+        {
+            Name = "MCP VNC", Protocol = RemoteProtocol.Vnc, Host = "127.0.0.1", Port = vncFixture.Port
+        });
+        var desktopHost = new Window
+        {
+            Content = new RemoteDebugWorkspace { DataContext = model.RemoteDebug },
+            Width = 820, Height = 620, ShowInTaskbar = false, WindowStyle = WindowStyle.ToolWindow,
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = -2000, Top = -2000
+        };
+        desktopHost.Show();
         var hostsPath = Path.Combine(directory, "hosts");
         await File.WriteAllTextAsync(hostsPath, "127.0.0.1 localhost\r\n");
         await using var automation = new WpfMcpAutomationHost(model, settings, Path.Combine(directory, "workspace"), hostsPath);
@@ -183,6 +199,81 @@ internal static class McpSmokeChecks
             });
             Require(!fakeRemote.Files.ContainsKey("/tmp/mcp-renamed.txt"),
                 "MCP remote_fs_delete removes the selected remote file");
+            var desktopProfiles = await CallAsync(client, host.Endpoint, token, 60, "desktop_profiles", new { });
+            Require(desktopProfiles.GetProperty("result").EnumerateArray().Any(item =>
+                item.GetProperty("name").GetString() == "MCP VNC" && item.GetProperty("protocol").GetString() == "vnc"),
+                "MCP desktop_profiles lists saved VNC profiles");
+
+            var desktopOpen = await CallAsync(client, host.Endpoint, token, 61, "desktop_open", new { profile_name = "MCP VNC" });
+            var desktopId = desktopOpen.GetProperty("sessionId").GetString() ?? throw new InvalidOperationException("desktop_open returned no session id");
+            Require(desktopOpen.GetProperty("kind").GetString() == "desktop" && desktopOpen.GetProperty("canRead").GetBoolean(),
+                "MCP opens a visible VNC desktop session");
+
+            var screenshotResult = await CallResultAsync(client, host.Endpoint, token, 62, "desktop_screenshot", new
+            {
+                session_id = desktopId, after_frame_sequence = 0, wait_ms = 5000
+            });
+            var image = screenshotResult.GetProperty("content").EnumerateArray().Single();
+            var screenshotMeta = screenshotResult.GetProperty("structuredContent");
+            var png = Convert.FromBase64String(image.GetProperty("data").GetString() ?? string.Empty);
+            Require(image.GetProperty("type").GetString() == "image" && image.GetProperty("mimeType").GetString() == "image/png"
+                && png.Length > 8 && png[0] == 0x89 && png[1] == 0x50 && png[2] == 0x4E && png[3] == 0x47
+                && screenshotMeta.GetProperty("width").GetInt32() == 64 && screenshotMeta.GetProperty("height").GetInt32() == 48,
+                "MCP desktop_screenshot returns a native PNG image with remote dimensions");
+
+            var click = await CallAsync(client, host.Endpoint, token, 63, "desktop_click", new
+            {
+                session_id = desktopId, x = 20, y = 15, button = "left", count = 1, request_id = "vnc-click-1"
+            });
+            Require(!click.GetProperty("replayed").GetBoolean() && vncFixture.Pointers.Any(point => point == (20, 15, (byte)1)),
+                "MCP desktop_click sends a VNC pointer click at remote coordinates");
+            var clickReplay = await CallAsync(client, host.Endpoint, token, 64, "desktop_click", new
+            {
+                session_id = desktopId, x = 20, y = 15, button = "left", count = 1, request_id = "vnc-click-1"
+            });
+            Require(clickReplay.GetProperty("replayed").GetBoolean(), "MCP VNC input request_id prevents duplicate clicks");
+
+            await CallAsync(client, host.Endpoint, token, 65, "desktop_key", new { session_id = desktopId, key = "enter", action = "press" });
+            await CallAsync(client, host.Endpoint, token, 66, "desktop_text", new { session_id = desktopId, text = "A" });
+            await CallAsync(client, host.Endpoint, token, 67, "desktop_hotkey", new { session_id = desktopId, keys = new[] { "ctrl", "c" } });
+            Require(vncFixture.Keys.Contains((0xff0du, true)) && vncFixture.Keys.Contains((0xff0du, false))
+                && vncFixture.Keys.Contains((65u, true)) && vncFixture.Keys.Contains((65u, false))
+                && vncFixture.Keys.Contains((0xffe3u, true)) && vncFixture.Keys.Contains((99u, true)),
+                "MCP desktop key, text and hotkey tools send VNC keyboard events");
+
+            var sessions = await CallAsync(client, host.Endpoint, token, 68, "session_list", new { });
+            Require(sessions.GetProperty("result").EnumerateArray().Any(item => item.GetProperty("sessionId").GetString() == desktopId
+                && item.GetProperty("kind").GetString() == "desktop"), "MCP session_list includes the VNC desktop session");
+            await CallEmptyAsync(client, host.Endpoint, token, 69, "desktop_close", new { session_id = desktopId });
+            Require(model.RemoteDebug.DesktopSessions.Count == 0, "MCP desktop_close removes the VNC tab");
+            var iperfPort = FreePort();
+            var iperfStart = await CallAsync(client, host.Endpoint, token, 70, "iperf3_server_start", new
+            {
+                listen_address = "127.0.0.1", port = iperfPort, request_id = "iperf-server-start-1"
+            });
+            var iperfSessionId = iperfStart.GetProperty("sessionId").GetString() ?? throw new InvalidOperationException("iperf3_server_start returned no session id");
+            var iperfSessions = await CallAsync(client, host.Endpoint, token, 71, "session_list", new { });
+            Require(iperfSessions.GetProperty("result").EnumerateArray().Any(item => item.GetProperty("sessionId").GetString() == iperfSessionId
+                && item.GetProperty("kind").GetString() == "iperf3_server"), "MCP session_list includes a managed iperf3 server");
+            var iperfResult = await CallAsync(client, host.Endpoint, token, 72, "iperf3_run", new
+            {
+                host = "127.0.0.1", port = iperfPort, seconds = 1, reverse = false, udp = false,
+                block_bytes = 8192, bandwidth_bps = 20_000_000, timeout_ms = 30000
+            });
+            Require(iperfResult.GetProperty("protocol").GetString() == "tcp"
+                && iperfResult.GetProperty("localBytes").GetInt64() > 0
+                && iperfResult.GetProperty("peerBytes").GetInt64() > 0,
+                "MCP iperf3_run completes a managed TCP throughput test");
+            var iperfStatus = await CallAsync(client, host.Endpoint, token, 73, "iperf3_server_status", new { session_id = iperfSessionId });
+            Require(iperfStatus.GetProperty("state").GetString() == "运行中"
+                && iperfStatus.GetProperty("lastResult").ValueKind == JsonValueKind.Object,
+                "MCP iperf3_server_status exposes the last result");
+            await CallEmptyAsync(client, host.Endpoint, token, 74, "iperf3_server_stop", new
+            {
+                session_id = iperfSessionId, request_id = "iperf-server-stop-1"
+            });
+            var stoppedIperf = await CallErrorAsync(client, host.Endpoint, token, 75, "iperf3_server_status", new { session_id = iperfSessionId });
+            Require(stoppedIperf.Contains("SESSION_CLOSED", StringComparison.Ordinal), "MCP iperf3_server_stop releases the managed server");
             await CallEmptyAsync(client, host.Endpoint, token, 15, "terminal_close", new { session_id = terminalId });
             Require(model.RemoteDebug.Sessions.Count == 0, "MCP terminal_close removes the SSH session");
 
@@ -233,6 +324,7 @@ internal static class McpSmokeChecks
         }
         finally
         {
+            desktopHost.Close();
             await host.DisposeAsync();
             await automation.DisposeAsync();
             await model.DisposeAsync();
@@ -240,6 +332,14 @@ internal static class McpSmokeChecks
         }
     }
     private static async Task<JsonElement> CallAsync(HttpClient client, string endpoint, string token, int id, string tool, object arguments)
+    {
+        var result = await CallResultAsync(client, endpoint, token, id, tool, arguments);
+        return result.TryGetProperty("structuredContent", out var structured)
+            ? structured.Clone()
+            : throw new InvalidOperationException($"MCP {tool} returned no structuredContent.");
+    }
+
+    private static async Task<JsonElement> CallResultAsync(HttpClient client, string endpoint, string token, int id, string tool, object arguments)
     {
         var body = JsonSerializer.Serialize(new
         {
@@ -260,9 +360,8 @@ internal static class McpSmokeChecks
         if (root.TryGetProperty("error", out var error)) throw new InvalidOperationException(error.ToString());
         var result = root.GetProperty("result");
         if (result.TryGetProperty("isError", out var isError) && isError.GetBoolean()) throw new InvalidOperationException(result.ToString());
-        return result.GetProperty("structuredContent").Clone();
+        return result.Clone();
     }
-
     private static async Task<string> CallErrorAsync(HttpClient client, string endpoint, string token, int id, string tool, object arguments)
     {
         var body = JsonSerializer.Serialize(new { jsonrpc = "2.0", id, method = "tools/call", @params = new { name = tool, arguments } });
@@ -308,6 +407,108 @@ internal static class McpSmokeChecks
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
+    private sealed class VncMcpFixture : IAsyncDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+        private readonly Task _worker;
+        public VncMcpFixture()
+        {
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _worker = RunAsync(_stop.Token);
+        }
+
+        public int Port { get; }
+        public ConcurrentQueue<(uint Keysym, bool Down)> Keys { get; } = new();
+        public ConcurrentQueue<(int X, int Y, byte Buttons)> Pointers { get; } = new();
+
+        private async Task RunAsync(CancellationToken token)
+        {
+            try
+            {
+                using var peer = await _listener.AcceptTcpClientAsync(token);
+                using var stream = peer.GetStream();
+                async Task<byte[]> ReadAsync(int count)
+                {
+                    var data = new byte[count];
+                    await stream.ReadExactlyAsync(data, token);
+                    return data;
+                }
+                async Task WriteAsync(byte[] data) => await stream.WriteAsync(data, token);
+
+                await WriteAsync(Encoding.ASCII.GetBytes("RFB 003.008\n"));
+                _ = await ReadAsync(12);
+                await WriteAsync([1, 1]);
+                _ = await ReadAsync(1);
+                await WriteAsync([0, 0, 0, 0]);
+                _ = await ReadAsync(1);
+                var name = Encoding.UTF8.GetBytes("EmbedDesk MCP VNC");
+                var init = new byte[24 + name.Length];
+                BinaryPrimitives.WriteUInt16BigEndian(init.AsSpan(0), 64);
+                BinaryPrimitives.WriteUInt16BigEndian(init.AsSpan(2), 48);
+                BinaryPrimitives.WriteUInt32BigEndian(init.AsSpan(20), (uint)name.Length);
+                name.CopyTo(init, 24);
+                await WriteAsync(init);
+                _ = await ReadAsync(20);
+                var encodings = await ReadAsync(4);
+                _ = await ReadAsync(BinaryPrimitives.ReadUInt16BigEndian(encodings.AsSpan(2)) * 4);
+
+                var sent = false;
+                while (!token.IsCancellationRequested)
+                {
+                    var type = (await ReadAsync(1))[0];
+                    if (type == 3)
+                    {
+                        _ = await ReadAsync(9);
+                        if (sent) continue;
+                        var frame = new byte[16 + 64 * 48 * 4];
+                        frame[0] = 0;
+                        frame[3] = 1;
+                        BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(8), 64);
+                        BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(10), 48);
+                        for (var y = 0; y < 48; y++)
+                        for (var x = 0; x < 64; x++)
+                        {
+                            var offset = 16 + (y * 64 + x) * 4;
+                            frame[offset] = (byte)(40 + y);
+                            frame[offset + 1] = (byte)(80 + x);
+                            frame[offset + 2] = 35;
+                        }
+                        await WriteAsync(frame);
+                        sent = true;
+                    }
+                    else if (type == 4)
+                    {
+                        var key = await ReadAsync(7);
+                        Keys.Enqueue((BinaryPrimitives.ReadUInt32BigEndian(key.AsSpan(3)), key[0] != 0));
+                    }
+                    else if (type == 5)
+                    {
+                        var pointer = await ReadAsync(5);
+                        Pointers.Enqueue((BinaryPrimitives.ReadUInt16BigEndian(pointer.AsSpan(1)),
+                            BinaryPrimitives.ReadUInt16BigEndian(pointer.AsSpan(3)), pointer[0]));
+                    }
+                    else if (type == 6)
+                    {
+                        var header = await ReadAsync(7);
+                        _ = await ReadAsync((int)BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(3)));
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException or SocketException or ObjectDisposedException)
+            {
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _stop.Cancel();
+            _listener.Stop();
+            try { await _worker; } catch { }
+            _stop.Dispose();
+        }
+    }
     private static void Require(bool value, string description)
     {
         if (!value) throw new InvalidOperationException(description);

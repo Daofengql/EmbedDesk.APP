@@ -593,6 +593,32 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
             Status = session.IsWorkspaceReady ? $"已连接 {session.DisplayTitle}" : $"连接失败：{session.LastError}";
     }
 
+    internal async Task<DesktopSessionViewModel> OpenDesktopProfileForAutomationAsync(string profileName, CancellationToken cancellationToken)
+    {
+        var matches = Profiles.Where(item => string.Equals(item.Name, profileName, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (matches.Length == 0) throw new ArgumentException($"远程连接配置“{profileName}”不存在。");
+        if (matches.Length > 1) throw new ArgumentException($"远程连接配置名称“{profileName}”不唯一，请先在 EmbedDesk 中重命名。");
+        var profile = matches[0];
+        if (profile.Protocol != RemoteProtocol.Vnc)
+            throw new NotSupportedException("当前桌面自动化仅支持 VNC。RDP 截图和输入尚未启用。");
+        var existing = DesktopSessions.FirstOrDefault(session => !session.IsDisposed && session.IsConnected
+            && session.AutomationSession is not null
+            && string.Equals(session.Profile.Name, profileName, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null) return existing;
+        cancellationToken.ThrowIfCancellationRequested();
+        OpenDesktop(profile);
+        var opened = SelectedDesktop ?? throw new InvalidOperationException("VNC 标签未能创建。");
+        var deadline = Environment.TickCount64 + 30_000;
+        while (Environment.TickCount64 < deadline)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (opened.IsDisposed) throw new InvalidOperationException("DESKTOP_SESSION_CLOSED: VNC 标签已关闭。");
+            if (opened.IsConnected && opened.AutomationSession is not null) return opened;
+            if (opened.ConnectionStatus == "连接失败") throw new InvalidOperationException(opened.Message);
+            await Task.Delay(50, cancellationToken);
+        }
+        throw new TimeoutException("VNC 桌面连接或首帧准备超时。");
+    }
     internal async Task<RemoteWorkspaceViewModel> OpenProfileForAutomationAsync(string profileName, CancellationToken cancellationToken)
     {
         var matches = Profiles.Where(item => string.Equals(item.Name, profileName, StringComparison.OrdinalIgnoreCase)).ToArray();

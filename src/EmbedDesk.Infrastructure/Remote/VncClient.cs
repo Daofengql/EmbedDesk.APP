@@ -1,4 +1,4 @@
-﻿using System.Buffers.Binary;
+using System.Buffers.Binary;
 using System.Net.Sockets;
 using System.Buffers;
 using System.Text;
@@ -9,6 +9,7 @@ namespace EmbedDesk.Infrastructure.Remote;
 
 /// <summary>Pixels are borrowed until the FrameReceived task completes. Copy them to retain a snapshot.</summary>
 public sealed record VncFrame(int Width, int Height, byte[] Pixels, int X, int Y, int UpdatedWidth, int UpdatedHeight);
+public sealed record VncSnapshot(int Width, int Height, long FrameSequence, byte[] Pixels);
 
 /// <summary>RFB 3.3/3.7/3.8 client with Raw, CopyRect and DesktopSize encodings.</summary>
 public sealed class VncClient : IAsyncDisposable
@@ -18,10 +19,18 @@ public sealed class VncClient : IAsyncDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private NetworkStream? _stream;
     private Task? _reader;
+    private readonly object _snapshotGate = new();
     private byte[] _pixels = [];
+    private byte[] _snapshot = [];
     private int _width, _height;
+    private long _frameSequence;
+    private int _connected;
     private bool _disposed;
     public string DesktopName { get; private set; } = string.Empty;
+    public bool IsConnected => Volatile.Read(ref _connected) != 0;
+    public long FrameSequence => Interlocked.Read(ref _frameSequence);
+    public int Width { get { lock (_snapshotGate) return _width; } }
+    public int Height { get { lock (_snapshotGate) return _height; } }
     public Func<VncFrame, Task>? FrameReceived { get; set; }
     public event Action<string>? Disconnected;
 
@@ -88,9 +97,26 @@ public sealed class VncClient : IAsyncDisposable
         await WriteAsync(encodings, ct); // Raw, CopyRect, DesktopSize (-223), LastRect (-224).
         await RequestFrameAsync(false, ct);
         // Decode rectangles off the UI thread; the awaited renderer supplies backpressure.
+        Volatile.Write(ref _connected, 1);
         _reader = Task.Run(() => ReadLoopAsync(_lifetime.Token));
     }
 
+    public async Task<VncSnapshot> CaptureSnapshotAsync(long afterSequence, int waitMs, CancellationToken token = default)
+    {
+        var deadline = Environment.TickCount64 + Math.Clamp(waitMs, 0, 30000);
+        while (FrameSequence <= afterSequence)
+        {
+            token.ThrowIfCancellationRequested();
+            if (Environment.TickCount64 >= deadline) break;
+            await Task.Delay(20, token);
+        }
+        lock (_snapshotGate)
+        {
+            if (_snapshot.Length == 0 || _width <= 0 || _height <= 0)
+                throw new IOException("VNC 首帧尚未准备完成。");
+            return new VncSnapshot(_width, _height, _frameSequence, _snapshot.ToArray());
+        }
+    }
     public async Task SendKeyAsync(uint keysym, bool down, CancellationToken token = default)
     {
         var packet = new byte[8]; packet[0] = 4; packet[1] = down ? (byte)1 : (byte)0;
@@ -166,6 +192,11 @@ public sealed class VncClient : IAsyncDisposable
                     // no full-screen snapshot allocation for every incremental update.
                     if (right > left && bottom > top && FrameReceived is { } render)
                         await render(new VncFrame(_width, _height, _pixels, left, top, right - left, bottom - top));
+                    lock (_snapshotGate)
+                    {
+                        if (_snapshot.Length == _pixels.Length) Buffer.BlockCopy(_pixels, 0, _snapshot, 0, _pixels.Length);
+                        _frameSequence++;
+                    }
                     await RequestFrameAsync(!resized, ct);
                 }
                 else if (type == 2) { /* Bell */ }
@@ -182,6 +213,7 @@ public sealed class VncClient : IAsyncDisposable
         {
             if (!ct.IsCancellationRequested) Disconnected?.Invoke(ex.Message);
         }
+        finally { Volatile.Write(ref _connected, 0); }
     }
     private async Task RequestFrameAsync(bool incremental, CancellationToken ct)
     {
@@ -204,7 +236,12 @@ public sealed class VncClient : IAsyncDisposable
     private void Resize(int width, int height)
     {
         if (width < 1 || height < 1 || width > 8192 || height > 8192 || (long)width * height > 16_777_216) throw new IOException("VNC 桌面尺寸无效或过大。");
-        _width = width; _height = height; _pixels = new byte[checked(width * height * 4)];
+        lock (_snapshotGate)
+        {
+            _width = width; _height = height;
+            _pixels = new byte[checked(width * height * 4)];
+            _snapshot = new byte[_pixels.Length];
+        }
     }
     private void ValidateRectangle(int x, int y, int w, int h)
     {
@@ -217,6 +254,7 @@ public sealed class VncClient : IAsyncDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        Volatile.Write(ref _connected, 0);
         _lifetime.Cancel(); _tcp.Dispose();
         if (_reader is not null) await _reader;
         // In-flight writes can still be unwinding; do not dispose their semaphore.

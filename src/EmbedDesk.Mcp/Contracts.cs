@@ -13,6 +13,9 @@ public sealed class McpServerSettings
     public bool AllowRemoteFiles { get; set; }
     public bool AllowRemoteFileWrites { get; set; }
     public bool AllowHighRiskOperations { get; set; }
+    public bool AllowDesktopScreenshots { get; set; }
+    public bool AllowDesktopInput { get; set; }
+    public bool AllowIperf3 { get; set; }
 
     public McpServerSettings Clone() => new()
     {
@@ -25,7 +28,10 @@ public sealed class McpServerSettings
         AllowActiveProbes = AllowActiveProbes,
         AllowRemoteFiles = AllowRemoteFiles,
         AllowRemoteFileWrites = AllowRemoteFileWrites,
-        AllowHighRiskOperations = AllowHighRiskOperations
+        AllowHighRiskOperations = AllowHighRiskOperations,
+        AllowDesktopScreenshots = AllowDesktopScreenshots,
+        AllowDesktopInput = AllowDesktopInput,
+        AllowIperf3 = AllowIperf3
     };
 
     public void Normalize()
@@ -53,7 +59,10 @@ public sealed record McpCapabilitySummary(
     bool ActiveProbes,
     bool RemoteFiles,
     bool RemoteFileWrites,
-    bool HighRiskOperations);
+    bool HighRiskOperations,
+    bool DesktopScreenshots,
+    bool DesktopInput,
+    bool Iperf3);
 
 public sealed record McpSessionInfo(
     string SessionId,
@@ -272,3 +281,57 @@ public sealed record McpMediaFormatResult(
     long Capacity,
     string? RequestId,
     bool Replayed);
+public sealed record McpDesktopProfile(
+    string Name,
+    string Protocol,
+    string Host,
+    int Port,
+    bool IsOpen,
+    bool IsConnected);
+
+public sealed record McpDesktopScreenshot(
+    string SessionId,
+    string Protocol,
+    int Width,
+    int Height,
+    long FrameSequence,
+    string MimeType,
+    byte[] PngBytes);
+
+public sealed record McpDesktopInputResult(
+    string SessionId,
+    string Action,
+    long FrameSequence,
+    string? RequestId,
+    bool Replayed);
+public sealed record McpIperf3UdpStatistics(
+    double LossPercent,
+    long Packets,
+    long LostPackets,
+    long? OutOfOrderPackets,
+    double JitterMilliseconds);
+
+public sealed record McpIperf3Result(
+    string Host,
+    int Port,
+    string Protocol,
+    long LocalBytes,
+    long PeerBytes,
+    double LocalSeconds,
+    double PeerSeconds,
+    double LocalBitsPerSecond,
+    double PeerBitsPerSecond,
+    bool LocalSender,
+    McpIperf3UdpStatistics? LocalUdp,
+    McpIperf3UdpStatistics? PeerUdp);
+
+public sealed record McpIperf3ServerStatus(
+    string SessionId,
+    string State,
+    string Endpoint,
+    string Message,
+    double? ProgressSeconds,
+    long? ProgressBytes,
+    double? ProgressBitsPerSecond,
+    bool? ProgressSender,
+    McpIperf3Result? LastResult);

@@ -1,4 +1,6 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
+using System.IO;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -7,6 +9,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using EmbedDesk.App.RemoteDesktop;
 using EmbedDesk.App.ViewModels;
 using EmbedDesk.Core.Models;
 using EmbedDesk.Infrastructure.Remote;
@@ -19,6 +22,7 @@ public partial class DesktopWorkspace : UserControl, IAsyncDisposable
     private RdpClientHost? _rdp;
     private WindowsFormsHost? _host;
     private VncClient? _vnc;
+    private VncDesktopAutomationSession? _automation;
     private Image? _image;
     private WriteableBitmap? _bitmap;
     private readonly DispatcherTimer _resize = new() { Interval = TimeSpan.FromMilliseconds(200) };
@@ -131,7 +135,11 @@ public partial class DesktopWorkspace : UserControl, IAsyncDisposable
                 vnc.Disconnected += text => Dispatcher.BeginInvoke(new Action(() => { if (generation == _generation) _vm.SetState("已断开", text); }));
                 await vnc.ConnectAsync(profile.Host, profile.Port, profile.Password);
                 if (generation == _generation && !_vm.IsDisposed)
+                {
+                    _automation = new VncDesktopAutomationSession(vnc);
+                    _vm.AttachAutomationSession(_automation);
                     _vm.SetState("已连接", $"{vnc.DesktopName} · VNC 桌面 · 按窗口比例缩放");
+                }
             }
         }
         catch (Exception ex)
@@ -146,6 +154,12 @@ public partial class DesktopWorkspace : UserControl, IAsyncDisposable
     {
         _generation++; _resize.Stop(); _pressedKeys.Clear(); _buttons = 0;
         var vnc = _vnc; _vnc = null;
+        var automation = _automation; _automation = null;
+        if (automation is not null)
+        {
+            if (_vm is not null) _vm.DetachAutomationSession(automation);
+            try { await automation.DisposeAsync(); } catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException) { }
+        }
         if (_rdp is not null)
         {
             try { if (_rdp.IsHandleCreated && _rdp.Client.Connected != 0) _rdp.Client.Disconnect(); }

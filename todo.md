@@ -13,6 +13,8 @@
 - [x] 新增 `terminal_profiles`、受控 `remote_fs_write_text` / `remote_fs_mkdir`、`probe_tcp_ports` 和 `probe_trace`；远程写默认拒绝覆盖且不开放删除。
 - [x] 托盘右键菜单提供 MCP 快捷启用、启动和停止，复用同一协调器并保留现有调试会话。
 - [x] 新增 `EmbedDesk.Harness`，支持 Codex CLI、Claude Code、DSH profile、OpenCode 和 OMP（oh-my-pi）用户级 MCP 配置的一键安装、更新与移除；写盘前备份并保留无关设置。
+- [x] VNC 桌面已接入 MCP：原生 PNG 截图、远端像素鼠标/点击/滚轮、键盘、组合键、文本输入和可见桌面标签；RDP 暂未开放。
+- [x] iperf3 已接入 MCP：托管 TCP/UDP 客户端测试，以及本地 iperf3 服务端的启动、状态、进度、最后结果和停止。
 - [x] 串口、网络和终端使用有界序号流缓冲；SSH 写入返回 `next_sequence`，读取从游标继续。
 - [x] 写入 `request_id` 去重、`PORT_BUSY`、`SESSION_CLOSED` 和明确的工具错误。
 - [x] MCP 创建的串口/网络/终端标签在 UI 中可见。普通能力提供全选/全不选；高权限模式独立开关、二次确认，并开放串口强制释放、TCP/UDP 映射、Hosts、远程删除/重命名和可移动介质写入/格式化。

@@ -194,7 +194,7 @@ public sealed class McpServerHost : IAsyncDisposable
         ServerInstructions = "Use EmbedDesk tools instead of shell commands for COM, TCP/UDP and SSH sessions. " +
             "All live streams expose a monotonic sequence cursor. For SSH, terminal_write and terminal_read are independent full-duplex operations: " +
             "pass the write result's next_sequence to terminal_read so the write echo is skipped, or use wait_ms=0 for non-blocking polling. " +
-            "Never assume a read waits for input that requires a later write. High-risk tools are exposed only after the local user explicitly enables high-risk mode; use exact resource IDs and request_id where provided.",
+            "Never assume a read waits for input that requires a later write. VNC desktop tools use remote pixel coordinates and return PNG screenshots; iperf3 exposes both one-shot client tests and managed local servers. High-risk tools are exposed only after the local user explicitly enables high-risk mode; use exact resource IDs and request_id where provided.",
         ToolCollection = new McpToolCatalog(_automation, _settings).Create()
     };
 

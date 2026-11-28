@@ -64,6 +64,8 @@ MCP 只接受回环 Host 和回环来源，不通过连接中心中继或局域�
 | SSH 非交互命令 | `remote_exec` |
 | SSH 文件只读 | `remote_fs_list`、`remote_fs_read_text` |
 | SSH 文件写入 | `remote_fs_write_text`、`remote_fs_mkdir` |
+| VNC 桌面 | `desktop_profiles`、`desktop_open`、`desktop_screenshot`、`desktop_pointer`、`desktop_click`、`desktop_key`、`desktop_hotkey`、`desktop_text`、`desktop_close` |
+| iperf3 | `iperf3_run`、`iperf3_server_start`、`iperf3_server_status`、`iperf3_server_stop` |
 | 网络诊断 | `probe_ping`、`probe_tcp_ports`、`probe_trace`、`probe_dns`、`probe_tls` |
 | 高权限（默认关闭） | `serial_force_open`、`mapping_list`、`mapping_set`、`mapping_delete`、`hosts_status`、`hosts_apply`、`hosts_remove`、`remote_fs_delete`、`remote_fs_rename`、`media_list`、`media_write_image`、`media_format_fat32` |
 
@@ -75,6 +77,13 @@ MCP 创建的串口和网络会话会出现在对应调试助手标签中，用�
 
 高权限工具用于用户明确授权后的危险操作自动化。开启前请在「设置」→「AI / MCP」勾选独立的高权限模式并完成二次确认；它不会随普通能力全选自动开启。映射、Hosts、远程删除/重命名和介质操作应尽量传入 `request_id`，相同请求重放会返回 `replayed=true`。当前仍不通过 MCP 暴露固件擦写；物理磁盘操作只允许经身份匹配的可移动介质，不允许系统盘或固定盘。
 
+## VNC 桌面自动化
+
+VNC 使用独立的桌面会话模型，不套用 `terminal_*`。`desktop_open` 打开或复用已保存的 VNC 配置，并复用可见的远程桌面标签。`desktop_screenshot` 返回 MCP 原生 PNG 图片，同时附带远端宽高和帧序号；鼠标坐标必须使用截图对应的远端像素坐标，而不是本地窗口缩放后的坐标。
+
+鼠标支持移动、按下、释放、单击、双击和滚轮，键盘支持单键、按键状态、组合键和 UTF-8 文本。输入动作可传 `request_id`，相同会话和 `request_id` 的重试返回 `replayed=true`，不会重复操作。RDP 暂不在此能力范围内。
+
+iperf3 使用独立授权：`iperf3_run` 完成一次受控 TCP/UDP 客户端测试；`iperf3_server_start` 在本地地址启动可见状态可查询的后台服务端，`iperf3_server_status` 返回进度和最后结果，`iperf3_server_stop` 释放监听端口。服务端地址必须是本机地址、`0.0.0.0` 或 `::`。
 ## 序号游标
 
 串口、网络和终端读取都使用单调序号，不依赖 UI 文本或时间戳：

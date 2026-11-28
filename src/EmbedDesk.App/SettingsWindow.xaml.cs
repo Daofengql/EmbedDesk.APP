@@ -61,6 +61,9 @@ public partial class SettingsWindow : Window
         McpRemoteFiles.IsChecked = mcpSettings.AllowRemoteFiles;
         McpRemoteFileWrites.IsChecked = mcpSettings.AllowRemoteFileWrites;
         McpActiveProbes.IsChecked = mcpSettings.AllowActiveProbes;
+        McpIperf3.IsChecked = mcpSettings.AllowIperf3;
+        McpDesktopScreenshots.IsChecked = mcpSettings.AllowDesktopScreenshots;
+        McpDesktopInput.IsChecked = mcpSettings.AllowDesktopInput;
         McpHighRisk.IsChecked = mcpSettings.AllowHighRiskOperations;
         UpdateMcpStatus();
         McpHarnessTargetBox.ItemsSource = McpHarnesses;
@@ -357,6 +360,9 @@ public partial class SettingsWindow : Window
             AllowRemoteFiles = McpRemoteFiles.IsChecked == true,
             AllowRemoteFileWrites = McpRemoteFileWrites.IsChecked == true,
             AllowActiveProbes = McpActiveProbes.IsChecked == true,
+            AllowIperf3 = McpIperf3.IsChecked == true,
+            AllowDesktopScreenshots = McpDesktopScreenshots.IsChecked == true,
+            AllowDesktopInput = McpDesktopInput.IsChecked == true,
             AllowHighRiskOperations = McpHighRisk.IsChecked == true
         };
     }
@@ -372,6 +378,9 @@ public partial class SettingsWindow : Window
         McpRemoteExec.IsChecked = enabled;
         McpRemoteFiles.IsChecked = enabled;
         McpRemoteFileWrites.IsChecked = enabled;
+        McpIperf3.IsChecked = enabled;
+        McpDesktopScreenshots.IsChecked = enabled;
+        McpDesktopInput.IsChecked = enabled;
         McpActiveProbes.IsChecked = enabled;
         McpHint.Text = enabled
             ? "已选择普通能力；高权限模式仍由下方独立开关控制。"

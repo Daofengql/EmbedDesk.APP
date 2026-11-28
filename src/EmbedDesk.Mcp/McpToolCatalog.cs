@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using System.Text.Json;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace EmbedDesk.Mcp;
@@ -81,7 +83,28 @@ public sealed class McpToolCatalog
                 Add(tools, nameof(McpAutomationTools.MediaWriteImageAsync), "media_write_image", "Overwrite one removable disk with a raw image and verify it by identity and SHA-256.", destructive: true, idempotent: true);
                 Add(tools, nameof(McpAutomationTools.MediaFormatFat32Async), "media_format_fat32", "Erase and format one removable disk as FAT32.", destructive: true, idempotent: true);
             }
-            if (_settings.AllowActiveProbes)
+            if (_settings.AllowDesktopScreenshots || _settings.AllowDesktopInput)
+            {
+                Add(tools, nameof(McpAutomationTools.DesktopProfilesAsync), "desktop_profiles", "List saved VNC profiles available to desktop automation.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.DesktopOpenAsync), "desktop_open", "Open a VNC profile in a visible remote-desktop tab and return its automation session id.");
+                Add(tools, nameof(McpAutomationTools.DesktopCloseAsync), "desktop_close", "Close a VNC desktop tab and release its connection.");
+            }
+            if (_settings.AllowDesktopScreenshots)
+                Add(tools, nameof(McpAutomationTools.DesktopScreenshotAsync), "desktop_screenshot", "Capture the current VNC framebuffer as an MCP image. Coordinates and dimensions use remote desktop pixels.", readOnly: true);
+            if (_settings.AllowDesktopInput)
+            {
+                Add(tools, nameof(McpAutomationTools.DesktopPointerAsync), "desktop_pointer", "Move, press, release, double-click or scroll the VNC pointer using remote pixel coordinates.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.DesktopClickAsync), "desktop_click", "Click VNC at remote pixel coordinates with left, middle or right button.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.DesktopKeyAsync), "desktop_key", "Send one VNC key press, key-down or key-up event.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.DesktopHotkeyAsync), "desktop_hotkey", "Press a VNC key combination such as ctrl+alt+delete.", destructive: true, idempotent: true);
+                Add(tools, nameof(McpAutomationTools.DesktopTextAsync), "desktop_text", "Type UTF-8 text into the active VNC desktop.", destructive: true, idempotent: true);
+            }            if (_settings.AllowIperf3)
+            {
+                Add(tools, nameof(McpAutomationTools.Iperf3RunAsync), "iperf3_run", "Run one managed iperf3 TCP or UDP throughput test against a reachable iperf3 server.", destructive: true);
+                Add(tools, nameof(McpAutomationTools.Iperf3ServerStartAsync), "iperf3_server_start", "Start a managed iperf3 server on a local listen address and return its session id.", destructive: true);
+                Add(tools, nameof(McpAutomationTools.Iperf3ServerStatusAsync), "iperf3_server_status", "Return progress, last result and state for an MCP-managed iperf3 server.", readOnly: true);
+                Add(tools, nameof(McpAutomationTools.Iperf3ServerStopAsync), "iperf3_server_stop", "Stop an MCP-managed iperf3 server.", destructive: true, idempotent: true);
+            }            if (_settings.AllowActiveProbes)
             {
                 Add(tools, nameof(McpAutomationTools.ProbePingAsync), "probe_ping", "Run an ICMP or TCP probe. This can generate network traffic.", readOnly: true);
                 Add(tools, nameof(McpAutomationTools.ProbeTcpPortsAsync), "probe_tcp_ports", "Check up to 1024 TCP ports and return open endpoints. This can generate network traffic.", readOnly: true);
@@ -106,7 +129,7 @@ public sealed class McpToolCatalog
             ReadOnly = readOnly,
             Destructive = readOnly ? false : destructive ? true : null,
             Idempotent = idempotent || toolName is "serial_read" or "transport_read" or "terminal_read" or "app_status" or "session_list",
-            OpenWorld = toolName is "probe_ping" or "probe_tcp_ports" or "probe_trace" or "probe_dns" or "probe_tls" or "transport_open",
+            OpenWorld = toolName is "probe_ping" or "probe_tcp_ports" or "probe_trace" or "probe_dns" or "probe_tls" or "transport_open" or "iperf3_run",
             UseStructuredContent = true
         }));
     }
@@ -154,6 +177,19 @@ public sealed class McpToolCatalog
         "media_list" => "可移动磁盘列表",
         "media_write_image" => "写入可移动磁盘",
         "media_format_fat32" => "格式化可移动磁盘",
+        "desktop_profiles" => "VNC 配置列表",
+        "desktop_open" => "打开 VNC 桌面",
+        "desktop_close" => "关闭 VNC 桌面",
+        "desktop_screenshot" => "截取 VNC 桌面",
+        "desktop_pointer" => "VNC 鼠标操作",
+        "desktop_click" => "VNC 点击",
+        "desktop_key" => "VNC 键盘操作",
+        "desktop_hotkey" => "VNC 组合键",
+        "desktop_text" => "VNC 文本输入",
+        "iperf3_run" => "iperf3 测速",
+        "iperf3_server_start" => "启动 iperf3 服务端",
+        "iperf3_server_status" => "iperf3 服务端状态",
+        "iperf3_server_stop" => "停止 iperf3 服务端",
         _ => toolName
     };
 }
@@ -319,6 +355,83 @@ public sealed class McpAutomationTools(IMcpAutomationHost mcpHost)
     public Task<McpMediaFormatResult> MediaFormatFat32Async(int disk_index, string expected_unique_id, string label = "EMBEDDESK",
         string? request_id = null, CancellationToken cancellationToken = default) =>
         mcpHost.FormatRemovableMediaAsync(disk_index, expected_unique_id, label, request_id, cancellationToken);
+    [Description("List saved VNC profiles available to desktop automation.")]
+    public Task<IReadOnlyList<McpDesktopProfile>> DesktopProfilesAsync(CancellationToken cancellationToken = default) =>
+        mcpHost.ListDesktopProfilesAsync(cancellationToken);
+
+    [Description("Open a VNC profile in a visible desktop tab.")]
+    public Task<McpSessionInfo> DesktopOpenAsync(string profile_name, CancellationToken cancellationToken = default) =>
+        mcpHost.OpenDesktopAsync(profile_name, cancellationToken);
+
+    [Description("Capture the current VNC framebuffer as a PNG image.")]
+    public async Task<CallToolResult> DesktopScreenshotAsync(string session_id, long after_frame_sequence = 0,
+        int wait_ms = 3000, CancellationToken cancellationToken = default)
+    {
+        var screenshot = await mcpHost.CaptureDesktopScreenshotAsync(session_id, after_frame_sequence, wait_ms, cancellationToken);
+        return new CallToolResult
+        {
+            Content = new List<ContentBlock> { ImageContentBlock.FromBytes(screenshot.PngBytes, screenshot.MimeType) },
+            StructuredContent = JsonSerializer.SerializeToElement(new
+            {
+                sessionId = screenshot.SessionId,
+                protocol = screenshot.Protocol,
+                width = screenshot.Width,
+                height = screenshot.Height,
+                frameSequence = screenshot.FrameSequence,
+                mimeType = screenshot.MimeType
+            })
+        };
+    }
+
+    [Description("Move, press, release, double-click or scroll the VNC pointer.")]
+    public Task<McpDesktopInputResult> DesktopPointerAsync(string session_id, int x, int y, string action = "move",
+        string button = "left", int amount = 1, string? request_id = null,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.DesktopPointerAsync(session_id, x, y, action, button, amount, request_id, cancellationToken);
+
+    [Description("Click the VNC desktop at remote pixel coordinates.")]
+    public Task<McpDesktopInputResult> DesktopClickAsync(string session_id, int x, int y, string button = "left",
+        int count = 1, string? request_id = null, CancellationToken cancellationToken = default) =>
+        mcpHost.DesktopPointerAsync(session_id, x, y, count >= 2 ? "double_click" : "click", button, 1, request_id, cancellationToken);
+
+    [Description("Send one VNC key event.")]
+    public Task<McpDesktopInputResult> DesktopKeyAsync(string session_id, string key, string action = "press",
+        string? request_id = null, CancellationToken cancellationToken = default) =>
+        mcpHost.DesktopKeyAsync(session_id, key, action, request_id, cancellationToken);
+
+    [Description("Press a VNC key combination and release it in reverse order.")]
+    public Task<McpDesktopInputResult> DesktopHotkeyAsync(string session_id, IReadOnlyList<string> keys,
+        string? request_id = null, CancellationToken cancellationToken = default) =>
+        mcpHost.DesktopHotkeyAsync(session_id, keys, request_id, cancellationToken);
+
+    [Description("Type UTF-8 text into the VNC desktop.")]
+    public Task<McpDesktopInputResult> DesktopTextAsync(string session_id, string text, string? request_id = null,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.DesktopTextAsync(session_id, text, request_id, cancellationToken);
+
+    [Description("Close a VNC desktop tab.")]
+    public Task DesktopCloseAsync(string session_id, CancellationToken cancellationToken = default) =>
+        mcpHost.CloseDesktopAsync(session_id, cancellationToken);
+    [Description("Run one managed iperf3 client test.")]
+    public Task<McpIperf3Result> Iperf3RunAsync(string host, int port = 5201, int seconds = 10, bool reverse = false,
+        bool udp = false, int block_bytes = 0, long bandwidth_bps = 0, int timeout_ms = 120000,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.RunIperf3Async(host, port, seconds, reverse, udp, block_bytes, bandwidth_bps, timeout_ms, cancellationToken);
+
+    [Description("Start a managed iperf3 server on a local address.")]
+    public Task<McpSessionInfo> Iperf3ServerStartAsync(string listen_address = "127.0.0.1", int port = 5201,
+        string? request_id = null, CancellationToken cancellationToken = default) =>
+        mcpHost.StartIperf3ServerAsync(listen_address, port, request_id, cancellationToken);
+
+    [Description("Read an MCP-managed iperf3 server's state and last result.")]
+    public Task<McpIperf3ServerStatus> Iperf3ServerStatusAsync(string session_id,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.GetIperf3ServerStatusAsync(session_id, cancellationToken);
+
+    [Description("Stop an MCP-managed iperf3 server.")]
+    public Task Iperf3ServerStopAsync(string session_id, string? request_id = null,
+        CancellationToken cancellationToken = default) =>
+        mcpHost.StopIperf3ServerAsync(session_id, request_id, cancellationToken);
     [Description("Run an ICMP or TCP probe.")]
     public Task<McpProbeResult> ProbePingAsync(string host, int? tcp_port = null, string address_family = "any",
         string? local_address = null, int packet_size = 32, CancellationToken cancellationToken = default) =>

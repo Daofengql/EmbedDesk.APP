@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
 using System.Windows.Threading;
+using EmbedDesk.App.RemoteDesktop;
 using EmbedDesk.App.ViewModels;
 using EmbedDesk.Core.Abstractions;
 using EmbedDesk.Core.Models;
@@ -35,6 +36,10 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     private readonly ConcurrentDictionary<string, object> _completedHighRisk = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Lazy<Task<object>>> _pendingHighRisk = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> _completedHighRiskOrder = new();
+    private readonly ConcurrentDictionary<string, McpDesktopInputResult> _completedDesktopInputs = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Lazy<Task<McpDesktopInputResult>>> _pendingDesktopInputs = new(StringComparer.Ordinal);
+    private readonly ConcurrentQueue<string> _completedDesktopInputOrder = new();
+    private readonly ConcurrentDictionary<string, Iperf3ServerHandle> _iperfServers = new(StringComparer.Ordinal);
     private readonly HostsFileService _hosts;
     private readonly string _settingsDirectory;
     private bool _disposed;
@@ -52,21 +57,29 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     public Task<McpAppStatus> GetStatusAsync(CancellationToken cancellationToken = default) => OnUiAsync(() =>
     {
         var sessions = CollectTrackedSessions();
+        var desktopCount = _model.RemoteDebug?.DesktopSessions.Count(session => !session.IsDisposed) ?? 0;
+        var iperfCount = _iperfServers.Count;
         return new McpAppStatus(
             true,
             typeof(WpfMcpAutomationHost).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
             $"http://127.0.0.1:{_settings.Port}/mcp",
-            sessions.Count,
+            sessions.Count + desktopCount + iperfCount,
             new McpCapabilitySummary(true, _settings.AllowSerialWrites, true, _settings.AllowTransportWrites,
                 true, _settings.AllowTerminalWrites, _settings.AllowRemoteExec, _settings.AllowActiveProbes, _settings.AllowRemoteFiles,
-                _settings.AllowRemoteFileWrites, _settings.AllowHighRiskOperations),
+                _settings.AllowRemoteFileWrites, _settings.AllowHighRiskOperations, _settings.AllowDesktopScreenshots, _settings.AllowDesktopInput, _settings.AllowIperf3),
             _settings.AllowHighRiskOperations
                 ? "Loopback-only, bearer-token protected. High-risk tools can bypass native confirmation for explicitly scoped operations."
                 : "Loopback-only, bearer-token protected. Destructive device and media operations require high-risk mode.");
     });
 
     public Task<IReadOnlyList<McpSessionInfo>> ListSessionsAsync(CancellationToken cancellationToken = default) => OnUiAsync<IReadOnlyList<McpSessionInfo>>(() =>
-        CollectTrackedSessions().Select(session => session.ToInfo()).ToArray());
+    {
+        var sessions = CollectTrackedSessions().Select(session => session.ToInfo()).ToList();
+        if (_model.RemoteDebug is { } remote)
+            sessions.AddRange(remote.DesktopSessions.Where(session => !session.IsDisposed).Select(ToDesktopSessionInfo));
+        sessions.AddRange(_iperfServers.Values.Select(handle => handle.ToSessionInfo()));
+        return sessions.OrderBy(session => session.SessionId, StringComparer.Ordinal).ToArray();
+    });
 
     public Task<McpDeviceStatus> GetDeviceStatusAsync(CancellationToken cancellationToken = default) => OnUiAsync(() =>
     {
@@ -97,6 +110,94 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         }
         return profiles;
     });
+    public Task<IReadOnlyList<McpDesktopProfile>> ListDesktopProfilesAsync(CancellationToken cancellationToken = default) => OnUiAsync<IReadOnlyList<McpDesktopProfile>>(() =>
+    {
+        if (_model.RemoteDebug is not { } remote) return [];
+        var open = remote.DesktopSessions.Where(session => !session.IsDisposed).ToArray();
+        return remote.Profiles.Where(profile => profile.Protocol == RemoteProtocol.Vnc)
+            .Select(profile =>
+            {
+                var session = open.FirstOrDefault(item => string.Equals(item.Profile.Name, profile.Name, StringComparison.OrdinalIgnoreCase));
+                return new McpDesktopProfile(profile.Name, "vnc", profile.Host, profile.Port, session is not null, session?.IsConnected == true);
+            }).ToArray();
+    });
+
+    public async Task<McpSessionInfo> OpenDesktopAsync(string profileName, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(profileName)) throw new ArgumentException("profile_name is required.");
+        if (!_settings.AllowDesktopScreenshots && !_settings.AllowDesktopInput)
+            throw new InvalidOperationException("Desktop screenshot and input capabilities are both disabled in MCP settings.");
+        var desktop = await OnUiAsync(async () =>
+        {
+            var remote = _model.RemoteDebug ?? throw new InvalidOperationException("远程调试工作区不可用。");
+            return await remote.OpenDesktopProfileForAutomationAsync(profileName.Trim(), cancellationToken);
+        });
+        return await OnUiAsync(() => ToDesktopSessionInfo(desktop));
+    }
+
+    public async Task<McpDesktopScreenshot> CaptureDesktopScreenshotAsync(string sessionId, long afterFrameSequence,
+        int waitMs, CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowDesktopScreenshots) throw new InvalidOperationException("Desktop screenshots are disabled in MCP settings.");
+        var automation = await OnUiAsync(() => FindDesktopAutomation(sessionId));
+        var capture = await automation.CaptureAsync(Math.Max(0, afterFrameSequence), Math.Clamp(waitMs, 0, 30000), cancellationToken);
+        return new McpDesktopScreenshot(sessionId, automation.Protocol, capture.Width, capture.Height,
+            capture.FrameSequence, "image/png", capture.PngBytes);
+    }
+
+    public async Task<McpDesktopInputResult> DesktopPointerAsync(string sessionId, int x, int y, string action,
+        string button, int amount, string? requestId, CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowDesktopInput) throw new InvalidOperationException("Desktop input is disabled in MCP settings.");
+        return await DesktopInputOnceAsync(sessionId, requestId, async () =>
+        {
+            var automation = await OnUiAsync(() => FindDesktopAutomation(sessionId));
+            await automation.PointerAsync(x, y, action, button, amount, cancellationToken);
+            return new McpDesktopInputResult(sessionId, $"pointer:{action}", automation.FrameSequence, requestId, false);
+        });
+    }
+
+    public async Task<McpDesktopInputResult> DesktopKeyAsync(string sessionId, string key, string action,
+        string? requestId, CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowDesktopInput) throw new InvalidOperationException("Desktop input is disabled in MCP settings.");
+        return await DesktopInputOnceAsync(sessionId, requestId, async () =>
+        {
+            var automation = await OnUiAsync(() => FindDesktopAutomation(sessionId));
+            await automation.KeyAsync(key, action, cancellationToken);
+            return new McpDesktopInputResult(sessionId, $"key:{action}", automation.FrameSequence, requestId, false);
+        });
+    }
+
+    public async Task<McpDesktopInputResult> DesktopHotkeyAsync(string sessionId, IReadOnlyList<string> keys,
+        string? requestId, CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowDesktopInput) throw new InvalidOperationException("Desktop input is disabled in MCP settings.");
+        return await DesktopInputOnceAsync(sessionId, requestId, async () =>
+        {
+            var automation = await OnUiAsync(() => FindDesktopAutomation(sessionId));
+            await automation.HotkeyAsync(keys, cancellationToken);
+            return new McpDesktopInputResult(sessionId, "hotkey", automation.FrameSequence, requestId, false);
+        });
+    }
+
+    public async Task<McpDesktopInputResult> DesktopTextAsync(string sessionId, string text, string? requestId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowDesktopInput) throw new InvalidOperationException("Desktop input is disabled in MCP settings.");
+        return await DesktopInputOnceAsync(sessionId, requestId, async () =>
+        {
+            var automation = await OnUiAsync(() => FindDesktopAutomation(sessionId));
+            await automation.TextAsync(text, cancellationToken);
+            return new McpDesktopInputResult(sessionId, "text", automation.FrameSequence, requestId, false);
+        });
+    }
+
+    public async Task CloseDesktopAsync(string sessionId, CancellationToken cancellationToken = default)
+    {
+        var desktop = await OnUiAsync(() => FindDesktop(sessionId));
+        await OnUiAsync(() => _model.RemoteDebug!.CloseDesktop(desktop));
+    }
     public Task<IReadOnlyList<McpSerialPortInfo>> ListSerialPortsAsync(CancellationToken cancellationToken = default) => OnUiAsync<IReadOnlyList<McpSerialPortInfo>>(() =>
         _model.SerialPorts.Select(row => new McpSerialPortInfo(row.PortName, row.DisplayName, row.Description,
             row.Manufacturer, row.IsAvailable, row.IsShared, _model.IsSerialPortInUse(row.PortName))).ToArray());
@@ -566,6 +667,66 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
             return new McpMediaFormatResult(target.Index, target.DevicePath, normalizedLabel, target.Size, requestId, false);
         });
     }
+    public async Task<McpIperf3Result> RunIperf3Async(string host, int port, int seconds, bool reverse, bool udp,
+        int blockBytes, long bandwidthBps, int timeoutMs, CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowIperf3) throw new InvalidOperationException("iperf3 is disabled in MCP settings.");
+        if (string.IsNullOrWhiteSpace(host)) throw new ArgumentException("host is required.");
+        if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
+        var options = new Iperf3Options(Math.Clamp(seconds, 1, 300), reverse, udp, blockBytes, bandwidthBps);
+        options.Validate();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(Math.Clamp(timeoutMs, 5000, 600000));
+        var result = await Iperf3Client.RunAsync(host.Trim(), port, options, null, timeout.Token);
+        return ToIperf3Result(host.Trim(), port, udp, result);
+    }
+
+    public async Task<McpSessionInfo> StartIperf3ServerAsync(string listenAddress, int port, string? requestId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowIperf3) throw new InvalidOperationException("iperf3 is disabled in MCP settings.");
+        if (!IPAddress.TryParse(listenAddress?.Trim(), out var address) || !IsLocalListenAddress(address))
+            throw new ArgumentException("listen_address must be a local IPv4/IPv6 address, 0.0.0.0 or ::.");
+        if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
+        var replay = _iperfServers.Values.FirstOrDefault(handle => !string.IsNullOrWhiteSpace(requestId)
+            && string.Equals(handle.RequestId, requestId.Trim(), StringComparison.Ordinal));
+        if (replay is not null) return replay.ToSessionInfo();
+        if (_iperfServers.Values.Any(handle => handle.Port == port))
+            throw new McpException($"IPERF3_ENDPOINT_BUSY: An MCP iperf3 server already listens on port {port}.");
+        var sessionId = "iperf3-" + Guid.NewGuid().ToString("N");
+        var handle = new Iperf3ServerHandle(sessionId, address, port, requestId?.Trim());
+        if (!_iperfServers.TryAdd(sessionId, handle)) throw new McpException("IPERF3_SERVER_START_FAILED: Session id collision.");
+        handle.Start();
+        try { await handle.Ready.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken); }
+        catch
+        {
+            _iperfServers.TryRemove(sessionId, out _);
+            await handle.StopAsync();
+            throw;
+        }
+        return handle.ToSessionInfo();
+    }
+
+    public Task<McpIperf3ServerStatus> GetIperf3ServerStatusAsync(string sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowIperf3) throw new InvalidOperationException("iperf3 is disabled in MCP settings.");
+        if (!_iperfServers.TryGetValue(sessionId, out var handle))
+            throw new McpException($"SESSION_CLOSED: iperf3 server '{sessionId}' no longer exists.");
+        return Task.FromResult(handle.ToStatus());
+    }
+
+    public async Task StopIperf3ServerAsync(string sessionId, string? requestId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_settings.AllowIperf3) throw new InvalidOperationException("iperf3 is disabled in MCP settings.");
+        if (!_iperfServers.TryRemove(sessionId, out var handle))
+        {
+            if (!string.IsNullOrWhiteSpace(requestId)) return;
+            throw new McpException($"SESSION_CLOSED: iperf3 server '{sessionId}' no longer exists.");
+        }
+        await handle.StopAsync();
+    }
     public async Task<McpProbeResult> ProbePingAsync(string host, int? tcpPort, string addressFamily, string? localAddress, int packetSize, CancellationToken cancellationToken = default)
     {
         if (!_settings.AllowActiveProbes) throw new InvalidOperationException("Active network probes are disabled in MCP settings.");
@@ -677,6 +838,64 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
             report.Subject, report.Issuer, report.NotBefore, report.NotAfter, report.AlternativeNames, report.Sha256, report.ElapsedMilliseconds);
     }
 
+    private DesktopSessionViewModel FindDesktop(string sessionId) => _model.RemoteDebug?.DesktopSessions.FirstOrDefault(item =>
+        !item.IsDisposed && string.Equals(item.AutomationId, sessionId, StringComparison.Ordinal))
+        ?? throw new McpException($"SESSION_CLOSED: Desktop session '{sessionId}' no longer exists.");
+
+    private IDesktopAutomationSession FindDesktopAutomation(string sessionId)
+    {
+        var desktop = FindDesktop(sessionId);
+        if (desktop.AutomationSession is { } automation && automation.IsConnected) return automation;
+        throw new McpException($"DESKTOP_SESSION_CLOSED: Desktop session '{sessionId}' is not connected.");
+    }
+
+    private McpSessionInfo ToDesktopSessionInfo(DesktopSessionViewModel desktop)
+    {
+        var automation = desktop.AutomationSession;
+        var connected = desktop.IsConnected && automation?.IsConnected == true;
+        return new McpSessionInfo(desktop.AutomationId, "desktop", desktop.ConnectionStatus, desktop.TabTitle,
+            $"{desktop.ProtocolLabel} · {desktop.Endpoint}", automation?.FrameSequence ?? 0,
+            connected && _settings.AllowDesktopScreenshots, connected && _settings.AllowDesktopInput);
+    }
+
+    private async Task<McpDesktopInputResult> DesktopInputOnceAsync(string sessionId, string? requestId,
+        Func<Task<McpDesktopInputResult>> operation)
+    {
+        if (string.IsNullOrWhiteSpace(requestId)) return await operation();
+        var key = sessionId + "\0" + requestId.Trim();
+        if (_completedDesktopInputs.TryGetValue(key, out var completed)) return completed with { Replayed = true };
+        var lazy = _pendingDesktopInputs.GetOrAdd(key, ignored => new Lazy<Task<McpDesktopInputResult>>(async () =>
+        {
+            try
+            {
+                var result = await operation();
+                _completedDesktopInputs[key] = result;
+                _completedDesktopInputOrder.Enqueue(key);
+                while (_completedDesktopInputs.Count > 1024 && _completedDesktopInputOrder.TryDequeue(out var oldest))
+                    _completedDesktopInputs.TryRemove(oldest, out _);
+                return result;
+            }
+            finally { _pendingDesktopInputs.TryRemove(key, out _); }
+        }, LazyThreadSafetyMode.ExecutionAndPublication));
+        return await lazy.Value;
+    }
+    private static bool IsLocalListenAddress(IPAddress address)
+    {
+        if (address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) || IPAddress.IsLoopback(address)) return true;
+        return NetworkInterface.GetAllNetworkInterfaces()
+            .Where(item => item.OperationalStatus == OperationalStatus.Up)
+            .SelectMany(item => item.GetIPProperties().UnicastAddresses)
+            .Any(item => item.Address.Equals(address));
+    }
+
+    private static McpIperf3UdpStatistics? ToIperf3Udp(Iperf3UdpStatistics? statistics) => statistics is null ? null :
+        new McpIperf3UdpStatistics(statistics.LossPercent, statistics.Packets, statistics.LostPackets,
+            statistics.OutOfOrderPackets, statistics.JitterMilliseconds);
+
+    private static McpIperf3Result ToIperf3Result(string host, int port, bool udp, Iperf3Result result) => new(
+        host, port, udp ? "udp" : "tcp", result.LocalBytes, result.PeerBytes, result.LocalSeconds,
+        result.PeerSeconds, result.LocalBitsPerSecond, result.PeerBitsPerSecond, result.LocalSender,
+        ToIperf3Udp(result.LocalUdp), ToIperf3Udp(result.PeerUdp));
     private void RequireHighRisk()
     {
         if (!_settings.AllowHighRiskOperations)
@@ -972,10 +1191,13 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         _ => throw new ArgumentException("mode must be client or server.")
     };
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
-        if (_disposed) return ValueTask.CompletedTask;
+        if (_disposed) return;
         _disposed = true;
+        var servers = _iperfServers.Values.ToArray();
+        _iperfServers.Clear();
+        await Task.WhenAll(servers.Select(handle => handle.StopAsync()));
         if (_dispatcher.CheckAccess())
         {
             foreach (var tracked in _tracked.Values) tracked.Detach();
@@ -985,9 +1207,87 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         {
             _dispatcher.Invoke(() => { foreach (var tracked in _tracked.Values) tracked.Detach(); _tracked.Clear(); });
         }
-        return ValueTask.CompletedTask;
     }
 
+    private sealed class Iperf3ServerHandle(string sessionId, IPAddress address, int port, string? requestId)
+    {
+        private readonly object _sync = new();
+        private readonly CancellationTokenSource _stop = new();
+        private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private Task _worker = Task.CompletedTask;
+        private string _state = "启动中";
+        private string _message = "正在启动 iperf3 服务端…";
+        private double? _progressSeconds;
+        private long? _progressBytes;
+        private double? _progressBitsPerSecond;
+        private bool? _progressSender;
+        private McpIperf3Result? _lastResult;
+
+        public string SessionId { get; } = sessionId;
+        public string Endpoint { get; } = address.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{address}]:{port}" : $"{address}:{port}";
+        public int Port { get; } = port;
+        public string? RequestId { get; } = requestId;
+        public Task Ready => _ready.Task;
+
+        public void Start()
+        {
+            _worker = Task.Run(async () =>
+            {
+                try
+                {
+                    await Iperf3Client.RunServerAsync(address, port,
+                        new Progress<Iperf3Progress>(value =>
+                        {
+                            lock (_sync)
+                            {
+                                _state = "运行中"; _progressSeconds = value.Seconds; _progressBytes = value.Bytes;
+                                _progressBitsPerSecond = value.BitsPerSecond; _progressSender = value.Sender;
+                            }
+                        }),
+                        new Progress<string>(message =>
+                        {
+                            lock (_sync) { _message = message; if (message.Contains("正在监听", StringComparison.Ordinal)) _state = "运行中"; }
+                            if (message.Contains("正在监听", StringComparison.Ordinal)) _ready.TrySetResult();
+                        }),
+                        new Progress<Iperf3Result>(result =>
+                        {
+                            lock (_sync) _lastResult = ToIperf3Result("server", port, result.LocalUdp is not null || result.PeerUdp is not null, result);
+                        }),
+                        _stop.Token);
+                    lock (_sync) { _state = "已停止"; _message = "iperf3 服务端已停止。"; }
+                }
+                catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+                {
+                    lock (_sync) { _state = "已停止"; _message = "iperf3 服务端已停止。"; }
+                }
+                catch (Exception ex)
+                {
+                    lock (_sync) { _state = "失败"; _message = ex.GetBaseException().Message; }
+                    _ready.TrySetException(ex);
+                }
+            });
+        }
+
+        public McpSessionInfo ToSessionInfo()
+        {
+            lock (_sync) return new McpSessionInfo(SessionId, "iperf3_server", _state, "iperf3 服务端",
+                Endpoint, 0, true, true);
+        }
+
+        public McpIperf3ServerStatus ToStatus()
+        {
+            lock (_sync) return new McpIperf3ServerStatus(SessionId, _state, Endpoint, _message,
+                _progressSeconds, _progressBytes, _progressBitsPerSecond, _progressSender, _lastResult);
+        }
+
+        public async Task StopAsync()
+        {
+            _stop.Cancel();
+            try { await _worker.WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (OperationCanceledException) { }
+            finally { _stop.Dispose(); }
+        }
+    }
     private sealed class TrackedSession
     {
         private readonly object _writeGate = new();

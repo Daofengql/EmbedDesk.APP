@@ -91,6 +91,29 @@ public interface IMcpAutomationHost : IAsyncDisposable
     Task<McpMediaFormatResult> FormatRemovableMediaAsync(
         int diskIndex, string expectedUniqueId, string label, string? requestId,
         CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<McpDesktopProfile>> ListDesktopProfilesAsync(CancellationToken cancellationToken = default);
+    Task<McpSessionInfo> OpenDesktopAsync(string profileName, CancellationToken cancellationToken = default);
+    Task<McpDesktopScreenshot> CaptureDesktopScreenshotAsync(
+        string sessionId, long afterFrameSequence, int waitMs, CancellationToken cancellationToken = default);
+    Task<McpDesktopInputResult> DesktopPointerAsync(
+        string sessionId, int x, int y, string action, string button, int amount, string? requestId,
+        CancellationToken cancellationToken = default);
+    Task<McpDesktopInputResult> DesktopKeyAsync(
+        string sessionId, string key, string action, string? requestId, CancellationToken cancellationToken = default);
+    Task<McpDesktopInputResult> DesktopHotkeyAsync(
+        string sessionId, IReadOnlyList<string> keys, string? requestId, CancellationToken cancellationToken = default);
+    Task<McpDesktopInputResult> DesktopTextAsync(
+        string sessionId, string text, string? requestId, CancellationToken cancellationToken = default);
+    Task CloseDesktopAsync(string sessionId, CancellationToken cancellationToken = default);
+    Task<McpIperf3Result> RunIperf3Async(
+        string host, int port, int seconds, bool reverse, bool udp, int blockBytes, long bandwidthBps,
+        int timeoutMs, CancellationToken cancellationToken = default);
+    Task<McpSessionInfo> StartIperf3ServerAsync(
+        string listenAddress, int port, string? requestId, CancellationToken cancellationToken = default);
+    Task<McpIperf3ServerStatus> GetIperf3ServerStatusAsync(
+        string sessionId, CancellationToken cancellationToken = default);
+    Task StopIperf3ServerAsync(
+        string sessionId, string? requestId, CancellationToken cancellationToken = default);
     Task<McpProbeResult> ProbePingAsync(
         string host, int? tcpPort, string addressFamily, string? localAddress, int packetSize,
         CancellationToken cancellationToken = default);

@@ -100,11 +100,14 @@
          <CheckBox x:Name="McpSerialWrites" Content="允许串口写入和 DTR / RTS 控制" Margin="0,0,0,5"/>
          <CheckBox x:Name="McpTransportWrites" Content="允许 TCP / UDP / MQTT 写入" Margin="0,0,0,5"/>
          <CheckBox x:Name="McpTerminalWrites" Content="允许 SSH / Telnet 终端输入和调整尺寸" Margin="0,0,0,5"/>
-         <CheckBox x:Name="McpRemoteExec" Content="允许 SSH 非交互命令执行" Margin="0,0,0,0"/>
+         <CheckBox x:Name="McpRemoteExec" Content="允许 SSH 非交互命令执行" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpIperf3" Content="允许 iperf3 客户端测速和服务端测试" Margin="0,0,0,0"/>
         </StackPanel>
         <StackPanel Grid.Column="1">
          <CheckBox x:Name="McpRemoteFiles" Content="允许远程目录列表和文本文件读取" Margin="0,0,0,5"/>
          <CheckBox x:Name="McpRemoteFileWrites" Content="允许远程文本文件写入和创建目录" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpDesktopScreenshots" Content="允许 VNC 桌面截图" Margin="0,0,0,5"/>
+         <CheckBox x:Name="McpDesktopInput" Content="允许 VNC 鼠标、键盘和文本输入" Margin="0,0,0,5"/>
          <CheckBox x:Name="McpActiveProbes" Content="允许 Ping / DNS / TLS 等主动网络探测" Margin="0,0,0,0"/>
         </StackPanel>
        </Grid>      </StackPanel>

@@ -1,5 +1,6 @@
-﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using EmbedDesk.App.RemoteDesktop;
 using EmbedDesk.Core.Models;
 
 namespace EmbedDesk.App.ViewModels;
@@ -10,6 +11,7 @@ public sealed class DesktopSessionViewModel : ObservableObject, IDisposable, IRe
     private string _message = "正在初始化远程桌面…";
     private bool _isFullscreen;
     private string _customTitle = string.Empty;
+    private IDesktopAutomationSession? _automationSession;
     public DesktopSessionViewModel(RemoteConnectionProfile profile, bool autoConnect = true)
     {
         Profile = profile;
@@ -18,6 +20,7 @@ public sealed class DesktopSessionViewModel : ObservableObject, IDisposable, IRe
         ReconnectCommand = new RelayCommand(() => ConnectRequested?.Invoke(this, EventArgs.Empty), () => !IsConnecting && !IsDisposed);
         DisconnectCommand = new RelayCommand(() => DisconnectRequested?.Invoke(this, EventArgs.Empty), () => IsConnecting || IsConnected);
     }
+    public string AutomationId { get; } = Guid.NewGuid().ToString("N");
     public RemoteConnectionProfile Profile { get; }
     public bool AutoConnect { get; }
     public NetworkStatusViewModel NetworkStatus { get; } = new();
@@ -41,12 +44,23 @@ public sealed class DesktopSessionViewModel : ObservableObject, IDisposable, IRe
     public bool IsConnected => ConnectionStatus == "已连接";
     public bool IsConnecting => ConnectionStatus == "连接中";
     public bool IsDisposed { get; private set; }
+    internal IDesktopAutomationSession? AutomationSession => _automationSession;
     public bool IsFullscreen { get => _isFullscreen; set => SetProperty(ref _isFullscreen, value); }
     public IRelayCommand ReconnectCommand { get; }
     public IRelayCommand DisconnectCommand { get; }
     public event EventHandler? ConnectRequested;
     public event EventHandler? DisconnectRequested;
     public event EventHandler? Disposed;
+    internal void AttachAutomationSession(IDesktopAutomationSession session)
+    {
+        if (IsDisposed) throw new ObjectDisposedException(nameof(DesktopSessionViewModel));
+        _automationSession = session;
+    }
+
+    internal void DetachAutomationSession(IDesktopAutomationSession session)
+    {
+        if (ReferenceEquals(_automationSession, session)) _automationSession = null;
+    }
     public void SetState(string state, string message)
     {
         if (IsDisposed) return;
@@ -65,6 +79,7 @@ public sealed class DesktopSessionViewModel : ObservableObject, IDisposable, IRe
         if (IsDisposed) return;
         IsFullscreen = false;
         IsDisposed = true;
+        _automationSession = null;
         NetworkStatus.Dispose();
         Disposed?.Invoke(this, EventArgs.Empty);
         Profile.Password = string.Empty;
