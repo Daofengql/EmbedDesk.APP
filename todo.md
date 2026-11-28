@@ -29,6 +29,7 @@
 - [x] 新增共享服务与串口映射能力：`device_service_set`、`device_service_delete`、`device_virtual_serial_pairs`，并将 com0com 串口映射接入 `mapping_set`；这些操作同时要求连接中心控制和高权限模式。
 - [x] 新增内网发现、NAT、UPnP 发现和本机系统信息：`net_list_local_ranges`、`net_discover_local`、`net_detect_nat`、`net_discover_upnp`、`system_info`。
 - [x] 明确纯计算类能力不进入 MCP：CIDR、HEX/Base64、CRC 等由模型直接完成，避免占用工具位。
+- [x] MCP 限定为真实设备、会话、网络服务和受控配置操作；二进制内容编辑、证书文件处理等本地计算/文件操作不开放，TLS 仅保留网络诊断。
 - [x] PID 与摄像头已接入 MCP：可见调试标签、结构化 PID 采样/参数控制/CSV、摄像头状态/PNG 帧/寄存器读写。
 - [x] S3 已接入 MCP：配置/桶/对象列表、任务化上传与下载、状态轮询、取消和受高权限控制的删除；凭据不从 MCP 参数传入。
 - [x] 下载管理器已接入 MCP：应用级共享任务、可见下载窗口、添加/列表/暂停/继续/取消/清理及 `request_id` 重放。
@@ -39,8 +40,6 @@
 - [x] 运行日志、配置导入导出、HTTP/TCP/UDP/MQTT/网络串口/调试预设管理已接入 MCP。
 - [x] Hosts 草稿方案 CRUD、导入导出、备份列表和高权限备份恢复已接入 MCP。
 - [x] `.edbgtrace` 录制、任务状态、检查、会话历史导出、回放和取消已接入 MCP，录制先写临时文件并原子发布。
-- [x] 可见二进制编辑器的打开、状态、分页读取、搜索、覆盖、撤销/重做、原子保存和关闭已接入 MCP。
-- [x] 文件型 TLS 密钥、CSR、自签名证书、CA 签发、证书解析和 PKCS#12 导入导出已接入 MCP；私钥内容不进入结构化结果。
 - [x] 明确不开放 RDP 自动化、ESP/STM32/C51/CH347 固件烧录、固定盘/系统盘写入及 CIDR/编解码/CRC 等纯计算。
 - [ ] 响应体上限、超时/取消和 UI 并发交错专项测试。
 

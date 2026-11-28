@@ -73,7 +73,7 @@ public sealed class McpServerTests
     {
         var port = FreePort();
         var token = new string('r', 48);
-        var settings = new McpServerSettings { Enabled = true, Port = port, AllowTransportWrites = true, AllowRemoteFileWrites = true, AllowHighRiskOperations = true, AllowDeviceControl = true, AllowS3 = true, AllowDownloads = true, AllowLanFiles = true, AllowPidTools = true, AllowCameraTools = true, AllowDesktopScreenshots = true, AllowDesktopInput = true, AllowIperf3 = true, AllowNetworkDiscovery = true, AllowSystemInfo = true };
+        var settings = new McpServerSettings { Enabled = true, Port = port, AllowTransportWrites = true, AllowRemoteFileWrites = true, AllowHighRiskOperations = true, AllowDeviceControl = true, AllowS3 = true, AllowDownloads = true, AllowLanFiles = true, AllowPidTools = true, AllowCameraTools = true, AllowDesktopScreenshots = true, AllowDesktopInput = true, AllowIperf3 = true, AllowNetworkDiscovery = true, AllowSystemInfo = true, AllowActiveProbes = true };
         await using var host = new McpServerHost(new FakeAutomationHost(), settings, token);
         await host.StartAsync();
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
@@ -111,6 +111,23 @@ public sealed class McpServerTests
         Assert.Contains("net_discover_local", tools);
         Assert.Contains("net_detect_nat", tools);
         Assert.Contains("system_info", tools);
+        Assert.Contains("probe_tls", tools);
+        Assert.DoesNotContain("binary_open", tools);
+        Assert.DoesNotContain("binary_status", tools);
+        Assert.DoesNotContain("binary_read", tools);
+        Assert.DoesNotContain("binary_search", tools);
+        Assert.DoesNotContain("binary_replace", tools);
+        Assert.DoesNotContain("binary_undo", tools);
+        Assert.DoesNotContain("binary_redo", tools);
+        Assert.DoesNotContain("binary_save", tools);
+        Assert.DoesNotContain("binary_close", tools);
+        Assert.DoesNotContain("tls_generate_key", tools);
+        Assert.DoesNotContain("tls_generate_csr", tools);
+        Assert.DoesNotContain("tls_generate_certificate", tools);
+        Assert.DoesNotContain("tls_issue_certificate", tools);
+        Assert.DoesNotContain("tls_inspect_certificate", tools);
+        Assert.DoesNotContain("tls_import_pkcs12", tools);
+        Assert.DoesNotContain("tls_export_pkcs12", tools);
     }
     [Fact]
     public async Task Host_origin_and_body_limits_fail_closed()
@@ -212,7 +229,7 @@ public sealed class McpServerTests
     {
         public Task<McpAppStatus> GetStatusAsync(CancellationToken cancellationToken = default) => Task.FromResult(
             new McpAppStatus(true, "test", "http://127.0.0.1/mcp", 1,
-                new McpCapabilitySummary(true, false, true, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false), "test"));
+                new McpCapabilitySummary(true, false, true, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false), "test"));
 
         public Task<IReadOnlyList<McpSessionInfo>> ListSessionsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<McpSessionInfo>>([]);
@@ -312,22 +329,6 @@ public sealed class McpServerTests
         public Task<McpRecordingTask> ExportRecordingSourceAsync(string sessionId, string path, bool overwrite, string? requestId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<McpRecordingTask> ReplayRecordingAsync(string path, string? targetSessionId, double speed, string? requestId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<McpRecordingTask> CancelRecordingTaskAsync(string taskId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<McpBinarySessionInfo> OpenBinaryFileAsync(string path, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<McpBinarySessionInfo> GetBinaryStatusAsync(string sessionId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<McpBinaryReadResult> ReadBinaryAsync(string sessionId, long offset, int length, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<McpBinarySearchResult> SearchBinaryAsync(string sessionId, string pattern, string encoding, long start, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<McpBinarySessionInfo> ReplaceBinaryAsync(string sessionId, long offset, string data, string encoding, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<McpBinarySessionInfo> UndoBinaryAsync(string sessionId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<McpBinarySessionInfo> RedoBinaryAsync(string sessionId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<McpBinaryMutationResult> SaveBinaryAsync(string sessionId, string? path, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task CloseBinaryAsync(string sessionId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<McpTlsArtifactResult> GenerateTlsKeyAsync(string algorithm, string privateKeyPath, string publicKeyPath, bool overwrite, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<McpTlsArtifactResult> GenerateTlsCsrAsync(string algorithm, string subject, IReadOnlyList<string> subjectAlternativeNames, string csrPath, string privateKeyPath, string publicKeyPath, bool overwrite, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<McpTlsArtifactResult> GenerateTlsCertificateAsync(string algorithm, string subject, IReadOnlyList<string> subjectAlternativeNames, int validDays, bool certificateAuthority, bool serverAuthentication, bool clientAuthentication, string certificatePath, string privateKeyPath, string publicKeyPath, bool overwrite, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<McpTlsArtifactResult> IssueTlsCertificateAsync(string csrPath, string caCertificatePath, string caPrivateKeyPath, int validDays, string outputPath, bool overwrite, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<McpTlsCertificateInfo> InspectTlsCertificateAsync(string path, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<McpTlsArtifactResult> ImportTlsPkcs12Async(string path, string password, string certificatePath, string privateKeyPath, bool overwrite, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<McpTlsArtifactResult> ExportTlsPkcs12Async(string certificatePath, string privateKeyPath, string? password, string outputPath, bool overwrite, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<McpSessionInfo> OpenTerminalAsync(string profileName, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<McpReadPage> ReadTerminalAsync(string sessionId, long afterSequence, int maxBytes, int waitMs, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<McpWriteResult> WriteTerminalAsync(string sessionId, string text, bool appendNewLine, string? requestId, CancellationToken cancellationToken = default) => throw new NotSupportedException();

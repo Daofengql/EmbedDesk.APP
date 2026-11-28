@@ -39,7 +39,7 @@ internal static class McpSmokeChecks
             Enabled = true, Port = port, AllowSerialWrites = true,
             AllowTransportWrites = true, AllowDeviceControl = true, AllowTerminalWrites = true,
             AllowRemoteExec = true, AllowRemoteFiles = true, AllowRemoteFileWrites = true, AllowActiveProbes = true, AllowHighRiskOperations = true,
-            AllowDesktopScreenshots = true, AllowDesktopInput = true, AllowIperf3 = true, AllowNetworkDiscovery = true, AllowSystemInfo = true, AllowS3 = true, AllowDownloads = true, AllowLanFiles = true, AllowPidTools = true, AllowCameraTools = true, AllowAppManagement = true, AllowRecordingTools = true, AllowBinaryEditor = true, AllowTlsCertificateTools = true
+            AllowDesktopScreenshots = true, AllowDesktopInput = true, AllowIperf3 = true, AllowNetworkDiscovery = true, AllowSystemInfo = true, AllowS3 = true, AllowDownloads = true, AllowLanFiles = true, AllowPidTools = true, AllowCameraTools = true, AllowAppManagement = true, AllowRecordingTools = true
         };
         await model.InitializeAsync();
         await using var vncFixture = new VncMcpFixture();
@@ -846,93 +846,6 @@ internal static class McpSmokeChecks
             Require(replayStatus.GetProperty("state").GetString() == "completed",
                 "MCP recording_replay completes through the bounded recording task");
             _ = await CallResultAsync(client, host.Endpoint, token, 986, "serial_close", new { session_id = recordingSessionId });
-
-            var binaryPath = Path.Combine(directory, "mcp-binary.bin");
-            var binaryBytes = Enumerable.Range(0, 256).Select(value => (byte)value).ToArray();
-            await File.WriteAllBytesAsync(binaryPath, binaryBytes);
-            var binaryOpened = await CallAsync(client, host.Endpoint, token, 987, "binary_open", new { path = binaryPath });
-            var binarySessionId = binaryOpened.GetProperty("sessionId").GetString()
-                ?? throw new InvalidOperationException("binary_open returned no session id");
-            var binaryRead = await CallAsync(client, host.Endpoint, token, 988, "binary_read", new
-            {
-                session_id = binarySessionId, offset = 32, length = 16
-            });
-            var binaryReadBytes = Convert.FromBase64String(binaryRead.GetProperty("dataBase64").GetString() ?? "");
-            Require(binaryRead.GetProperty("length").GetInt32() == 16 && binaryReadBytes.SequenceEqual(binaryBytes.Skip(32).Take(16)),
-                "MCP binary_read returns the requested byte range");
-            var binarySearch = await CallAsync(client, host.Endpoint, token, 989, "binary_search", new
-            {
-                session_id = binarySessionId, pattern = "00 01 02 03", encoding = "hex", start = 0
-            });
-            Require(binarySearch.GetProperty("found").GetBoolean() && binarySearch.GetProperty("offset").GetInt64() == 0,
-                "MCP binary_search applies a bounded hex search");
-            _ = await CallAsync(client, host.Endpoint, token, 990, "binary_replace", new
-            {
-                session_id = binarySessionId, offset = 20, data = "DE AD BE EF", encoding = "hex"
-            });
-            var binarySaved = await CallAsync(client, host.Endpoint, token, 991, "binary_save", new { session_id = binarySessionId });
-            var savedBytes = await File.ReadAllBytesAsync(binaryPath);
-            Require(binarySaved.GetProperty("saved").GetBoolean()
-                && savedBytes.AsSpan(20, 4).SequenceEqual(new byte[] { 0xDE, 0xAD, 0xBE, 0xEF }),
-                "MCP binary_replace and binary_save publish an atomic edited file");
-            _ = await CallResultAsync(client, host.Endpoint, token, 992, "binary_close", new { session_id = binarySessionId });
-
-            var tlsPrivate = Path.Combine(directory, "mcp-tls-private.pem");
-            var tlsPublic = Path.Combine(directory, "mcp-tls-public.pem");
-            _ = await CallAsync(client, host.Endpoint, token, 993, "tls_generate_key", new
-            {
-                algorithm = "rsa2048", private_key_path = tlsPrivate, public_key_path = tlsPublic
-            });
-            Require(File.Exists(tlsPrivate) && File.Exists(tlsPublic),
-                "MCP tls_generate_key writes key material to files without returning private bytes");
-            var tlsCertificate = Path.Combine(directory, "mcp-tls-cert.pem");
-            var tlsCertificatePrivate = Path.Combine(directory, "mcp-tls-cert-key.pem");
-            var tlsCertificatePublic = Path.Combine(directory, "mcp-tls-cert-public.pem");
-            _ = await CallAsync(client, host.Endpoint, token, 994, "tls_generate_certificate", new
-            {
-                algorithm = "rsa2048", subject = "CN=mcp-agent.test", subject_alternative_names = new[] { "mcp-agent.test" },
-                valid_days = 30, certificate_path = tlsCertificate, private_key_path = tlsCertificatePrivate,
-                public_key_path = tlsCertificatePublic, certificate_authority = true
-            });
-            var tlsInfo = await CallAsync(client, host.Endpoint, token, 995, "tls_inspect_certificate", new { path = tlsCertificate });
-            Require(tlsInfo.GetProperty("subject").GetString()!.Contains("mcp-agent.test", StringComparison.Ordinal)
-                && tlsInfo.GetProperty("isCertificateAuthority").GetBoolean(),
-                "MCP tls_inspect_certificate reads certificate identity and CA usage");
-            var tlsPfx = Path.Combine(directory, "mcp-tls-export.pfx");
-            var tlsExport = await CallAsync(client, host.Endpoint, token, 996, "tls_export_pkcs12", new
-            {
-                certificate_path = tlsCertificate, private_key_path = tlsCertificatePrivate, output_path = tlsPfx
-            });
-            var tlsPassword = tlsExport.GetProperty("generatedPassword").GetString();
-            Require(!string.IsNullOrEmpty(tlsPassword) && File.Exists(tlsPfx),
-                "MCP tls_export_pkcs12 writes a password-protected PFX and returns the one-time password");
-            var importedTlsCert = Path.Combine(directory, "mcp-tls-imported-cert.pem");
-            var importedTlsKey = Path.Combine(directory, "mcp-tls-imported-key.pem");
-            _ = await CallAsync(client, host.Endpoint, token, 997, "tls_import_pkcs12", new
-            {
-                path = tlsPfx, password = tlsPassword, certificate_path = importedTlsCert,
-                private_key_path = importedTlsKey
-            });
-            Require(File.Exists(importedTlsCert) && File.Exists(importedTlsKey),
-                "MCP tls_import_pkcs12 separates a PFX into certificate and key files");
-            var tlsCsr = Path.Combine(directory, "mcp-tls-request.pem");
-            var tlsCsrKey = Path.Combine(directory, "mcp-tls-request-key.pem");
-            var tlsCsrPublic = Path.Combine(directory, "mcp-tls-request-public.pem");
-            _ = await CallAsync(client, host.Endpoint, token, 998, "tls_generate_csr", new
-            {
-                algorithm = "rsa2048", subject = "CN=issued.mcp-agent.test",
-                subject_alternative_names = new[] { "issued.mcp-agent.test" }, csr_path = tlsCsr,
-                private_key_path = tlsCsrKey, public_key_path = tlsCsrPublic
-            });
-            var tlsIssued = Path.Combine(directory, "mcp-tls-issued.pem");
-            _ = await CallAsync(client, host.Endpoint, token, 999, "tls_issue_certificate", new
-            {
-                csr_path = tlsCsr, ca_certificate_path = tlsCertificate, ca_private_key_path = tlsCertificatePrivate,
-                valid_days = 7, output_path = tlsIssued
-            });
-            var issuedInfo = await CallAsync(client, host.Endpoint, token, 1000, "tls_inspect_certificate", new { path = tlsIssued });
-            Require(issuedInfo.GetProperty("issuer").GetString()!.Contains("mcp-agent.test", StringComparison.Ordinal),
-                "MCP tls_issue_certificate signs an end-entity certificate with the local CA");
         }
         finally
         {

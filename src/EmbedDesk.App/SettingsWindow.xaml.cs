@@ -72,8 +72,6 @@ public partial class SettingsWindow : Window
         McpCameraTools.IsChecked = mcpSettings.AllowCameraTools;
         McpAppManagement.IsChecked = mcpSettings.AllowAppManagement;
         McpRecordingTools.IsChecked = mcpSettings.AllowRecordingTools;
-        McpBinaryEditor.IsChecked = mcpSettings.AllowBinaryEditor;
-        McpTlsCertificateTools.IsChecked = mcpSettings.AllowTlsCertificateTools;
         McpDesktopScreenshots.IsChecked = mcpSettings.AllowDesktopScreenshots;
         McpDesktopInput.IsChecked = mcpSettings.AllowDesktopInput;
         McpHighRisk.IsChecked = mcpSettings.AllowHighRiskOperations;
@@ -383,8 +381,6 @@ public partial class SettingsWindow : Window
             AllowCameraTools = McpCameraTools.IsChecked == true,
             AllowAppManagement = McpAppManagement.IsChecked == true,
             AllowRecordingTools = McpRecordingTools.IsChecked == true,
-            AllowBinaryEditor = McpBinaryEditor.IsChecked == true,
-            AllowTlsCertificateTools = McpTlsCertificateTools.IsChecked == true,
             AllowDesktopScreenshots = McpDesktopScreenshots.IsChecked == true,
             AllowDesktopInput = McpDesktopInput.IsChecked == true,
             AllowHighRiskOperations = McpHighRisk.IsChecked == true
@@ -413,8 +409,6 @@ public partial class SettingsWindow : Window
         McpCameraTools.IsChecked = enabled;
         McpAppManagement.IsChecked = enabled;
         McpRecordingTools.IsChecked = enabled;
-        McpBinaryEditor.IsChecked = enabled;
-        McpTlsCertificateTools.IsChecked = enabled;
         McpDesktopScreenshots.IsChecked = enabled;
         McpDesktopInput.IsChecked = enabled;
         McpActiveProbes.IsChecked = enabled;

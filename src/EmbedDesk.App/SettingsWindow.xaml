@@ -104,7 +104,6 @@
          <CheckBox x:Name="McpRemoteExec" Content="SSH 命令执行" ToolTip="允许 SSH 非交互命令执行" Margin="0,0,0,5"/>
          <CheckBox x:Name="McpLanFiles" Content="局域网文件服务" ToolTip="允许局域网文件服务、发现、浏览和任务化传输" Margin="0,0,0,5"/>
          <CheckBox x:Name="McpAppManagement" Content="配置、日志与隧道" ToolTip="允许读取和清理运行日志、管理连接配置与私钥引用、STCP 和配置导入导出" Margin="0,0,0,5"/>
-         <CheckBox x:Name="McpTlsCertificateTools" Content="TLS 证书与密钥文件" ToolTip="允许生成密钥、CSR、自签名证书，签发证书及导入导出 PFX" Margin="0,0,0,0"/>
         </StackPanel>
         <StackPanel Grid.Column="1" Margin="0,0,10,0">
          <CheckBox x:Name="McpRemoteFiles" Content="远程文件读取" ToolTip="允许远程目录列表和文本文件读取" Margin="0,0,0,5"/>
@@ -122,7 +121,6 @@
          <CheckBox x:Name="McpS3" Content="S3 对象与传输" ToolTip="允许 S3 对象浏览和文件传输" Margin="0,0,0,5"/>
          <CheckBox x:Name="McpSystemInfo" Content="本机硬件信息" ToolTip="允许读取本机硬件与网络信息" Margin="0,0,0,5"/>
          <CheckBox x:Name="McpCameraTools" Content="摄像头画面与寄存器" ToolTip="允许打开摄像头调试、截取画面和读写寄存器" Margin="0,0,0,5"/>
-         <CheckBox x:Name="McpBinaryEditor" Content="二进制编辑器" ToolTip="允许打开、搜索、修改、保存和关闭二进制文件" Margin="0,0,0,0"/>
         </StackPanel>       </Grid>      </StackPanel>
      </Border>
      <Border Background="#22F0C36D" BorderBrush="#FFF0C36D" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,8">

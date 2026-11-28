@@ -97,6 +97,9 @@ internal static class ConnectionCenterUiChecks
         var highRisk = (CheckBox)settings.FindName("McpHighRisk");
         DeviceConnectionsChecks.Require(selectedAll && selectedNone && highRisk.IsChecked == false,
             "ordinary MCP capabilities support select-all/select-none and high-risk mode remains independent");
+        DeviceConnectionsChecks.Require(settings.FindName("McpBinaryEditor") is null
+            && settings.FindName("McpTlsCertificateTools") is null,
+            "MCP settings do not expose local binary editing or certificate-file processing");
         DeviceConnectionsChecks.Require(settings.FindName("AutoConnect") is null && settings.RelayStatuses.Count == 2 + RelayServerCatalog.BuiltInServers.Count
             && settings.RelayStatuses.Any(s => s.IsDefault), "relay settings list replaces the retired auto-connect control and marks the default server");
         DeviceConnectionsChecks.Require(settings.FindName("AdmissionKey") is null && settings.FindName("ClearAdmission") is null,

@@ -1,6 +1,6 @@
 # MCP 自动化接入
 
-EmbedDesk 可以在本机开启 MCP 服务，让支持 Streamable HTTP 的 AI Agent 通过结构化工具操作串口、TCP/UDP、SSH 终端、远程连接配置、远程文件、S3 对象、下载管理器、局域网文件、PID、摄像头、VNC 桌面、iperf3、连接中心、网络设备、流量录制、二进制文件和 TLS 文件资源，减少直接拼接 PowerShell 命令造成的参数、会话和资源错误。
+EmbedDesk 可以在本机开启 MCP 服务，让支持 Streamable HTTP 的 AI Agent 通过结构化工具操作串口、TCP/UDP、SSH 终端、远程连接配置、远程文件、S3 对象、下载管理器、局域网文件、PID、摄像头、VNC 桌面、iperf3、连接中心、网络设备和流量录制，减少直接拼接 PowerShell 命令造成的参数、会话和资源错误。
 
 MCP 默认关闭。应用运行在管理员权限下，开启前应确认目标 Agent、已启用的能力组和可访问的调试资源。
 
@@ -8,7 +8,7 @@ MCP 默认关闭。应用运行在管理员权限下，开启前应确认目标 
 
 1. 打开「设置」→「AI / MCP」。
 2. 勾选「启用本机 MCP 服务」，确认端口，默认 `38471`。
-3. 按需启用串口写入、网络写入、连接中心控制、终端输入、远程命令、远程文件、S3、下载管理、局域网文件、PID、摄像头、VNC、iperf3、内网发现、本机信息、主动探测、配置与日志、流量录制、二进制编辑器及 TLS 证书工具。未勾选的能力不会出现在 `tools/list` 中，服务器也会再次校验。
+3. 按需启用串口写入、网络写入、连接中心控制、终端输入、远程命令、远程文件、S3、下载管理、局域网文件、PID、摄像头、VNC、iperf3、内网发现、本机信息、主动探测、配置与日志、流量录制。纯计算和本地数据编辑不提供 MCP 工具。
 4. 点击「立即应用」或保存设置。
 5. 点击「复制客户端配置」，粘贴到支持 Streamable HTTP 的 MCP 客户端。
 
@@ -76,8 +76,6 @@ MCP 只接受回环 Host 和回环来源，不通过连接中心中继或局域�
 | 远程配置、日志与预设 | `app_logs_read`、`app_logs_clear`、`remote_profiles`、`remote_profile_save`、`remote_profile_delete`、`remote_profile_credential_prompt`、`ssh_keys`、`ssh_key_add`、`ssh_key_remove`、`stcp_tunnels`、`stcp_tunnel_save`、`stcp_tunnel_delete`、`network_presets`、`serial_bridge_presets`、`debug_presets`、`configuration_export`、`configuration_import` |
 | Hosts 方案 | `hosts_profiles`、`hosts_profile_save`、`hosts_profile_delete`、`hosts_export`、`hosts_import`、`hosts_backups` |
 | 流量录制 | `recording_sources`、`recording_start`、`recording_stop`、`recording_status`、`recording_inspect`、`recording_export_source`、`recording_replay`、`recording_cancel` |
-| 二进制编辑器 | `binary_open`、`binary_status`、`binary_read`、`binary_search`、`binary_replace`、`binary_undo`、`binary_redo`、`binary_save`、`binary_close` |
-| TLS 证书与密钥 | `tls_generate_key`、`tls_generate_csr`、`tls_generate_certificate`、`tls_issue_certificate`、`tls_inspect_certificate`、`tls_import_pkcs12`、`tls_export_pkcs12` |
 | 网络发现与本机信息 | `net_list_local_ranges`、`net_discover_local`、`net_detect_nat`、`net_discover_upnp`、`system_info` |
 | 网络诊断 | `probe_ping`、`probe_tcp_ports`、`probe_trace`、`probe_dns`、`probe_tls` |
 | 高权限（默认关闭） | `serial_force_open`、`device_service_set`、`device_service_delete`、`device_virtual_serial_pairs`、`mapping_list`、`mapping_set`、`mapping_delete`、`hosts_status`、`hosts_apply`、`hosts_remove`、`s3_delete`、`remote_fs_delete`、`remote_fs_rename`、`media_list`、`media_write_image`、`media_format_fat32`、`hosts_restore_backup` |
@@ -113,19 +111,13 @@ PID 与摄像头工具直接控制可见的「调试助手」标签，而不是�
 
 SSH 密钥工具只登记和移除本地私钥文件路径，不读取密钥内容。STCP、TCP/UDP/MQTT、网络串口和调试助手预设均复用应用设置存储；配置导入导出不包含密码、私钥、S3 Secret、STCP 共享密钥或活动会话。Hosts 方案导入导出只处理草稿，不会隐式修改系统 Hosts。
 
-## 录制、回放与二进制文件
+## 流量录制与回放
 
 录制工具直接订阅活动的串口或网络会话。录制写入同目录临时文件，停止并校验完成后才发布最终 `.edbgtrace`；失败或取消不会留下可被误认为完整录制的目标文件。`recording_export_source` 使用会话有界历史，`recording_replay` 按原时间节奏回放，只有指定串口目标时才重发 TX，RX 永不发送。
 
-二进制编辑器使用可见窗口和分页读取。`binary_read` 与 `binary_search` 有单次大小限制，`binary_replace` 只改内存补丁，只有 `binary_save` 会通过临时文件完整写入后原子替换目标。关闭未保存会话会按显式 MCP 选择丢弃未发布补丁，不绕过原文件权限或磁盘空间限制。
-
-## TLS 文件操作与秘密边界
-
-TLS 工具覆盖密钥、CSR、自签名证书、CA 签发、证书解析和 PKCS#12 导入导出。私钥只写入用户指定文件并以路径返回，不放入结构化结果；PFX 未提供密码时生成一次性随机密码并在该次导出结果中返回。摘要、HMAC、对称加解密、签名验签等可直接由数据计算完成的算法仍不批量加入 MCP。工具不会修改 Windows 信任存储。
-
 ## 能力取舍
 
-MCP 只承载需要访问真实资源、维持会话、占用设备、修改系统状态或执行特殊操作的能力。CIDR、HEX/Base64 转换、CRC 等模型可以直接完成且不接触外部资源的纯计算，不进入 MCP 工具目录，避免占用工具位和制造额外调用失败面。
+MCP 只承载需要操作真实设备、维持会话、访问网络资源、修改受控配置或执行特殊操作的能力。CIDR、HEX/Base64 转换、CRC、二进制检索/编辑和证书生成等本地计算或文件处理，不进入 MCP 工具目录；TLS 网络探测仍属于网络诊断工具。
 
 设备控制工具复用连接中心当前的可见状态、凭据管理、角色互斥和资源所有权，不提供独立隐藏连接。`device_start` / `device_stop` 使用已保存的中继与凭据；设备授权、拒绝和断开必须使用 `device_status` 返回的当前会话 ID。MCP 不通过工具参数接收设备密码。
 ## 高权限模式
@@ -211,7 +203,7 @@ terminal_read(session_id=ssh-session-…, after_sequence=42, wait_ms=2000)
 
 ## 验证入口
 
-MCP 协议、认证、工具过滤、串口收发、写入幂等、SSH TX/RX 序号、终端配置发现、远程命令、远程文件读写、VNC、iperf3、TCP 端口探测、路由追踪、TCP 收发、连接中心状态、共享服务 CRUD、虚拟串口对发现、S3 列表与任务化传输、下载管理器任务、内网发现、本机信息、配置/日志/预设/Hosts 草稿、录制回放、二进制编辑、TLS 文件操作和常用 Harness 配置安装可通过：
+MCP 协议、认证、工具过滤、串口收发、写入幂等、SSH TX/RX 序号、终端配置发现、远程命令、远程文件读写、VNC、iperf3、TCP 端口探测、路由追踪、TCP 收发、连接中心状态、共享服务 CRUD、虚拟串口对发现、S3 列表与任务化传输、下载管理器任务、内网发现、本机信息、配置/日志/预设/Hosts 草稿、录制回放和常用 Harness 配置安装可通过：
 
 ```powershell
 dotnet build tests/EmbedDesk.App.SmokeTests/EmbedDesk.App.SmokeTests.csproj

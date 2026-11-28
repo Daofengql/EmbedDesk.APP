@@ -26,8 +26,6 @@ public sealed class McpServerSettings
     public bool AllowCameraTools { get; set; }
     public bool AllowAppManagement { get; set; }
     public bool AllowRecordingTools { get; set; }
-    public bool AllowBinaryEditor { get; set; }
-    public bool AllowTlsCertificateTools { get; set; }
 
     public McpServerSettings Clone() => new()
     {
@@ -53,9 +51,7 @@ public sealed class McpServerSettings
         AllowPidTools = AllowPidTools,
         AllowCameraTools = AllowCameraTools,
         AllowAppManagement = AllowAppManagement,
-        AllowRecordingTools = AllowRecordingTools,
-        AllowBinaryEditor = AllowBinaryEditor,
-        AllowTlsCertificateTools = AllowTlsCertificateTools
+        AllowRecordingTools = AllowRecordingTools
     };
 
     public void Normalize()
@@ -96,9 +92,7 @@ public sealed record McpCapabilitySummary(
     bool PidTools,
     bool CameraTools,
     bool AppManagement,
-    bool RecordingTools,
-    bool BinaryEditor,
-    bool TlsCertificateTools);
+    bool RecordingTools);
 
 public sealed record McpSessionInfo(
     string SessionId,
@@ -322,56 +316,6 @@ public sealed record McpRecordingInfo(
     long Bytes,
     DateTimeOffset? FirstTimestamp,
     DateTimeOffset? LastTimestamp);
-
-public sealed record McpBinarySessionInfo(
-    string SessionId,
-    string Path,
-    long Length,
-    int ModifiedBytes,
-    bool CanUndo,
-    bool CanRedo);
-
-public sealed record McpBinaryReadResult(
-    string SessionId,
-    long Offset,
-    int Length,
-    string DataBase64,
-    string Hex);
-
-public sealed record McpBinaryMutationResult(
-    string SessionId,
-    string Operation,
-    long Offset,
-    int Bytes,
-    bool Saved,
-    string Path);
-
-public sealed record McpBinarySearchResult(string SessionId, long Offset, bool Found);
-
-public sealed record McpTlsArtifactResult(
-    string Operation,
-    string CertificatePath,
-    string PrivateKeyPath,
-    string PublicKeyPath,
-    string CsrPath,
-    string Pkcs12Path,
-    string? GeneratedPassword);
-
-public sealed record McpTlsCertificateInfo(
-    string Path,
-    string Subject,
-    string Issuer,
-    string SerialNumber,
-    DateTimeOffset NotBefore,
-    DateTimeOffset NotAfter,
-    string SignatureAlgorithm,
-    string PublicKeyAlgorithm,
-    string PublicKeySize,
-    string SubjectAlternativeNames,
-    string KeyUsage,
-    string ExtendedKeyUsage,
-    string Sha256,
-    bool IsCertificateAuthority);
 
 public sealed record McpPortCheck(
     string Address,

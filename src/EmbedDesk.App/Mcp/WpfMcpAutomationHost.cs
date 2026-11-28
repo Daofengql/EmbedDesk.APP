@@ -61,7 +61,6 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     private readonly ConcurrentDictionary<string, string> _recordingRequests = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> _recordingTaskOrder = new();
     private readonly object _recordingStartSync = new();
-    private readonly ConcurrentDictionary<string, BinaryAutomationSession> _binarySessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, RemoteFileTaskEntry> _remoteFileTasks = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _remoteFileTaskRequests = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> _remoteFileTaskOrder = new();
@@ -93,7 +92,7 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
             sessions.Count + desktopCount + iperfCount + debugCount,
             new McpCapabilitySummary(true, _settings.AllowSerialWrites, true, _settings.AllowTransportWrites, _settings.AllowDeviceControl,
                 true, _settings.AllowTerminalWrites, _settings.AllowRemoteExec, _settings.AllowActiveProbes, _settings.AllowRemoteFiles,
-                _settings.AllowRemoteFileWrites, _settings.AllowHighRiskOperations, _settings.AllowDesktopScreenshots, _settings.AllowDesktopInput, _settings.AllowIperf3, _settings.AllowNetworkDiscovery, _settings.AllowSystemInfo, _settings.AllowS3, _settings.AllowDownloads, _settings.AllowLanFiles, _settings.AllowPidTools, _settings.AllowCameraTools, _settings.AllowAppManagement, _settings.AllowRecordingTools, _settings.AllowBinaryEditor, _settings.AllowTlsCertificateTools),
+                _settings.AllowRemoteFileWrites, _settings.AllowHighRiskOperations, _settings.AllowDesktopScreenshots, _settings.AllowDesktopInput, _settings.AllowIperf3, _settings.AllowNetworkDiscovery, _settings.AllowSystemInfo, _settings.AllowS3, _settings.AllowDownloads, _settings.AllowLanFiles, _settings.AllowPidTools, _settings.AllowCameraTools, _settings.AllowAppManagement, _settings.AllowRecordingTools),
             _settings.AllowHighRiskOperations
                 ? "Loopback-only, bearer-token protected. High-risk tools can bypass native confirmation for explicitly scoped operations."
                 : "Loopback-only, bearer-token protected. Destructive device and media operations require high-risk mode.");
@@ -1583,300 +1582,6 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         await AwaitRecordingWorkAsync(entry);
         entry.State = "canceled"; entry.UpdatedAt = DateTimeOffset.UtcNow;
         return ToRecordingTask(entry);
-    }
-
-    public Task<McpBinarySessionInfo> OpenBinaryFileAsync(string path, CancellationToken cancellationToken = default)
-    {
-        RequireBinaryEditor();
-        if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("path is required.");
-        var fullPath = Path.GetFullPath(path.Trim());
-        if (!File.Exists(fullPath)) throw new McpException("BINARY_FILE_NOT_FOUND: The selected file does not exist.");
-        return OnUiAsync(async () =>
-        {
-            var sessionId = Guid.NewGuid().ToString("N");
-            var window = new BinaryEditorWindow();
-            window.Closed += (_, _) => { _binarySessions.TryRemove(sessionId, out var removed); removed?.Gate.Dispose(); };
-            window.Show();
-            try
-            {
-                await window.OpenForAutomationAsync(fullPath, cancellationToken);
-                var session = new BinaryAutomationSession(sessionId, window);
-                _binarySessions[sessionId] = session;
-                return ToBinaryInfo(session);
-            }
-            catch
-            {
-                await window.CloseForAutomationAsync();
-                window.Close();
-                throw;
-            }
-        });
-    }
-
-    public Task<McpBinarySessionInfo> GetBinaryStatusAsync(string sessionId,
-        CancellationToken cancellationToken = default)
-    {
-        RequireBinaryEditor();
-        return OnUiAsync(() => ToBinaryInfo(FindBinary(sessionId)));
-    }
-
-    public async Task<McpBinaryReadResult> ReadBinaryAsync(string sessionId, long offset, int length,
-        CancellationToken cancellationToken = default)
-    {
-        RequireBinaryEditor();
-        if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
-        if (length is < 1 or > 65536) throw new ArgumentOutOfRangeException(nameof(length), "length must be 1-65536.");
-        var session = FindBinary(sessionId);
-        await session.Gate.WaitAsync(cancellationToken);
-        try
-        {
-            var bytes = await OnUiAsync(() => session.Window.ReadForAutomationAsync(offset, length, cancellationToken));
-            return new McpBinaryReadResult(sessionId, offset, bytes.Length, Convert.ToBase64String(bytes),
-                Convert.ToHexString(bytes));
-        }
-        finally { session.Gate.Release(); }
-    }
-
-    public async Task<McpBinarySearchResult> SearchBinaryAsync(string sessionId, string pattern, string encoding,
-        long start, CancellationToken cancellationToken = default)
-    {
-        RequireBinaryEditor();
-        var bytes = DecodeAutomationBytes(pattern, encoding, 256, allowEmpty: false);
-        if (start < 0) throw new ArgumentOutOfRangeException(nameof(start));
-        var session = FindBinary(sessionId);
-        await session.Gate.WaitAsync(cancellationToken);
-        try
-        {
-            var found = await OnUiAsync(() => session.Window.FindForAutomationAsync(bytes, start, cancellationToken));
-            return new McpBinarySearchResult(sessionId, found, found >= 0);
-        }
-        finally { session.Gate.Release(); }
-    }
-
-    public async Task<McpBinarySessionInfo> ReplaceBinaryAsync(string sessionId, long offset, string data,
-        string encoding, CancellationToken cancellationToken = default)
-    {
-        RequireBinaryEditor();
-        var bytes = DecodeAutomationBytes(data, encoding, 256, allowEmpty: false);
-        if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
-        var session = FindBinary(sessionId);
-        await session.Gate.WaitAsync(cancellationToken);
-        try
-        {
-            await OnUiTaskAsync(() => session.Window.ReplaceForAutomationAsync(offset, bytes, cancellationToken));
-            return await OnUiAsync(() => ToBinaryInfo(session));
-        }
-        finally { session.Gate.Release(); }
-    }
-
-    public async Task<McpBinarySessionInfo> UndoBinaryAsync(string sessionId,
-        CancellationToken cancellationToken = default)
-    {
-        RequireBinaryEditor();
-        var session = FindBinary(sessionId);
-        await session.Gate.WaitAsync(cancellationToken);
-        try
-        {
-            await OnUiTaskAsync(() => session.Window.UndoForAutomationAsync());
-            return await OnUiAsync(() => ToBinaryInfo(session));
-        }
-        finally { session.Gate.Release(); }
-    }
-
-    public async Task<McpBinarySessionInfo> RedoBinaryAsync(string sessionId,
-        CancellationToken cancellationToken = default)
-    {
-        RequireBinaryEditor();
-        var session = FindBinary(sessionId);
-        await session.Gate.WaitAsync(cancellationToken);
-        try
-        {
-            await OnUiTaskAsync(() => session.Window.RedoForAutomationAsync());
-            return await OnUiAsync(() => ToBinaryInfo(session));
-        }
-        finally { session.Gate.Release(); }
-    }
-
-    public async Task<McpBinaryMutationResult> SaveBinaryAsync(string sessionId, string? path,
-        CancellationToken cancellationToken = default)
-    {
-        RequireBinaryEditor();
-        var session = FindBinary(sessionId);
-        var target = string.IsNullOrWhiteSpace(path)
-            ? await OnUiAsync(() => session.Window.AutomationFilePath)
-            : NormalizeOutputPath(path, "path");
-        await session.Gate.WaitAsync(cancellationToken);
-        try
-        {
-            var modified = await OnUiAsync(() => session.Window.AutomationModifiedBytes);
-            await OnUiTaskAsync(() => session.Window.SaveForAutomationAsync(target, cancellationToken));
-            return new McpBinaryMutationResult(sessionId, "save", 0, modified, true, target);
-        }
-        finally { session.Gate.Release(); }
-    }
-
-    public async Task CloseBinaryAsync(string sessionId, CancellationToken cancellationToken = default)
-    {
-        RequireBinaryEditor();
-        if (!_binarySessions.TryRemove(sessionId, out var session)) return;
-        await session.Gate.WaitAsync(cancellationToken);
-        try
-        {
-            await OnUiTaskAsync(async () =>
-            {
-                await session.Window.CloseForAutomationAsync();
-                session.Window.Close();
-            });
-        }
-        finally
-        {
-            session.Gate.Release();
-            session.Gate.Dispose();
-        }
-    }
-
-    public Task<McpTlsArtifactResult> GenerateTlsKeyAsync(string algorithm, string privateKeyPath,
-        string publicKeyPath, bool overwrite, CancellationToken cancellationToken = default)
-    {
-        RequireTlsCertificateTools();
-        var privatePath = PrepareTlsOutputPath(privateKeyPath, overwrite);
-        var publicPath = PrepareTlsOutputPath(publicKeyPath, overwrite);
-        if (string.Equals(privatePath, publicPath, StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("Private-key and public-key paths must differ.");
-        return Task.Run(() =>
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var key = CertificateCryptoService.GenerateKey(ParseCertificateAlgorithm(algorithm));
-            WriteTextAtomically(privatePath, key.PrivateKeyPem);
-            WriteTextAtomically(publicPath, key.PublicKeyPem);
-            return new McpTlsArtifactResult("generate_key", string.Empty, privatePath, publicPath,
-                string.Empty, string.Empty, null);
-        }, cancellationToken);
-    }
-
-    public Task<McpTlsArtifactResult> GenerateTlsCsrAsync(string algorithm, string subject,
-        IReadOnlyList<string> subjectAlternativeNames, string csrPath, string privateKeyPath,
-        string publicKeyPath, bool overwrite, CancellationToken cancellationToken = default)
-    {
-        RequireTlsCertificateTools();
-        var csr = PrepareTlsOutputPath(csrPath, overwrite);
-        var privatePath = PrepareTlsOutputPath(privateKeyPath, overwrite);
-        var publicPath = PrepareTlsOutputPath(publicKeyPath, overwrite);
-        return Task.Run(() =>
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var artifact = CertificateCryptoService.CreateSigningRequest(ParseCertificateAlgorithm(algorithm),
-                subject ?? string.Empty, subjectAlternativeNames ?? []);
-            WriteTextAtomically(csr, artifact.RequestPem);
-            WriteTextAtomically(privatePath, artifact.Key.PrivateKeyPem);
-            WriteTextAtomically(publicPath, artifact.Key.PublicKeyPem);
-            return new McpTlsArtifactResult("generate_csr", string.Empty, privatePath, publicPath, csr,
-                string.Empty, null);
-        }, cancellationToken);
-    }
-
-    public Task<McpTlsArtifactResult> GenerateTlsCertificateAsync(string algorithm, string subject,
-        IReadOnlyList<string> subjectAlternativeNames, int validDays, bool certificateAuthority,
-        bool serverAuthentication, bool clientAuthentication, string certificatePath,
-        string privateKeyPath, string publicKeyPath, bool overwrite, CancellationToken cancellationToken = default)
-    {
-        RequireTlsCertificateTools();
-        var certificate = PrepareTlsOutputPath(certificatePath, overwrite);
-        var privatePath = PrepareTlsOutputPath(privateKeyPath, overwrite);
-        var publicPath = PrepareTlsOutputPath(publicKeyPath, overwrite);
-        return Task.Run(() =>
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var artifact = CertificateCryptoService.CreateSelfSigned(ParseCertificateAlgorithm(algorithm),
-                subject ?? string.Empty, subjectAlternativeNames ?? [], validDays, certificateAuthority,
-                serverAuthentication, clientAuthentication);
-            WriteTextAtomically(certificate, artifact.CertificatePem);
-            WriteTextAtomically(privatePath, artifact.Key.PrivateKeyPem);
-            WriteTextAtomically(publicPath, artifact.Key.PublicKeyPem);
-            return new McpTlsArtifactResult("generate_certificate", certificate, privatePath, publicPath,
-                string.Empty, string.Empty, null);
-        }, cancellationToken);
-    }
-
-    public Task<McpTlsArtifactResult> IssueTlsCertificateAsync(string csrPath, string caCertificatePath,
-        string caPrivateKeyPath, int validDays, string outputPath, bool overwrite,
-        CancellationToken cancellationToken = default)
-    {
-        RequireTlsCertificateTools();
-        var csrPathFull = RequireExistingFilePath(csrPath, "csr_path");
-        var caCertificateFull = RequireExistingFilePath(caCertificatePath, "ca_certificate_path");
-        var caKeyFull = RequireExistingFilePath(caPrivateKeyPath, "ca_private_key_path");
-        var output = PrepareTlsOutputPath(outputPath, overwrite);
-        return Task.Run(() =>
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var requestPem = File.ReadAllText(csrPathFull);
-            var requestDer = CertificateCryptoService.ReadPem(requestPem, "CERTIFICATE REQUEST");
-            var caDer = CertificateCryptoService.ReadCertificate(caCertificateFull);
-            var caKeyPem = File.ReadAllText(caKeyFull);
-            var issuedDer = CertificateCryptoService.IssueCertificate(requestDer, caDer, caKeyPem, validDays);
-            WriteTextAtomically(output, CertificateCryptoService.ToPem("CERTIFICATE", issuedDer));
-            return new McpTlsArtifactResult("issue_certificate", output, string.Empty, string.Empty,
-                string.Empty, string.Empty, null);
-        }, cancellationToken);
-    }
-
-    public Task<McpTlsCertificateInfo> InspectTlsCertificateAsync(string path,
-        CancellationToken cancellationToken = default)
-    {
-        RequireTlsCertificateTools();
-        var fullPath = RequireExistingFilePath(path, "path");
-        return Task.Run(() =>
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var details = CertificateCryptoService.InspectCertificate(CertificateCryptoService.ReadCertificate(fullPath));
-            return new McpTlsCertificateInfo(fullPath, details.Subject, details.Issuer, details.SerialNumber,
-                details.NotBefore, details.NotAfter, details.SignatureAlgorithm, details.PublicKeyAlgorithm,
-                details.PublicKeySize, details.SubjectAlternativeNames, details.KeyUsage,
-                details.ExtendedKeyUsage, details.Sha256, details.IsCertificateAuthority);
-        }, cancellationToken);
-    }
-
-    public Task<McpTlsArtifactResult> ImportTlsPkcs12Async(string path, string password,
-        string certificatePath, string privateKeyPath, bool overwrite, CancellationToken cancellationToken = default)
-    {
-        RequireTlsCertificateTools();
-        var input = RequireExistingFilePath(path, "path");
-        var certificate = PrepareTlsOutputPath(certificatePath, overwrite);
-        var privatePath = PrepareTlsOutputPath(privateKeyPath, overwrite);
-        return Task.Run(() =>
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var imported = CertificateCryptoService.ImportPkcs12(CertificateCryptoService.ReadFile(input),
-                password ?? string.Empty);
-            WriteTextAtomically(certificate, imported.CertificatePem);
-            WriteTextAtomically(privatePath, imported.PrivateKeyPem);
-            return new McpTlsArtifactResult("import_pkcs12", certificate, privatePath, string.Empty,
-                string.Empty, string.Empty, null);
-        }, cancellationToken);
-    }
-
-    public Task<McpTlsArtifactResult> ExportTlsPkcs12Async(string certificatePath, string privateKeyPath,
-        string? password, string outputPath, bool overwrite, CancellationToken cancellationToken = default)
-    {
-        RequireTlsCertificateTools();
-        var certificate = RequireExistingFilePath(certificatePath, "certificate_path");
-        var privatePath = RequireExistingFilePath(privateKeyPath, "private_key_path");
-        var output = PrepareTlsOutputPath(outputPath, overwrite);
-        return Task.Run(() =>
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var effectivePassword = string.IsNullOrEmpty(password)
-                ? Convert.ToBase64String(RandomNumberGenerator.GetBytes(24)).TrimEnd('=')
-                    .Replace('+', '-').Replace('/', '_')
-                : password;
-            var certificateDer = CertificateCryptoService.ReadCertificate(certificate);
-            var privateKeyPem = File.ReadAllText(privatePath);
-            var bytes = CertificateCryptoService.ExportPkcs12(certificateDer, privateKeyPem, effectivePassword);
-            WriteAtomicFile(output, bytes);
-            return new McpTlsArtifactResult("export_pkcs12", string.Empty, string.Empty, string.Empty,
-                string.Empty, output, string.IsNullOrEmpty(password) ? effectivePassword : null);
-        }, cancellationToken);
     }
 
     public Task<IReadOnlyList<McpTerminalProfile>> ListTerminalProfilesAsync(CancellationToken cancellationToken = default) => OnUiAsync<IReadOnlyList<McpTerminalProfile>>(() =>
@@ -3574,88 +3279,16 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
                 entry.Detail, entry.StartedAt, entry.UpdatedAt);
     }
 
-    private static byte[] DecodeAutomationBytes(string value, string encoding, int maximumBytes, bool allowEmpty)
-    {
-        value ??= string.Empty;
-        var format = (encoding ?? string.Empty).Trim().ToLowerInvariant() switch
-        {
-            "hex" => ByteFormat.Hex,
-            "base64" or "b64" => ByteFormat.Base64,
-            "utf8" or "utf-8" => ByteFormat.Utf8,
-            "ascii" => ByteFormat.Ascii,
-            "utf16le" or "utf-16le" => ByteFormat.Utf16Le,
-            _ => throw new ArgumentException("encoding must be hex, base64, utf8, ascii or utf16le.")
-        };
-        var bytes = ByteUtilities.Decode(value, format);
-        if ((!allowEmpty && bytes.Length == 0) || bytes.Length > maximumBytes)
-            throw new ArgumentException($"Byte data must contain 1-{maximumBytes} bytes.");
-        return bytes;
-    }
-
-    private static McpBinarySessionInfo ToBinaryInfo(BinaryAutomationSession session) => new(
-        session.SessionId, session.Window.AutomationFilePath, session.Window.AutomationLength,
-        session.Window.AutomationModifiedBytes, session.Window.AutomationCanUndo, session.Window.AutomationCanRedo);
-
-    private static CertificateKeyAlgorithm ParseCertificateAlgorithm(string value) => value?.Trim().ToLowerInvariant() switch
-    {
-        "rsa2048" or "rsa-2048" => CertificateKeyAlgorithm.Rsa2048,
-        "rsa3072" or "rsa-3072" => CertificateKeyAlgorithm.Rsa3072,
-        "rsa4096" or "rsa-4096" => CertificateKeyAlgorithm.Rsa4096,
-        "ecdsap256" or "p256" => CertificateKeyAlgorithm.EcdsaP256,
-        "ecdsap384" or "p384" => CertificateKeyAlgorithm.EcdsaP384,
-        "ecdsap521" or "p521" => CertificateKeyAlgorithm.EcdsaP521,
-        "ed25519" => CertificateKeyAlgorithm.Ed25519,
-        "ed448" => CertificateKeyAlgorithm.Ed448,
-        "sm2" => CertificateKeyAlgorithm.Sm2,
-        _ => throw new ArgumentException("algorithm must be rsa2048, rsa3072, rsa4096, ecdsap256, ecdsap384, ecdsap521, ed25519, ed448 or sm2.")
-    };
-
-    private static string PrepareTlsOutputPath(string path, bool overwrite)
-    {
-        var fullPath = NormalizeOutputPath(path, "path");
-        if (File.Exists(fullPath) && !overwrite)
-            throw new McpException("TLS_OUTPUT_EXISTS: The destination file already exists; pass overwrite=true to replace it.");
-        return fullPath;
-    }
-
-    private static string RequireExistingFilePath(string path, string parameterName)
-    {
-        if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException($"{parameterName} is required.");
-        var fullPath = Path.GetFullPath(path.Trim());
-        if (!File.Exists(fullPath)) throw new McpException($"{parameterName.ToUpperInvariant()}_NOT_FOUND: The selected file does not exist.");
-        return fullPath;
-    }
-
-    private static void WriteTextAtomically(string path, string value) =>
-        WriteAtomicFile(path, new System.Text.UTF8Encoding(false).GetBytes(value));
-
-    private void RequireTlsCertificateTools()
-    {
-        if (!_settings.AllowTlsCertificateTools)
-            throw new McpException("TLS_CERTIFICATE_TOOLS_DISABLED: Enable TLS certificate tools in EmbedDesk MCP settings before using this tool.");
-    }
-
     private void RequireRecordingTools()
     {
         if (!_settings.AllowRecordingTools)
             throw new McpException("RECORDING_DISABLED: Enable traffic recording tools in EmbedDesk MCP settings before using this tool.");
     }
 
-    private void RequireBinaryEditor()
-    {
-        if (!_settings.AllowBinaryEditor)
-            throw new McpException("BINARY_EDITOR_DISABLED: Enable binary editor tools in EmbedDesk MCP settings before using this tool.");
-    }
-
     private RecordingTaskEntry FindRecordingTask(string taskId) =>
         _recordingTasks.TryGetValue(taskId ?? string.Empty, out var entry)
             ? entry
             : throw new McpException("RECORDING_TASK_NOT_FOUND: The recording or replay task no longer exists.");
-
-    private BinaryAutomationSession FindBinary(string sessionId) =>
-        _binarySessions.TryGetValue(sessionId ?? string.Empty, out var session)
-            ? session
-            : throw new McpException("BINARY_SESSION_NOT_FOUND: The binary editor tab is no longer open.");
 
     private void RequireAppManagement()
     {
@@ -4171,13 +3804,6 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         await Task.WhenAll(recordingTasks.Select(task => task.Work));
         foreach (var task in recordingTasks) task.Cancellation.Dispose();
         _recordingTasks.Clear();
-        var binarySessions = _binarySessions.Values.ToArray();
-        _binarySessions.Clear();
-        foreach (var session in binarySessions)
-        {
-            await OnUiTaskAsync(async () => { await session.Window.CloseForAutomationAsync(); session.Window.Close(); });
-            session.Gate.Dispose();
-        }
         var servers = _iperfServers.Values.ToArray();
         _iperfServers.Clear();
         await Task.WhenAll(servers.Select(handle => handle.StopAsync()));
@@ -4292,13 +3918,6 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         internal DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
         internal CancellationTokenSource Cancellation { get; } = new();
         internal Task Work { get; set; } = Task.CompletedTask;
-    }
-
-    private sealed class BinaryAutomationSession(string sessionId, BinaryEditorWindow window)
-    {
-        internal string SessionId { get; } = sessionId;
-        internal BinaryEditorWindow Window { get; } = window;
-        internal SemaphoreSlim Gate { get; } = new(1, 1);
     }
 
     private sealed class TrackedSession

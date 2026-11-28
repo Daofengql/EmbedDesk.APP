@@ -168,37 +168,6 @@ public interface IMcpAutomationHost : IAsyncDisposable
     Task<McpRecordingTask> ReplayRecordingAsync(string path, string? targetSessionId, double speed,
         string? requestId, CancellationToken cancellationToken = default);
     Task<McpRecordingTask> CancelRecordingTaskAsync(string taskId, CancellationToken cancellationToken = default);
-    Task<McpBinarySessionInfo> OpenBinaryFileAsync(string path, CancellationToken cancellationToken = default);
-    Task<McpBinarySessionInfo> GetBinaryStatusAsync(string sessionId, CancellationToken cancellationToken = default);
-    Task<McpBinaryReadResult> ReadBinaryAsync(string sessionId, long offset, int length,
-        CancellationToken cancellationToken = default);
-    Task<McpBinarySearchResult> SearchBinaryAsync(string sessionId, string pattern, string encoding,
-        long start, CancellationToken cancellationToken = default);
-    Task<McpBinarySessionInfo> ReplaceBinaryAsync(string sessionId, long offset, string data, string encoding,
-        CancellationToken cancellationToken = default);
-    Task<McpBinarySessionInfo> UndoBinaryAsync(string sessionId, CancellationToken cancellationToken = default);
-    Task<McpBinarySessionInfo> RedoBinaryAsync(string sessionId, CancellationToken cancellationToken = default);
-    Task<McpBinaryMutationResult> SaveBinaryAsync(string sessionId, string? path,
-        CancellationToken cancellationToken = default);
-    Task CloseBinaryAsync(string sessionId, CancellationToken cancellationToken = default);
-    Task<McpTlsArtifactResult> GenerateTlsKeyAsync(string algorithm, string privateKeyPath,
-        string publicKeyPath, bool overwrite, CancellationToken cancellationToken = default);
-    Task<McpTlsArtifactResult> GenerateTlsCsrAsync(string algorithm, string subject,
-        IReadOnlyList<string> subjectAlternativeNames, string csrPath, string privateKeyPath,
-        string publicKeyPath, bool overwrite, CancellationToken cancellationToken = default);
-    Task<McpTlsArtifactResult> GenerateTlsCertificateAsync(string algorithm, string subject,
-        IReadOnlyList<string> subjectAlternativeNames, int validDays, bool certificateAuthority,
-        bool serverAuthentication, bool clientAuthentication, string certificatePath,
-        string privateKeyPath, string publicKeyPath, bool overwrite, CancellationToken cancellationToken = default);
-    Task<McpTlsArtifactResult> IssueTlsCertificateAsync(string csrPath, string caCertificatePath,
-        string caPrivateKeyPath, int validDays, string outputPath, bool overwrite,
-        CancellationToken cancellationToken = default);
-    Task<McpTlsCertificateInfo> InspectTlsCertificateAsync(string path,
-        CancellationToken cancellationToken = default);
-    Task<McpTlsArtifactResult> ImportTlsPkcs12Async(string path, string password,
-        string certificatePath, string privateKeyPath, bool overwrite, CancellationToken cancellationToken = default);
-    Task<McpTlsArtifactResult> ExportTlsPkcs12Async(string certificatePath, string privateKeyPath,
-        string? password, string outputPath, bool overwrite, CancellationToken cancellationToken = default);
     Task<McpSessionInfo> OpenTerminalAsync(
         string profileName, CancellationToken cancellationToken = default);
     Task<McpReadPage> ReadTerminalAsync(
