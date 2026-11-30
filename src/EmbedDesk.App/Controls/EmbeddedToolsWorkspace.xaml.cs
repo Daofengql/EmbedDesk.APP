@@ -29,7 +29,7 @@ public partial class EmbeddedToolsWorkspace : UserControl
             _ => null
         };
         if (window is null) return;
-        window.Owner = owner;
-        window.Show();
+        if (owner is MainWindow mainWindow) mainWindow.ShowAuxiliaryWindow(window);
+        else { window.Owner = owner; window.Show(); }
     }
 }

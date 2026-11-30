@@ -1,5 +1,5 @@
-using System.ComponentModel;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
@@ -7,27 +7,41 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using EmbedDesk.Infrastructure.Networking;
 
 namespace EmbedDesk.App;
+
 public partial class LanFileShareWindow : Window
 {
+    private enum NavSection { Receive, Send, Browse, Settings }
+
     private readonly LanFileService _service;
     private readonly bool _ownsService;
+    private readonly Action<LanFilePreferences>? _savePreferences;
+    private LanFilePreferences _preferences;
     private CancellationTokenSource? _operationCancellation;
     private Task _operation = Task.CompletedTask;
     private Task? _shutdown;
     private string _path = string.Empty, _lastAddress = string.Empty;
-    private bool _busy, _closing, _cleaned, _transferring, _backgroundService, _choosingClose;
+    private bool _busy, _closing, _cleaned, _transferring, _backgroundService, _choosingClose, _peerBootstrapped;
+    private NavSection _activeNav = NavSection.Receive;
     private readonly SemaphoreSlim _uploadSlots = new(3, 3);
     private readonly ObservableCollection<TransferItem> _transferItems = [];
-    internal bool HasActiveWork => _busy || _service.IsRunning || _transferItems.Any(i => i.Status != "已完成");
+
+    internal bool HasActiveWork =>
+        _busy || _service.HasShareRoot
+        || _transferItems.Any(i => i.Status != "已完成")
+        || _peerTasks.Any(t => t.IsRunning)
+        || _pendingIncoming is not null;
     internal bool IsBackgroundService => _backgroundService && !_cleaned;
+
     private sealed record EntryView(string Name, bool IsDirectory, long Length)
     {
         public string Type => IsDirectory ? "目录" : "文件";
         public string Size => IsDirectory ? "" : Length.ToString("N0") + " B";
     }
+
     private sealed class TransferItem : INotifyPropertyChanged
     {
         private string _status = "等待中", _detail = "";
@@ -58,51 +72,127 @@ public partial class LanFileShareWindow : Window
         { SourcePath = source; RemotePath = remote; Overwrite = overwrite; Name = Path.GetFileName(source); Address = address; AccessCode = code; }
         internal void OnPropertyChanged(string name) => PropertyChanged?.Invoke(this, new(name));
     }
-    public LanFileShareWindow(LanFileService? service = null)
+
+    public LanFileShareWindow(LanFileService? service = null, LanFilePreferences? preferences = null,
+        Action<LanFilePreferences>? savePreferences = null)
     {
         _ownsService = service is null;
         _service = service ?? new LanFileService();
-        InitializeComponent(); WindowTheme.ApplyDarkTitleBar(this); _service.Error += OnServerError; TransferList.ItemsSource = _transferItems; UpdatePathUi(); SyncServiceState();
+        _preferences = preferences ?? new LanFilePreferences();
+        _savePreferences = savePreferences;
+        InitializeComponent();
+        WindowTheme.ApplyDarkTitleBar(this);
+        _service.Error += OnServerError;
+        _service.PeerReceiveProgress += OnPeerReceiveProgress;
+        _service.IncomingOfferHandler = HandleIncomingOfferAsync;
+        TransferList.ItemsSource = _transferItems;
+        InitializePeerUi();
+        UpdatePathUi();
+        SyncServiceState();
+        Loaded += OnWindowLoaded;
     }
-    private void OnServerError(object? sender, string error) => Dispatcher.BeginInvoke(new Action(() => { if (!_cleaned) ErrorText.Text = error; }));
+
+    private async void OnWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_peerBootstrapped || _cleaned) return;
+        _peerBootstrapped = true;
+        await EnsurePeerStartedAsync();
+        _ = ScanPeersAsync(silent: true);
+    }
+
+    private void OnServerError(object? sender, string error) =>
+        Dispatcher.BeginInvoke(new Action(() => { if (!_cleaned) ErrorText.Text = error; }));
+
+    private void NavReceive_Click(object sender, RoutedEventArgs e) => SelectNav(NavSection.Receive);
+    private void NavSend_Click(object sender, RoutedEventArgs e)
+    {
+        SelectNav(NavSection.Send);
+        if (_nearbyPeers.Count == 0) _ = ScanPeersAsync(silent: true);
+    }
+    private void NavBrowse_Click(object sender, RoutedEventArgs e)
+    {
+        SelectNav(NavSection.Browse);
+        if (_nearbyPeers.Count == 0) _ = ScanPeersAsync(silent: true);
+    }
+    private void NavSettings_Click(object sender, RoutedEventArgs e) => SelectNav(NavSection.Settings);
+
+    private void SelectNav(NavSection section)
+    {
+        _activeNav = section;
+        ReceiveView.Visibility = section == NavSection.Receive ? Visibility.Visible : Visibility.Collapsed;
+        SendView.Visibility = section == NavSection.Send ? Visibility.Visible : Visibility.Collapsed;
+        BrowseView.Visibility = section == NavSection.Browse ? Visibility.Visible : Visibility.Collapsed;
+        SettingsView.Visibility = section == NavSection.Settings ? Visibility.Visible : Visibility.Collapsed;
+        UpdateNavButtonStyle(NavReceiveButton, section == NavSection.Receive);
+        UpdateNavButtonStyle(NavSendButton, section == NavSection.Send);
+        UpdateNavButtonStyle(NavBrowseButton, section == NavSection.Browse);
+        UpdateNavButtonStyle(NavSettingsButton, section == NavSection.Settings);
+    }
+
+    private void UpdateNavButtonStyle(Button button, bool active)
+    {
+        button.Background = active ? (Brush)FindResource("SelectedBrush") : Brushes.Transparent;
+        button.BorderBrush = active ? (Brush)FindResource("AccentBrush") : Brushes.Transparent;
+        button.BorderThickness = active ? new Thickness(2, 0, 0, 0) : new Thickness(0);
+    }
+
     private void ChooseRoot_Click(object sender, RoutedEventArgs e)
     {
         using var dialog = new System.Windows.Forms.FolderBrowserDialog { SelectedPath = Root.Text, Description = "选择局域网共享根目录" };
-        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK) Root.Text = dialog.SelectedPath;
+        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+        {
+            Root.Text = dialog.SelectedPath;
+            PersistPreferences();
+        }
     }
+
     private async void StartServer_Click(object sender, RoutedEventArgs e)
     {
-        if (_service.IsRunning && !Confirm("重新启动文件服务", "重新启动会结束当前文件传输并更换访问码，是否继续？")) return;
+        if (_service.HasShareRoot && !Confirm("重新启动共享目录", "重新启动会结束当前目录共享传输并更换访问码，是否继续？")) return;
         await RunAsync(async token =>
         {
-            try { await _service.StartServerAsync(Root.Text, token: token); }
+            try
+            {
+                await _service.StartServerAsync(Root.Text, AliasText(), token: token);
+                PersistPreferences();
+            }
             finally { UpdateServerDetails(); }
         });
     }
+
     private async void StopServer_Click(object sender, RoutedEventArgs e)
     {
-        if (_service.IsRunning && !Confirm("停止文件服务", "停止监听并取消当前文件传输？")) return;
+        if (_service.HasShareRoot && !Confirm("停止共享目录", "停止共享根目录并取消正在进行的目录浏览访问？（快传接收将继续保持）")) return;
         _operationCancellation?.Cancel(); await _operation;
-        await RunAsync(async _ => { try { await _service.StopServerAsync(); } finally { UpdateServerDetails(); } });
+        await RunAsync(async token =>
+        {
+            try { await _service.StopShareRootAsync(token); }
+            finally { UpdateServerDetails(); }
+        });
     }
+
     private void UpdateServerDetails()
     {
-        ServerStatus.Text = _service.IsRunning ? string.Join(Environment.NewLine, _service.EndpointAddresses) : "服务已停止。";
-        ServerCode.Text = _service.IsRunning ? _service.AccessCode : "";
-        CopyConnectionButton.IsEnabled = _service.IsRunning; ServerShareStatus.Text = "";
+        ServerStatus.Text = _service.HasShareRoot ? string.Join(Environment.NewLine, _service.EndpointAddresses) : "未开启目录共享。";
+        ServerCode.Text = _service.HasShareRoot ? _service.AccessCode : "";
+        CopyConnectionButton.IsEnabled = _service.HasShareRoot;
+        ServerShareStatus.Text = "";
+        UpdatePeerIdentityUi();
     }
+
     private void CopyConnection_Click(object sender, RoutedEventArgs e)
     {
-        if (!_service.IsRunning || _closing) return;
+        if (!_service.HasShareRoot || _closing) return;
         try
         {
             Clipboard.SetText(LanFileConnectionInfo.Encode(_service.EndpointAddresses, _service.AccessCode));
             ErrorText.Text = "";
-            ServerShareStatus.Text = "已复制连接信息（含访问码），可发给对方导入；重新启动服务后失效。";
+            ServerShareStatus.Text = "已复制连接信息（含访问码），可发给对方导入；重新启动共享后失效。";
         }
         catch (COMException) { ErrorText.Text = "剪贴板正被占用，请重试。"; }
         catch (FormatException ex) { ErrorText.Text = ex.Message; }
     }
+
     private async void ImportConnection_Click(object sender, RoutedEventArgs e)
     {
         if (_closing) return;
@@ -110,22 +200,36 @@ public partial class LanFileShareWindow : Window
         try
         {
             var info = LanFileConnectionInfo.Parse(Clipboard.GetText());
-            var servers = info.Addresses.Select(address => { var uri = new Uri(address); return new LanFileServerInfo("导入的文件服务", uri.Host, uri.Port); }).ToArray();
-            Server.ItemsSource = servers; Server.SelectedIndex = 0; Server.Text = servers[0].Endpoint; Code.Password = info.AccessCode;
-            _path = _lastAddress = ""; UpdatePathUi(); Entries.ItemsSource = null; ErrorText.Text = "";
-            ClientStatus.Text = servers.Length > 1 ? $"已导入 {servers.Length} 个候选地址与访问码，正在连接…" : "已导入地址与访问码，正在连接…";
-            await BrowseAsync(string.Empty);
+            await ApplySharedServerConnectionAsync(info.Addresses, info.AccessCode, "导入的文件服务");
         }
         catch (COMException) { ErrorText.Text = "剪贴板正被占用，请重试。"; }
         catch (FormatException ex) { ErrorText.Text = ex.Message; }
     }
 
+    private async Task ApplySharedServerConnectionAsync(IReadOnlyList<string> addresses, string accessCode, string label)
+    {
+        var servers = addresses.Select(address =>
+        {
+            var uri = new Uri(address);
+            return new LanFileServerInfo(label, uri.Host, uri.Port) { HasShareRoot = true };
+        }).ToArray();
+        Server.ItemsSource = servers; Server.SelectedIndex = 0; Server.Text = servers[0].Endpoint; Code.Password = accessCode;
+        _path = _lastAddress = ""; UpdatePathUi(); Entries.ItemsSource = null; ErrorText.Text = "";
+        ClientStatus.Text = servers.Length > 1 ? $"已导入 {servers.Length} 个候选地址与访问码，正在连接…" : "已导入地址与访问码，正在连接…";
+        await BrowseAsync(string.Empty);
+    }
+
     private async void Connect_Click(object sender, RoutedEventArgs e) => await BrowseAsync(string.Empty);
     private async void Discover_Click(object sender, RoutedEventArgs e) => await RunAsync(async token =>
     {
-        var servers = await _service.DiscoverAsync(TimeSpan.FromSeconds(3), token); Server.ItemsSource = servers;
-        if (servers.Count > 0) Server.SelectedIndex = 0;
-        ClientStatus.Text = servers.Count == 0 ? "未发现服务。确认两台电脑位于同一局域网且允许 UDP 39127。" : $"发现 {servers.Count} 个文件服务。输入访问码后点击刷新。";
+        var discovered = await _service.DiscoverAsync(TimeSpan.FromSeconds(3), token);
+        var servers = discovered.Where(s => s.DeviceId != _service.DeviceId).ToArray();
+        if (servers.Length == 0 && discovered.Count > 0) servers = discovered.ToArray();
+        Server.ItemsSource = servers;
+        if (servers.Length > 0) Server.SelectedIndex = 0;
+        ClientStatus.Text = servers.Length == 0
+            ? "未发现服务。确认两台电脑位于同一局域网且允许 UDP 39127。"
+            : $"发现 {servers.Length} 个文件服务。输入访问码后点击连接。";
     });
     private void Server_Changed(object sender, SelectionChangedEventArgs e) { _path = ""; UpdatePathUi(); }
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await BrowseAsync(_path);
@@ -215,45 +319,18 @@ public partial class LanFileShareWindow : Window
             await _uploadSlots.WaitAsync(token); acquired = true;
             item.Status = "上传中"; item.Detail = "正在读取文件版本…";
             var length = new FileInfo(item.SourcePath).Length;
-            var progress = new Progress<long>(value =>
+            var progress = CreateRateProgress(length, (percentage, bytes, rateText, remainingText) =>
             {
                 if (!item.Running || token.IsCancellationRequested || _closing || item.Cancellation.Token != token) return;
-                var percentage = Math.Min(100, value * 100d / Math.Max(1, length));
                 if (percentage < item.Progress) return;
-                var timestamp = Stopwatch.GetTimestamp();
-                if (item.LastBytes < 0)
+                if (rateText is not null)
                 {
-                    item.LastBytes = value;
-                    item.LastTimestamp = timestamp;
+                    item.SpeedText = rateText;
+                    item.RemainingText = remainingText ?? "--:--";
+                    item.OnPropertyChanged(nameof(TransferItem.TransferStats));
                 }
-                else if (value >= item.LastBytes && timestamp > item.LastTimestamp)
-                {
-                    var elapsed = (timestamp - item.LastTimestamp) / (double)Stopwatch.Frequency;
-                    // Keep a stable sampling window: resetting on every chunk callback
-                    // prevents fast transfers from ever reaching the sampling interval.
-                    if (elapsed >= 0.25)
-                    {
-                        var rate = (value - item.LastBytes) / elapsed;
-                        if (rate > 0)
-                        {
-                            item.SpeedText = FormatRate(rate);
-                            var seconds = Math.Max(0, (length - value) / rate);
-                            var remaining = !double.IsFinite(seconds) || seconds >= TimeSpan.MaxValue.TotalSeconds
-                                ? TimeSpan.MaxValue
-                                : TimeSpan.FromSeconds(seconds);
-                            item.RemainingText = FormatDuration(remaining);
-                        }
-                        else
-                        {
-                            item.SpeedText = FormatRate(0);
-                            item.RemainingText = "--:--";
-                        }
-                        item.OnPropertyChanged(nameof(TransferItem.TransferStats));
-                        item.LastBytes = value;
-                        item.LastTimestamp = timestamp;
-                    }
-                }
-                item.Progress = percentage; item.Detail = $"{value:N0} / {length:N0} 字节";
+                item.Progress = percentage;
+                item.Detail = $"{bytes:N0} / {length:N0} 字节";
             });
             var status = new Progress<string>(value => { if (item.Running && !token.IsCancellationRequested && !_closing && item.Cancellation.Token == token) item.Detail = value; });
             await _service.UploadParallelAsync(address, code, item.RemotePath, item.SourcePath, item.Overwrite, progress, token, status);
@@ -264,7 +341,7 @@ public partial class LanFileShareWindow : Window
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         { item.Status = "已暂停"; item.Detail = "进度已保留，可继续上传"; }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or TimeoutException or System.Net.Sockets.SocketException or System.Text.Json.JsonException)
+        catch (Exception ex) when (IsTransferException(ex))
         { item.Status = "失败"; item.Detail = DescribeError(ex); }
         finally
         {
@@ -293,6 +370,47 @@ public partial class LanFileShareWindow : Window
         TransferCountText.Text = active == 0 ? "传输" : $"传输 ({active})";
         if (TransferPanel.Visibility != Visibility.Visible) TransferButton.Visibility = _transferItems.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
+
+    private static IProgress<long> CreateRateProgress(long totalLength, Action<double, long, string?, string?> onUpdate)
+    {
+        long lastBytes = -1, lastTimestamp = 0;
+        return new Progress<long>(value =>
+        {
+            var percentage = Math.Min(100, value * 100d / Math.Max(1, totalLength));
+            var timestamp = Stopwatch.GetTimestamp();
+            string? rateText = null, remainingText = null;
+            if (lastBytes < 0)
+            {
+                lastBytes = value;
+                lastTimestamp = timestamp;
+            }
+            else if (value >= lastBytes && timestamp > lastTimestamp)
+            {
+                var elapsed = (timestamp - lastTimestamp) / (double)Stopwatch.Frequency;
+                if (elapsed >= 0.25)
+                {
+                    var rate = (value - lastBytes) / elapsed;
+                    if (rate > 0)
+                    {
+                        rateText = FormatRate(rate);
+                        var seconds = Math.Max(0, (totalLength - value) / rate);
+                        var remaining = !double.IsFinite(seconds) || seconds >= TimeSpan.MaxValue.TotalSeconds
+                            ? TimeSpan.MaxValue : TimeSpan.FromSeconds(seconds);
+                        remainingText = FormatDuration(remaining);
+                    }
+                    else
+                    {
+                        rateText = FormatRate(0);
+                        remainingText = "--:--";
+                    }
+                    lastBytes = value;
+                    lastTimestamp = timestamp;
+                }
+            }
+            onUpdate(percentage, value, rateText, remainingText);
+        });
+    }
+
     private static string FormatRate(double bytesPerSecond)
     {
         var units = new[] { "B/s", "KiB/s", "MiB/s", "GiB/s" }; var value = bytesPerSecond; var index = 0;
@@ -304,6 +422,12 @@ public partial class LanFileShareWindow : Window
         if (value <= TimeSpan.Zero) return "00:00";
         if (value.TotalDays >= 1) return $"{(int)value.TotalDays}天 {value.Hours:00}:{value.Minutes:00}";
         return value.TotalHours >= 1 ? $"{(int)value.TotalHours:00}:{value.Minutes:00}:{value.Seconds:00}" : $"{value.Minutes:00}:{value.Seconds:00}";
+    }
+    private static string FormatSize(long bytes)
+    {
+        var units = new[] { "B", "KiB", "MiB", "GiB", "TiB" }; double value = bytes; var index = 0;
+        while (value >= 1024 && index < units.Length - 1) { value /= 1024; index++; }
+        return value.ToString(index == 0 ? "0" : "0.0", System.Globalization.CultureInfo.InvariantCulture) + " " + units[index];
     }
     private IProgress<long> TransferProgress(CancellationToken token) => new Progress<long>(value =>
     { if (!token.IsCancellationRequested && !_closing && _operationCancellation?.Token == token) { Progress.IsIndeterminate = false; Progress.Value = value; ClientStatus.Text = $"已传输 {value:N0} / {Progress.Maximum:N0} 字节"; } });
@@ -324,7 +448,7 @@ public partial class LanFileShareWindow : Window
         Progress.Visibility = Visibility.Visible; Progress.IsIndeterminate = true;
         try { await action(cancellation.Token); }
         catch (OperationCanceledException) { ClientStatus.Text = _transferring ? "传输已暂停，再次选择同一文件和目标即可续传。" : "操作已取消。"; }
-        catch (Exception ex) when (ex is FormatException or TimeoutException or InvalidDataException or IOException or UnauthorizedAccessException or InvalidOperationException or HttpRequestException or ArgumentException or System.Net.Sockets.SocketException or System.Net.HttpListenerException or System.Text.Json.JsonException)
+        catch (Exception ex) when (IsTransferException(ex))
         {
             ErrorText.Text = ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized } ? "访问码无效，请从服务端窗口获取当前访问码。" : DescribeError(ex);
             if (_transferring) ClientStatus.Text = "未完成传输已保留进度，排除错误后再次选择同一文件和目标可续传。";
@@ -335,6 +459,10 @@ public partial class LanFileShareWindow : Window
             ImportConnectionButton.IsEnabled = DiscoverButton.IsEnabled = Server.IsEnabled = Code.IsEnabled = true;
         }
     }
+    private static bool IsTransferException(Exception ex) =>
+        ex is FormatException or TimeoutException or InvalidDataException or IOException or UnauthorizedAccessException
+            or InvalidOperationException or HttpRequestException or ArgumentException
+            or System.Net.Sockets.SocketException or System.Net.HttpListenerException or System.Text.Json.JsonException;
     private static string DescribeError(Exception error)
     {
         var cause = error; while (cause.InnerException is not null) cause = cause.InnerException;
@@ -344,12 +472,22 @@ public partial class LanFileShareWindow : Window
     private async Task ShutdownCoreAsync()
     {
         if (_cleaned) return; _closing = true; _operationCancellation?.Cancel();
+        RejectPendingIncoming("窗口已关闭。");
         foreach (var item in _transferItems.Where(i => i.Running)) item.Cancellation.Cancel();
-        await _operation; await Task.WhenAll(_transferItems.Select(i => i.Work));
+        foreach (var peerTask in _peerTasks.Where(t => t.IsRunning)) peerTask.Cancellation.Cancel();
+        await _operation;
+        await Task.WhenAll(_transferItems.Select(i => i.Work));
+        await Task.WhenAll(_peerTasks.Select(t => t.Work));
         foreach (var item in _transferItems) item.Cancellation.Dispose();
+        foreach (var peerTask in _peerTasks) peerTask.Cancellation.Dispose();
         _service.Error -= OnServerError;
+        _service.PeerReceiveProgress -= OnPeerReceiveProgress;
+        _service.IncomingOfferHandler = null;
         if (_ownsService) await _service.DisposeAsync();
-        _uploadSlots.Dispose(); _cleaned = true;
+        _uploadSlots.Dispose();
+        _peerSendSlots.Dispose();
+        _incomingGate.Dispose();
+        _cleaned = true;
     }
     protected override async void OnClosing(CancelEventArgs e)
     {
@@ -373,10 +511,11 @@ public partial class LanFileShareWindow : Window
     internal void RestoreFromBackground() { _backgroundService = false; SyncServiceState(); Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); }
     internal void SyncServiceState()
     {
-        if (_service.IsRunning)
+        if (_service.HasShareRoot)
         {
             Root.Text = _service.Root;
             Modes.SelectedIndex = 0;
+            SelectNav(NavSection.Browse);
         }
         UpdateServerDetails();
     }

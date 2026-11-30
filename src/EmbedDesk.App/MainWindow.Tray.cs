@@ -33,6 +33,7 @@ public partial class MainWindow
         }
         RefreshTrayMenu();
         _tray.Visible = true;
+        DetachAuxiliaryWindowsFromOwner();
         Hide();
     }
 
@@ -103,15 +104,12 @@ public partial class MainWindow
                 break;
             case TrayMenuAction.Downloads:
             case TrayMenuAction.LanFiles:
-                RestoreFromTray();
-                NetworkToolsArea.OpenTool(action == TrayMenuAction.Downloads ? "Downloads" : "LanFiles");
+                NetworkToolsArea.OpenTool(action == TrayMenuAction.Downloads ? "Downloads" : "LanFiles", this);
                 break;
             case TrayMenuAction.Settings:
-                RestoreFromTray();
                 ShowSettings();
                 break;
             case TrayMenuAction.Logs:
-                RestoreFromTray();
                 ShowLogs();
                 break;
             case TrayMenuAction.Exit:

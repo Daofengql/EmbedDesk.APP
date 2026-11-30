@@ -1,122 +1,616 @@
 <Window x:Class="EmbedDesk.App.LanFileShareWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="局域网文件分享" Width="820" Height="620" MinWidth="700" MinHeight="500" WindowStartupLocation="CenterOwner">
+        Title="局域网文件传输" Icon="Assets/embeddesk.ico" Width="920" Height="660" MinWidth="740" MinHeight="540"
+        WindowStartupLocation="CenterOwner" AllowDrop="True"
+        DragEnter="Window_DragOver" DragOver="Window_DragOver" DragLeave="Window_DragLeave" Drop="Window_Drop">
  <Window.Resources>
   <Style x:Key="CopyableText" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
    <Setter Property="IsReadOnly" Value="True"/><Setter Property="Background" Value="Transparent"/>
    <Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="0"/><Setter Property="MinHeight" Value="24"/>
   </Style>
+  <Style x:Key="NavRailButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="HorizontalContentAlignment" Value="Left"/>
+   <Setter Property="Padding" Value="12,9"/>
+   <Setter Property="MinHeight" Value="40"/>
+   <Setter Property="Margin" Value="0,0,0,6"/>
+   <Setter Property="BorderThickness" Value="0"/>
+   <Setter Property="Background" Value="Transparent"/>
+  </Style>
+  <Style x:Key="CardSurface" TargetType="Border">
+   <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+   <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="CornerRadius" Value="8"/>
+   <Setter Property="Padding" Value="14"/>
+  </Style>
+  <Style x:Key="BigTileButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Width" Value="98"/>
+   <Setter Property="Height" Value="76"/>
+   <Setter Property="Padding" Value="6"/>
+   <Setter Property="Margin" Value="0,0,8,8"/>
+   <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+   <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
+  </Style>
  </Window.Resources>
- <Grid Margin="20">
-  <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <TabControl x:Name="Modes">
-   <TabItem Header="服务端">
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-     <StackPanel Margin="0,14">
-      <Grid>
-       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-       <TextBlock Text="共享根目录" VerticalAlignment="Center" Margin="0,0,10,0"/>
-       <TextBox x:Name="Root" Grid.Column="1" Margin="0,0,8,0"/>
-       <Button Grid.Column="2" Content="选择" Click="ChooseRoot_Click"/>
-      </Grid>
-      <WrapPanel Margin="0,10,0,12">
-       <Button x:Name="StartServerButton" Content="启动服务" Click="StartServer_Click" Margin="0,0,8,0"/>
-       <Button x:Name="StopServerButton" Content="停止" Click="StopServer_Click" Margin="0,0,8,0"/>
-       <Button x:Name="CopyConnectionButton" Content="复制连接信息" Click="CopyConnection_Click" IsEnabled="False" ToolTip="复制服务地址与本次访问码，供对方从剪贴板导入"/>
-      </WrapPanel>
-      <Grid>
-       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-       <TextBlock Text="服务地址" Style="{StaticResource MutedText}" Margin="0,3,10,0"/>
-       <TextBox x:Name="ServerStatus" Grid.Column="1" Style="{StaticResource CopyableText}" Foreground="{StaticResource MutedBrush}"
-                Text="启动服务后显示地址" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MaxHeight="100"/>
-      </Grid>
-      <StackPanel Orientation="Horizontal" Margin="0,6,0,10">
-       <TextBlock Text="访问码" VerticalAlignment="Center" Margin="0,0,10,0"/>
-       <TextBox x:Name="ServerCode" Style="{StaticResource CopyableText}" FontFamily="Consolas" FontSize="16" MinWidth="150"/>
+
+ <Grid>
+  <Grid.ColumnDefinitions>
+   <ColumnDefinition Width="140"/>
+   <ColumnDefinition Width="*"/>
+  </Grid.ColumnDefinitions>
+
+  <!-- LocalSend-style Left Navigation Rail -->
+  <Border Grid.Column="0" Background="#191E23" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,1,0" Padding="12,16">
+   <DockPanel>
+    <StackPanel DockPanel.Dock="Top" Margin="4,0,4,18">
+     <TextBlock Text="局域网快传" FontSize="17" FontWeight="SemiBold"/>
+     <TextBlock x:Name="RailAliasText" Text="EmbedDesk" Style="{StaticResource MutedText}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
+    </StackPanel>
+
+    <Border DockPanel.Dock="Bottom" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="10,8">
+     <StackPanel>
+      <StackPanel Orientation="Horizontal">
+       <Ellipse x:Name="PeerStatusDot" Width="8" Height="8" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+       <TextBlock x:Name="PeerStatusLabel" Text="等待接收中" FontSize="12" FontWeight="SemiBold"/>
       </StackPanel>
-      <TextBlock Text="地址与访问码支持选中复制。将连接信息发给对方后，对方可在客户端从剪贴板导入。" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
-      <TextBlock Margin="0,8,0,0" Text="支持大文件、分块校验和断点续传，无整文件扫描等待。TCP 传输，UDP 发现；文件与访问码不加密，仅用于可信局域网。" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
-      <TextBlock x:Name="ServerShareStatus" Margin="0,10,0,0" Foreground="{StaticResource AccentBrush}" TextWrapping="Wrap"/>
+      <TextBlock x:Name="PeerEndpointSummary" Text="正在准备端口…" Style="{StaticResource MutedText}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
      </StackPanel>
-    </ScrollViewer>
-   </TabItem>
-   <TabItem Header="客户端">
-    <Grid Margin="0,14">
-     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-     <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-      <Button x:Name="DiscoverButton" Content="发现服务" Click="Discover_Click" Margin="0,0,8,0"/>
-      <Button x:Name="ImportConnectionButton" Content="从剪贴板导入" Click="ImportConnection_Click"/>
-      <Button x:Name="ConnectButton" Style="{StaticResource PrimaryButton}" Click="Connect_Click" Margin="8,0,0,0" Padding="12,5"
-              ToolTip="连接当前地址并浏览远端共享目录" AutomationProperties.Name="连接并浏览">
-       <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE71B;" Style="{StaticResource Icon}" Margin="0,0,6,0"/><TextBlock Text="连接"/></StackPanel>
+    </Border>
+
+    <StackPanel>
+     <Button x:Name="NavReceiveButton" Style="{StaticResource NavRailButton}" Click="NavReceive_Click">
+      <StackPanel Orientation="Horizontal">
+       <TextBlock Text="&#xE896;" Style="{StaticResource Icon}" Margin="0,0,10,0"/>
+       <TextBlock Text="接收" VerticalAlignment="Center"/>
+       <Border x:Name="IncomingBadge" Background="{StaticResource AccentBrush}" CornerRadius="8" Padding="6,1" Margin="8,0,0,0" Visibility="Collapsed">
+        <TextBlock x:Name="IncomingBadgeText" Text="1" Foreground="White" FontSize="11" FontWeight="SemiBold"/>
+       </Border>
+      </StackPanel>
+     </Button>
+     <Button x:Name="NavSendButton" Style="{StaticResource NavRailButton}" Click="NavSend_Click">
+      <StackPanel Orientation="Horizontal">
+       <TextBlock Text="&#xE724;" Style="{StaticResource Icon}" Margin="0,0,10,0"/>
+       <TextBlock Text="发送" VerticalAlignment="Center"/>
+      </StackPanel>
+     </Button>
+     <Button x:Name="NavBrowseButton" Style="{StaticResource NavRailButton}" Click="NavBrowse_Click">
+      <StackPanel Orientation="Horizontal">
+       <TextBlock Text="&#xE8B7;" Style="{StaticResource Icon}" Margin="0,0,10,0"/>
+       <TextBlock Text="共享浏览" VerticalAlignment="Center"/>
+      </StackPanel>
+     </Button>
+     <Button x:Name="NavSettingsButton" Style="{StaticResource NavRailButton}" Click="NavSettings_Click">
+      <StackPanel Orientation="Horizontal">
+       <TextBlock Text="&#xE713;" Style="{StaticResource Icon}" Margin="0,0,10,0"/>
+       <TextBlock Text="设置" VerticalAlignment="Center"/>
+      </StackPanel>
+     </Button>
+    </StackPanel>
+   </DockPanel>
+  </Border>
+
+  <!-- Main Content Surface -->
+  <Grid Grid.Column="1" Margin="18,14,18,14">
+   <Grid.RowDefinitions>
+    <RowDefinition Height="*"/>
+    <RowDefinition Height="Auto"/>
+    <RowDefinition Height="Auto"/>
+   </Grid.RowDefinitions>
+
+   <!-- VIEW 1: RECEIVE (LocalSend ReceiveTab + ReceivePage UX) -->
+   <Grid x:Name="ReceiveView" Visibility="Visible">
+    <!-- Center Hero (shown when no active incoming offer) -->
+    <Grid x:Name="ReceiveIdlePanel">
+     <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal" Panel.ZIndex="5">
+      <Button x:Name="ReceiveHistoryButton" Style="{StaticResource IconButton}" Click="ToggleReceiveHistory_Click" ToolTip="接收记录" Margin="0,0,4,0">
+       <TextBlock Text="&#xE81C;" Style="{StaticResource Icon}"/>
+      </Button>
+      <Button x:Name="ReceiveInfoButton" Style="{StaticResource IconButton}" Click="ToggleReceiveInfo_Click" ToolTip="本机网络与端口信息">
+       <TextBlock Text="&#xE946;" Style="{StaticResource Icon}"/>
       </Button>
      </StackPanel>
-     <Grid Grid.Row="1">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="140"/></Grid.ColumnDefinitions>
-      <TextBlock Text="地址" VerticalAlignment="Center" Margin="0,0,6,0"/>
-      <ComboBox x:Name="Server" Grid.Column="1" IsEditable="True" DisplayMemberPath="Endpoint" SelectionChanged="Server_Changed"/>
-      <TextBlock Grid.Column="2" Text="访问码" VerticalAlignment="Center" Margin="12,0,6,0"/>
-      <PasswordBox x:Name="Code" Grid.Column="3"/>
-     </Grid>
-     <StackPanel Grid.Row="2" Margin="0,12,0,8">
-      <WrapPanel>
-       <Button x:Name="ParentButton" Style="{StaticResource IconButton}" Click="Parent_Click" Margin="0,0,4,0"
-               ToolTip="返回上级目录" AutomationProperties.Name="返回上级目录"><TextBlock Text="&#xE72B;" Style="{StaticResource Icon}"/></Button>
-       <Button x:Name="RefreshButton" Style="{StaticResource IconButton}" Click="Refresh_Click" Margin="0,0,4,0"
-               ToolTip="刷新当前目录" AutomationProperties.Name="刷新当前目录"><TextBlock Text="&#xE72C;" Style="{StaticResource Icon}"/></Button>
-       <Button x:Name="DownloadButton" Style="{StaticResource IconButton}" Click="Download_Click" Margin="0,0,4,0"
-               ToolTip="下载选中文件" AutomationProperties.Name="下载选中文件"><TextBlock Text="&#xE896;" Style="{StaticResource Icon}"/></Button>
-       <Button x:Name="UploadButton" Style="{StaticResource IconButton}" Click="Upload_Click" Margin="0,0,4,0"
-               ToolTip="上传文件到当前远端目录" AutomationProperties.Name="上传文件"><TextBlock Text="&#xE898;" Style="{StaticResource Icon}"/></Button>
+
+     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="520">
+      <Border Width="76" Height="76" CornerRadius="38" Background="#163F3B" BorderBrush="{StaticResource AccentBrush}" BorderThickness="2" HorizontalAlignment="Center" Margin="0,0,0,14">
+       <TextBlock Text="&#xE774;" Style="{StaticResource Icon}" FontSize="34" Foreground="{StaticResource AccentBrush}"/>
+      </Border>
+      <TextBlock x:Name="ReceiveAliasTitle" Text="EmbedDesk" FontSize="30" FontWeight="SemiBold" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+      <TextBlock x:Name="ReceiveAddressSubtitle" Text="正在准备局域网接收…" Style="{StaticResource MutedText}" FontSize="14" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,6,0,18"/>
+
+      <Border Style="{StaticResource CardSurface}" Padding="14,10" HorizontalAlignment="Center">
+       <StackPanel>
+        <CheckBox x:Name="QuickSaveToggle" Content="快速保存（自动接收文件和文本到默认目录）" Click="QuickSaveToggle_Click" HorizontalAlignment="Center"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+         <TextBlock x:Name="ReceiveSaveDirHint" Text="保存到：下载" Style="{StaticResource MutedText}" FontSize="12" MaxWidth="340" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+         <Button Content="打开目录" Click="OpenSaveDirectory_Click" Margin="10,0,0,0" Padding="8,3" MinHeight="26"/>
+        </StackPanel>
+       </StackPanel>
+      </Border>
+
+      <WrapPanel HorizontalAlignment="Center" Margin="0,16,0,0">
+       <Button Style="{StaticResource PrimaryButton}" Click="NavSend_Click" Margin="0,0,10,6" Padding="14,7">
+        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE724;" Style="{StaticResource Icon}" Foreground="White" Margin="0,0,6,0"/><TextBlock Text="发送文件或文本" Foreground="White"/></StackPanel>
+       </Button>
+       <Button Click="NavBrowse_Click" Margin="0,0,0,6" Padding="14,7">
+        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8B7;" Style="{StaticResource Icon}" Margin="0,0,6,0"/><TextBlock Text="共享 / 浏览目录"/></StackPanel>
+       </Button>
       </WrapPanel>
-      <TextBlock x:Name="CurrentPath" Text="/" TextTrimming="CharacterEllipsis" Margin="0,6,0,0" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-      <TextBlock Text="本地文件可从任意位置选择；远端文件只能写入共享根目录内的当前路径。" Style="{StaticResource MutedText}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"/>
+      <TextBlock Text="提示：可将文件或文件夹直接拖入窗口任意位置快速发送" Style="{StaticResource MutedText}" FontSize="11" HorizontalAlignment="Center" Margin="0,8,0,0"/>
      </StackPanel>
-     <DataGrid Grid.Row="3" x:Name="Entries" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" MouseDoubleClick="Entries_DoubleClick">
-      <DataGrid.Columns><DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="*"/><DataGridTextColumn Header="类型" Binding="{Binding Type}" Width="90"/><DataGridTextColumn Header="大小" Binding="{Binding Size}" Width="130"/></DataGrid.Columns>
-     </DataGrid>
-     <DockPanel Grid.Row="4" Margin="0,10,0,0"><Button DockPanel.Dock="Right" Content="暂停 / 取消" Click="Cancel_Click" Margin="12,0,0,0"/><TextBlock x:Name="ClientStatus" Style="{StaticResource MutedText}" TextWrapping="Wrap"/></DockPanel>
-  <Border x:Name="TransferPanel" Grid.Row="3" Grid.RowSpan="2" Panel.ZIndex="10" Width="390" MaxHeight="310" HorizontalAlignment="Right" VerticalAlignment="Stretch"
-          Margin="0,0,0,58" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Visibility="Collapsed">
-   <Grid Margin="12">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-    <DockPanel Margin="0,0,0,8">
-     <Button DockPanel.Dock="Right" Content="收起" Click="TransferPanel_Click" Padding="8,3" MinHeight="28"/>
-     <Button DockPanel.Dock="Right" Content="清除完成" Click="ClearTransfers_Click" Padding="8,3" MinHeight="28" Margin="0,0,6,0"/>
-     <TextBlock Text="传输任务" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
-    </DockPanel>
-    <ListBox Grid.Row="1" x:Name="TransferList" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-     <ListBox.ItemTemplate>
-      <DataTemplate>
-       <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="0,7">
-        <Grid>
-         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-         <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
-         <TextBlock Grid.Column="1" Text="{Binding Status}" Style="{StaticResource MutedText}" Margin="8,0,6,0"/>
-         <Button Grid.Column="2" Content="{Binding ActionText}" Tag="{Binding}" Click="TransferAction_Click" Padding="7,2" MinHeight="26"/>
-         <ProgressBar Grid.Row="1" Grid.ColumnSpan="3" Height="5" Margin="0,6,0,3" Minimum="0" Maximum="100" Value="{Binding Progress}"/>
-         <TextBlock Grid.Row="2" Grid.ColumnSpan="3" Text="{Binding Detail}" Style="{StaticResource MutedText}" FontSize="11" TextTrimming="CharacterEllipsis"/>
-         <TextBlock Grid.Row="3" Grid.ColumnSpan="3" Text="{Binding TransferStats}" Style="{StaticResource MutedText}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+
+     <!-- Top-right info card popover -->
+     <Border x:Name="ReceiveInfoCard" Style="{StaticResource CardSurface}" Width="310" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,40,0,0" Visibility="Collapsed" Panel.ZIndex="10">
+      <StackPanel>
+       <TextBlock Text="本机接收信息" FontWeight="SemiBold" Margin="0,0,0,8"/>
+       <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="64"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <TextBlock Text="别名" Style="{StaticResource MutedText}" Margin="0,2"/>
+        <TextBox x:Name="InfoAliasBox" Grid.Column="1" Style="{StaticResource CopyableText}" Margin="0,2"/>
+        <TextBlock Grid.Row="1" Text="IP 地址" Style="{StaticResource MutedText}" Margin="0,2"/>
+        <TextBox x:Name="InfoIpBox" Grid.Row="1" Grid.Column="1" Style="{StaticResource CopyableText}" TextWrapping="Wrap" Margin="0,2"/>
+        <TextBlock Grid.Row="2" Text="端口" Style="{StaticResource MutedText}" Margin="0,2"/>
+        <TextBox x:Name="InfoPortBox" Grid.Row="2" Grid.Column="1" Style="{StaticResource CopyableText}" Margin="0,2"/>
+        <TextBlock Grid.Row="3" Text="目录共享" Style="{StaticResource MutedText}" Margin="0,2"/>
+        <TextBlock x:Name="InfoShareText" Grid.Row="3" Grid.Column="1" Text="未开启" Margin="0,2"/>
+       </Grid>
+      </StackPanel>
+     </Border>
+
+     <!-- Receive History Drawer -->
+     <Border x:Name="ReceiveHistoryCard" Style="{StaticResource CardSurface}" Width="360" MaxHeight="340" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,40,0,0" Visibility="Collapsed" Panel.ZIndex="11">
+      <Grid>
+       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+       <DockPanel Margin="0,0,0,8">
+        <Button DockPanel.Dock="Right" Content="清空" Click="ClearReceiveHistory_Click" Padding="8,2" MinHeight="24"/>
+        <TextBlock Text="接收动态与历史" FontWeight="SemiBold" VerticalAlignment="Center"/>
+       </DockPanel>
+       <ListBox Grid.Row="1" x:Name="ReceiveHistoryList" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch">
+        <ListBox.ItemTemplate>
+         <DataTemplate>
+          <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="0,6">
+           <Grid>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <DockPanel>
+             <Button DockPanel.Dock="Right" Content="{Binding ActionLabel}" Tag="{Binding}" Click="HistoryAction_Click" Padding="8,2" MinHeight="24" Margin="8,0,0,0" Visibility="{Binding ActionVisibility}"/>
+             <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+            <TextBlock Grid.Row="1" Text="{Binding Detail}" Style="{StaticResource MutedText}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+            <ProgressBar Grid.Row="2" Height="4" Minimum="0" Maximum="100" Value="{Binding Progress}" Visibility="{Binding ProgressVisibility}" Margin="0,5,0,0"/>
+           </Grid>
+          </Border>
+         </DataTemplate>
+        </ListBox.ItemTemplate>
+       </ListBox>
+      </Grid>
+     </Border>
+    </Grid>
+
+    <!-- Incoming Offer Confirm View (LocalSend ReceivePage UX) -->
+    <Border x:Name="IncomingOfferPanel" Style="{StaticResource CardSurface}" Visibility="Collapsed" Panel.ZIndex="20">
+     <Grid>
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <StackPanel HorizontalAlignment="Center" Margin="0,6,0,14">
+       <Border Width="54" Height="54" CornerRadius="27" Background="#163F3B" HorizontalAlignment="Center" Margin="0,0,0,8">
+        <TextBlock Text="&#xE7F4;" Style="{StaticResource Icon}" FontSize="24" Foreground="{StaticResource AccentBrush}"/>
+       </Border>
+       <TextBlock x:Name="IncomingSenderTitle" Text="发送方" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+       <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,4,0,0">
+        <Border Background="{StaticResource InputBrush}" CornerRadius="4" Padding="8,2" Margin="0,0,6,0">
+         <TextBlock x:Name="IncomingSenderBadge" Text="Windows · 127.0.0.1" Style="{StaticResource MutedText}" FontSize="11"/>
+        </Border>
+       </StackPanel>
+       <TextBlock x:Name="IncomingSubtitle" Text="想向你发送文件" FontSize="15" HorizontalAlignment="Center" Margin="0,10,0,0"/>
+      </StackPanel>
+
+      <!-- Incoming Files Content -->
+      <Grid x:Name="IncomingFilesArea" Grid.Row="1">
+       <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+       <ListBox x:Name="IncomingFilesList" Background="{StaticResource InputBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" HorizontalContentAlignment="Stretch">
+        <ListBox.ItemTemplate>
+         <DataTemplate>
+          <Grid Margin="2,4">
+           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+           <CheckBox IsChecked="{Binding Selected}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+           <TextBlock Grid.Column="1" Text="{Binding DisplayPath}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+           <TextBlock Grid.Column="2" Text="{Binding SizeText}" Style="{StaticResource MutedText}" Margin="10,0,4,0" VerticalAlignment="Center"/>
+          </Grid>
+         </DataTemplate>
+        </ListBox.ItemTemplate>
+       </ListBox>
+       <Grid Grid.Row="1" Margin="0,10,0,0">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBlock Text="保存到" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <TextBox x:Name="IncomingSaveDirBox" Grid.Column="1" Margin="0,0,8,0"/>
+        <Button Grid.Column="2" Content="更改…" Click="ChooseIncomingSaveDir_Click"/>
+       </Grid>
+      </Grid>
+
+      <!-- Incoming Text Content -->
+      <Grid x:Name="IncomingTextArea" Grid.Row="1" Visibility="Collapsed">
+       <TextBox x:Name="IncomingTextPreview" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" Padding="10"/>
+      </Grid>
+
+      <!-- Incoming Share-Directory Invite Content -->
+      <Border x:Name="IncomingInviteArea" Grid.Row="1" Background="{StaticResource InputBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="16" VerticalAlignment="Center" Visibility="Collapsed">
+       <StackPanel>
+        <TextBlock Text="共享目录邀请" FontWeight="SemiBold" FontSize="15"/>
+        <TextBlock x:Name="IncomingInviteDetail" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+        <TextBlock Text="接受后将直接跳转到「共享浏览」并自动完成连接与目录加载，无需手工输入访问码。" Style="{StaticResource MutedText}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
+       </StackPanel>
+      </Border>
+
+      <!-- Incoming Actions -->
+      <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,16,0,4">
+       <Button x:Name="IncomingDeclineButton" Content="拒绝" Click="IncomingDecline_Click" MinWidth="100" Margin="0,0,12,0"/>
+       <Button x:Name="IncomingCopyTextButton" Content="复制文本" Click="IncomingCopyText_Click" MinWidth="100" Margin="0,0,12,0" Visibility="Collapsed"/>
+       <Button x:Name="IncomingOpenLinkButton" Content="打开链接" Click="IncomingOpenLink_Click" MinWidth="100" Margin="0,0,12,0" Visibility="Collapsed"/>
+       <Button x:Name="IncomingAcceptButton" Content="接收" Style="{StaticResource PrimaryButton}" Click="IncomingAccept_Click" MinWidth="120"/>
+      </StackPanel>
+     </Grid>
+    </Border>
+   </Grid>
+
+   <!-- VIEW 2: SEND (LocalSend SendTab + Progress UX) -->
+   <Grid x:Name="SendView" Visibility="Collapsed">
+    <Grid.ColumnDefinitions>
+     <ColumnDefinition Width="*" MinWidth="240"/>
+     <ColumnDefinition Width="12"/>
+     <ColumnDefinition Width="*" MinWidth="250"/>
+    </Grid.ColumnDefinitions>
+
+    <!-- Left: Selection (Files / Folders / Text / Drag-Drop) -->
+    <Border Grid.Column="0" Style="{StaticResource CardSurface}">
+     <Grid>
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <DockPanel Margin="0,0,0,10">
+       <Button x:Name="ClearSelectionButton" DockPanel.Dock="Right" Content="清空" Click="ClearSendSelection_Click" Padding="8,3" MinHeight="26" Visibility="Collapsed"/>
+       <TextBlock Text="选择要发送的内容" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+      </DockPanel>
+
+      <!-- Empty Selection BigButtons (LocalSend SendTab UX) -->
+      <StackPanel x:Name="SendEmptyPicker" Grid.Row="1" VerticalAlignment="Center">
+       <WrapPanel HorizontalAlignment="Center">
+        <Button x:Name="AddSendFilesButton" Style="{StaticResource BigTileButton}" Click="AddSendFiles_Click">
+         <StackPanel HorizontalAlignment="Center">
+          <TextBlock Text="&#xE7C3;" Style="{StaticResource Icon}" FontSize="22" Margin="0,0,0,6"/>
+          <TextBlock Text="文件" HorizontalAlignment="Center"/>
+         </StackPanel>
+        </Button>
+        <Button x:Name="AddSendFolderButton" Style="{StaticResource BigTileButton}" Click="AddSendFolder_Click">
+         <StackPanel HorizontalAlignment="Center">
+          <TextBlock Text="&#xE8B7;" Style="{StaticResource Icon}" FontSize="22" Margin="0,0,0,6"/>
+          <TextBlock Text="文件夹" HorizontalAlignment="Center"/>
+         </StackPanel>
+        </Button>
+        <Button x:Name="ComposeSendTextButton" Style="{StaticResource BigTileButton}" Click="ComposeSendText_Click">
+         <StackPanel HorizontalAlignment="Center">
+          <TextBlock Text="&#xE8C8;" Style="{StaticResource Icon}" FontSize="22" Margin="0,0,0,6"/>
+          <TextBlock Text="文本" HorizontalAlignment="Center"/>
+         </StackPanel>
+        </Button>
+        <Button x:Name="PasteSendTextButton" Style="{StaticResource BigTileButton}" Click="PasteSendClipboard_Click">
+         <StackPanel HorizontalAlignment="Center">
+          <TextBlock Text="&#xE77F;" Style="{StaticResource Icon}" FontSize="22" Margin="0,0,0,6"/>
+          <TextBlock Text="剪贴板" HorizontalAlignment="Center"/>
+         </StackPanel>
+        </Button>
+       </WrapPanel>
+       <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="14" Margin="0,6,0,0" Background="{StaticResource InputBrush}">
+        <TextBlock Text="将本地文件或整个文件夹拖拽到此处即可加入待发送清单" Style="{StaticResource MutedText}" TextAlignment="Center" TextWrapping="Wrap"/>
+       </Border>
+      </StackPanel>
+
+      <!-- Non-empty File Selection List -->
+      <Grid x:Name="SendFilesSelectionArea" Grid.Row="1" Visibility="Collapsed">
+       <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+       <ListBox x:Name="SendFilesList" Background="{StaticResource InputBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" HorizontalContentAlignment="Stretch">
+        <ListBox.ItemTemplate>
+         <DataTemplate>
+          <Grid Margin="2,4">
+           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+           <TextBlock Text="{Binding DisplayPath}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip="{Binding SourcePath}"/>
+           <TextBlock Grid.Column="1" Text="{Binding SizeText}" Style="{StaticResource MutedText}" Margin="8,0" VerticalAlignment="Center"/>
+           <Button Grid.Column="2" Content="✕" Tag="{Binding}" Click="RemoveSendFile_Click" Padding="6,1" MinHeight="22"/>
+          </Grid>
+         </DataTemplate>
+        </ListBox.ItemTemplate>
+       </ListBox>
+       <WrapPanel Grid.Row="1" Margin="0,10,0,0">
+        <Button Content="+ 文件" Click="AddSendFiles_Click" Padding="10,4" MinHeight="28" Margin="0,0,6,0"/>
+        <Button Content="+ 文件夹" Click="AddSendFolder_Click" Padding="10,4" MinHeight="28" Margin="0,0,6,0"/>
+        <Button Content="改发文本" Click="ComposeSendText_Click" Padding="10,4" MinHeight="28"/>
+       </WrapPanel>
+      </Grid>
+
+      <!-- Text Send Composer -->
+      <Grid x:Name="SendTextArea" Grid.Row="1" Visibility="Collapsed">
+       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+       <TextBlock Text="文本内容（支持 URL 或多行文本）" Style="{StaticResource MutedText}" Margin="0,0,0,6"/>
+       <TextBox x:Name="SendTextInput" Grid.Row="1" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" Padding="8"/>
+       <Button Grid.Row="2" Content="返回文件选择" Click="CancelSendText_Click" HorizontalAlignment="Left" Margin="0,8,0,0" Padding="10,4" MinHeight="28"/>
+      </Grid>
+
+      <TextBlock x:Name="SendSelectionSummary" Grid.Row="2" Text="尚未选择待发送内容" Style="{StaticResource MutedText}" FontSize="12" Margin="0,10,0,0"/>
+     </Grid>
+    </Border>
+
+    <!-- Right: Nearby Devices + Peer Transfer Progress -->
+    <Border Grid.Column="2" Style="{StaticResource CardSurface}">
+     <Grid>
+      <Grid.RowDefinitions>
+       <RowDefinition Height="Auto"/>
+       <RowDefinition Height="Auto"/>
+       <RowDefinition Height="*"/>
+       <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+      <DockPanel Margin="0,0,0,8">
+       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button x:Name="PeerScanButton" Style="{StaticResource IconButton}" Click="PeerScan_Click" ToolTip="扫描附近设备">
+         <TextBlock Text="&#xE72C;" Style="{StaticResource Icon}"/>
+        </Button>
+        <Button x:Name="ManualPeerToggleButton" Style="{StaticResource IconButton}" Click="ToggleManualPeer_Click" ToolTip="手动输入目标地址 / PIN">
+         <TextBlock Text="&#xE70F;" Style="{StaticResource Icon}"/>
+        </Button>
+       </StackPanel>
+       <TextBlock Text="附近设备" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+      </DockPanel>
+
+      <!-- Optional Manual Target + PIN Bar -->
+      <Border x:Name="ManualPeerBar" Grid.Row="1" Background="{StaticResource InputBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,8" Visibility="Collapsed">
+       <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="90"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBox x:Name="ManualPeerAddressBox" ToolTip="如 http://192.168.1.20:39200" Margin="0,0,6,0"/>
+        <PasswordBox x:Name="ManualPeerPinBox" Grid.Column="1" ToolTip="PIN（如需）" Margin="0,0,6,0"/>
+        <Button Grid.Column="2" Content="发送" Style="{StaticResource PrimaryButton}" Click="SendManualPeer_Click" Padding="10,4" MinHeight="30"/>
+       </Grid>
+      </Border>
+
+      <Grid Grid.Row="2">
+       <ListBox x:Name="PeerDevicesList" Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <ListBox.ItemTemplate>
+         <DataTemplate>
+          <Border Background="{StaticResource InputBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,8">
+           <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock Text="&#xE7F4;" Style="{StaticResource Icon}" FontSize="20" Foreground="{StaticResource AccentBrush}" Margin="0,0,10,0"/>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+             <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+             <TextBlock Text="{Binding Subtitle}" Style="{StaticResource MutedText}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+             <Button Content="逛共享" Tag="{Binding}" Click="PeerBrowseShare_Click" Padding="8,4" MinHeight="28" Margin="6,0,0,0" Visibility="{Binding ShareButtonVisibility}"/>
+             <Button Content="发送" Style="{StaticResource PrimaryButton}" Tag="{Binding}" Click="PeerSend_Click" Padding="12,4" MinHeight="28" Margin="6,0,0,0"/>
+            </StackPanel>
+           </Grid>
+          </Border>
+         </DataTemplate>
+        </ListBox.ItemTemplate>
+       </ListBox>
+       <TextBlock x:Name="PeerEmptyHint" Text="未发现其他设备。点击右上角刷新扫描，或确认对方已打开局域网文件窗口且允许 UDP 39127。" Style="{StaticResource MutedText}" TextAlignment="Center" TextWrapping="Wrap" VerticalAlignment="Center" Margin="18"/>
+      </Grid>
+
+      <!-- Active Peer Transfers -->
+      <Border x:Name="PeerTransfersCard" Grid.Row="3" Background="{StaticResource InputBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,8,0,0" MaxHeight="170" Visibility="Collapsed">
+       <Grid>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <DockPanel Margin="0,0,0,6">
+         <Button DockPanel.Dock="Right" Content="清除已完成" Click="ClearPeerTransfers_Click" Padding="8,2" MinHeight="24"/>
+         <TextBlock Text="快传任务" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        </DockPanel>
+        <ListBox Grid.Row="1" x:Name="PeerTransfersList" Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+         <ListBox.ItemTemplate>
+          <DataTemplate>
+           <Grid Margin="0,4">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <DockPanel>
+             <Button DockPanel.Dock="Right" Content="{Binding ActionLabel}" Tag="{Binding}" Click="PeerTransferAction_Click" Padding="8,2" MinHeight="22" Margin="6,0,0,0" Visibility="{Binding ActionVisibility}"/>
+             <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+            <ProgressBar Grid.Row="1" Height="4" Minimum="0" Maximum="100" Value="{Binding Progress}" Margin="0,4,0,2"/>
+            <TextBlock Grid.Row="2" Text="{Binding Detail}" Style="{StaticResource MutedText}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+           </Grid>
+          </DataTemplate>
+         </ListBox.ItemTemplate>
+        </ListBox>
+       </Grid>
+      </Border>
+     </Grid>
+    </Border>
+   </Grid>
+
+   <!-- VIEW 3: SHARED BROWSE SUB-FEATURE (Retains Modes TabControl & existing automation x:Names) -->
+   <Grid x:Name="BrowseView" Visibility="Collapsed">
+    <TabControl x:Name="Modes">
+     <TabItem Header="服务端 · 共享我的目录">
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+       <StackPanel Margin="0,12">
+        <Border Style="{StaticResource CardSurface}" Margin="0,0,0,12">
+         <StackPanel>
+          <TextBlock Text="共享本地目录" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8"/>
+          <Grid>
+           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+           <TextBlock Text="共享根目录" VerticalAlignment="Center" Margin="0,0,10,0"/>
+           <TextBox x:Name="Root" Grid.Column="1" Margin="0,0,8,0"/>
+           <Button Grid.Column="2" Content="选择" Click="ChooseRoot_Click"/>
+          </Grid>
+          <WrapPanel Margin="0,10,0,12">
+           <Button x:Name="StartServerButton" Style="{StaticResource PrimaryButton}" Content="启动服务" Click="StartServer_Click" Margin="0,0,8,0"/>
+           <Button x:Name="StopServerButton" Content="停止" Click="StopServer_Click" Margin="0,0,8,0"/>
+           <Button x:Name="CopyConnectionButton" Content="复制连接信息" Click="CopyConnection_Click" IsEnabled="False" ToolTip="复制服务地址与本次访问码，供对方从剪贴板导入"/>
+          </WrapPanel>
+          <Grid>
+           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+           <TextBlock Text="服务地址" Style="{StaticResource MutedText}" Margin="0,3,10,0"/>
+           <TextBox x:Name="ServerStatus" Grid.Column="1" Style="{StaticResource CopyableText}" Foreground="{StaticResource MutedBrush}"
+                    Text="启动服务后显示地址" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MaxHeight="100"/>
+          </Grid>
+          <StackPanel Orientation="Horizontal" Margin="0,6,0,8">
+           <TextBlock Text="访问码" VerticalAlignment="Center" Margin="0,0,10,0"/>
+           <TextBox x:Name="ServerCode" Style="{StaticResource CopyableText}" FontFamily="Consolas" FontSize="16" MinWidth="150"/>
+          </StackPanel>
+          <TextBlock Text="地址与访问码支持选中复制，也可直接向下方附近设备发送邀请，受邀方接受后即可浏览此目录。" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
+          <TextBlock x:Name="ServerShareStatus" Margin="0,8,0,0" Foreground="{StaticResource AccentBrush}" TextWrapping="Wrap"/>
+         </StackPanel>
+        </Border>
+
+        <!-- LocalSend-style Invite Nearby Devices to Browse -->
+        <Border Style="{StaticResource CardSurface}">
+         <StackPanel>
+          <DockPanel Margin="0,0,0,8">
+           <Button DockPanel.Dock="Right" Content="刷新设备" Click="PeerScan_Click" Padding="10,4" MinHeight="28"/>
+           <TextBlock Text="向附近设备发送目录邀请" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          </DockPanel>
+          <ListBox x:Name="ShareInvitePeersList" Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Stretch" ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+           <ListBox.ItemTemplate>
+            <DataTemplate>
+             <Border Background="{StaticResource InputBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,6">
+              <DockPanel>
+               <Button DockPanel.Dock="Right" Content="发送邀请" Style="{StaticResource PrimaryButton}" Tag="{Binding}" Click="SendShareInvite_Click" Padding="12,4" MinHeight="28"/>
+               <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                <TextBlock Text="{Binding Subtitle}" Style="{StaticResource MutedText}" FontSize="11"/>
+               </StackPanel>
+              </DockPanel>
+             </Border>
+            </DataTemplate>
+           </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock x:Name="ShareInviteEmptyHint" Text="开启目录共享并扫描到附近设备后，可直接推送浏览邀请（无需对方手动复制访问码）。" Style="{StaticResource MutedText}" FontSize="12" TextWrapping="Wrap"/>
+         </StackPanel>
+        </Border>
+       </StackPanel>
+      </ScrollViewer>
+     </TabItem>
+
+     <TabItem Header="客户端 · 浏览远端目录">
+      <Grid Margin="0,12">
+       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+       <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+        <Button x:Name="DiscoverButton" Content="发现服务" Click="Discover_Click" Margin="0,0,8,0"/>
+        <Button x:Name="ImportConnectionButton" Content="从剪贴板导入" Click="ImportConnection_Click"/>
+        <Button x:Name="ConnectButton" Style="{StaticResource PrimaryButton}" Click="Connect_Click" Margin="8,0,0,0" Padding="12,5"
+                ToolTip="连接当前地址并浏览远端共享目录" AutomationProperties.Name="连接并浏览">
+         <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE71B;" Style="{StaticResource Icon}" Margin="0,0,6,0"/><TextBlock Text="连接"/></StackPanel>
+        </Button>
+       </StackPanel>
+       <Grid Grid.Row="1">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="140"/></Grid.ColumnDefinitions>
+        <TextBlock Text="地址" VerticalAlignment="Center" Margin="0,0,6,0"/>
+        <ComboBox x:Name="Server" Grid.Column="1" IsEditable="True" DisplayMemberPath="Endpoint" SelectionChanged="Server_Changed"/>
+        <TextBlock Grid.Column="2" Text="访问码" VerticalAlignment="Center" Margin="12,0,6,0"/>
+        <PasswordBox x:Name="Code" Grid.Column="3"/>
+       </Grid>
+       <StackPanel Grid.Row="2" Margin="0,12,0,8">
+        <WrapPanel>
+         <Button x:Name="ParentButton" Style="{StaticResource IconButton}" Click="Parent_Click" Margin="0,0,4,0"
+                 ToolTip="返回上级目录" AutomationProperties.Name="返回上级目录"><TextBlock Text="&#xE72B;" Style="{StaticResource Icon}"/></Button>
+         <Button x:Name="RefreshButton" Style="{StaticResource IconButton}" Click="Refresh_Click" Margin="0,0,4,0"
+                 ToolTip="刷新当前目录" AutomationProperties.Name="刷新当前目录"><TextBlock Text="&#xE72C;" Style="{StaticResource Icon}"/></Button>
+         <Button x:Name="DownloadButton" Style="{StaticResource IconButton}" Click="Download_Click" Margin="0,0,4,0"
+                 ToolTip="下载选中文件" AutomationProperties.Name="下载选中文件"><TextBlock Text="&#xE896;" Style="{StaticResource Icon}"/></Button>
+         <Button x:Name="UploadButton" Style="{StaticResource IconButton}" Click="Upload_Click" Margin="0,0,4,0"
+                 ToolTip="上传文件到当前远端目录" AutomationProperties.Name="上传文件"><TextBlock Text="&#xE898;" Style="{StaticResource Icon}"/></Button>
+        </WrapPanel>
+        <TextBlock x:Name="CurrentPath" Text="/" TextTrimming="CharacterEllipsis" Margin="0,6,0,0" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        <TextBlock Text="本地文件可从任意位置选择；远端文件只能写入共享根目录内的当前路径。" Style="{StaticResource MutedText}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"/>
+       </StackPanel>
+       <DataGrid Grid.Row="3" x:Name="Entries" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" MouseDoubleClick="Entries_DoubleClick">
+        <DataGrid.Columns><DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="*"/><DataGridTextColumn Header="类型" Binding="{Binding Type}" Width="90"/><DataGridTextColumn Header="大小" Binding="{Binding Size}" Width="130"/></DataGrid.Columns>
+       </DataGrid>
+       <DockPanel Grid.Row="4" Margin="0,10,0,0"><Button DockPanel.Dock="Right" Content="暂停 / 取消" Click="Cancel_Click" Margin="12,0,0,0"/><TextBlock x:Name="ClientStatus" Style="{StaticResource MutedText}" TextWrapping="Wrap"/></DockPanel>
+       <Border x:Name="TransferPanel" Grid.Row="3" Grid.RowSpan="2" Panel.ZIndex="10" Width="390" MaxHeight="310" HorizontalAlignment="Right" VerticalAlignment="Stretch"
+               Margin="0,0,0,58" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Visibility="Collapsed">
+        <Grid Margin="12">
+         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+         <DockPanel Margin="0,0,0,8">
+          <Button DockPanel.Dock="Right" Content="收起" Click="TransferPanel_Click" Padding="8,3" MinHeight="28"/>
+          <Button DockPanel.Dock="Right" Content="清除完成" Click="ClearTransfers_Click" Padding="8,3" MinHeight="28" Margin="0,0,6,0"/>
+          <TextBlock Text="传输任务" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+         </DockPanel>
+         <ListBox Grid.Row="1" x:Name="TransferList" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListBox.ItemTemplate>
+           <DataTemplate>
+            <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="0,7">
+             <Grid>
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+              <TextBlock Grid.Column="1" Text="{Binding Status}" Style="{StaticResource MutedText}" Margin="8,0,6,0"/>
+              <Button Grid.Column="2" Content="{Binding ActionText}" Tag="{Binding}" Click="TransferAction_Click" Padding="7,2" MinHeight="26"/>
+              <ProgressBar Grid.Row="1" Grid.ColumnSpan="3" Height="5" Margin="0,6,0,3" Minimum="0" Maximum="100" Value="{Binding Progress}"/>
+              <TextBlock Grid.Row="2" Grid.ColumnSpan="3" Text="{Binding Detail}" Style="{StaticResource MutedText}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+              <TextBlock Grid.Row="3" Grid.ColumnSpan="3" Text="{Binding TransferStats}" Style="{StaticResource MutedText}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+             </Grid>
+            </Border>
+           </DataTemplate>
+          </ListBox.ItemTemplate>
+         </ListBox>
         </Grid>
        </Border>
-      </DataTemplate>
-     </ListBox.ItemTemplate>
-    </ListBox>
+       <Button x:Name="TransferButton" Grid.RowSpan="3" Panel.ZIndex="20" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+               Margin="0,0,16,14" Padding="12,7" Style="{StaticResource PrimaryButton}" Click="TransferPanel_Click"
+               Visibility="Collapsed" ToolTip="打开传输任务面板" AutomationProperties.Name="传输任务">
+        <StackPanel Orientation="Horizontal">
+         <TextBlock Text="&#xE896;" Style="{StaticResource Icon}" Margin="0,0,6,0"/>
+         <TextBlock x:Name="TransferCountText" Text="传输"/>
+        </StackPanel>
+       </Button>
+      </Grid>
+     </TabItem>
+    </TabControl>
    </Grid>
+
+   <!-- VIEW 4: SETTINGS (LocalSend SettingsTab UX) -->
+   <ScrollViewer x:Name="SettingsView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+    <StackPanel MaxWidth="620">
+     <Border Style="{StaticResource CardSurface}" Margin="0,0,0,12">
+      <StackPanel>
+       <TextBlock Text="设备与接收设置" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,12"/>
+       <TextBlock Text="设备别名" Style="{StaticResource MutedText}" Margin="0,0,0,5"/>
+       <Grid Margin="0,0,0,12">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBox x:Name="AliasBox" MaxLength="64" Margin="0,0,8,0"/>
+        <Button Grid.Column="1" Content="应用别名" Click="ApplyAlias_Click"/>
+       </Grid>
+
+       <TextBlock Text="默认保存目录" Style="{StaticResource MutedText}" Margin="0,0,0,5"/>
+       <Grid Margin="0,0,0,12">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBox x:Name="DefaultSaveDirBox" Margin="0,0,8,0"/>
+        <Button Grid.Column="1" Content="选择目录" Click="ChooseDefaultSaveDir_Click" Margin="0,0,6,0"/>
+        <Button Grid.Column="2" Content="打开" Click="OpenSaveDirectory_Click"/>
+       </Grid>
+
+       <CheckBox x:Name="SettingsQuickSaveCheck" Content="快速保存（无需确认，自动保存收到的文件和文本）" Click="SettingsQuickSave_Click"/>
+      </StackPanel>
+     </Border>
+
+     <Border Style="{StaticResource CardSurface}">
+      <StackPanel>
+       <TextBlock Text="安全验证" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+       <TextBlock Text="可选接收 PIN 码（仅本次运行有效；留空则仅使用确认弹窗）" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+       <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="220"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <PasswordBox x:Name="ReceivePinBox" MaxLength="32" Margin="0,0,8,0"/>
+        <Button Grid.Column="1" Content="应用 PIN" Click="ApplyPin_Click"/>
+       </Grid>
+       <TextBlock Text="注意：支持大文件 4 MiB 分块校验、3 路并行和断点续传；仅用于可信 IPv4 局域网，不加密文件正文与连接信息。" Style="{StaticResource MutedText}" FontSize="12" TextWrapping="Wrap" Margin="0,12,0,0"/>
+      </StackPanel>
+     </Border>
+    </StackPanel>
+   </ScrollViewer>
+
+   <ProgressBar x:Name="Progress" Grid.Row="1" Height="4" VerticalAlignment="Bottom" Visibility="Collapsed"/>
+   <TextBlock Grid.Row="2" x:Name="ErrorText" Foreground="#FFB4A5" TextWrapping="Wrap" Margin="0,10,0,0"/>
+  </Grid>
+
+  <!-- Global Drag & Drop Indicator -->
+  <Border x:Name="DragOverlay" Grid.ColumnSpan="2" Background="#88121A20" BorderBrush="{StaticResource AccentBrush}" BorderThickness="2" CornerRadius="8" Margin="8" Visibility="Collapsed" IsHitTestVisible="False">
+   <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+    <TextBlock Text="&#xE898;" Style="{StaticResource Icon}" FontSize="40" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,10"/>
+    <TextBlock Text="松开鼠标以加入待发送清单" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+   </StackPanel>
   </Border>
- <Button x:Name="TransferButton" Grid.RowSpan="3" Panel.ZIndex="20" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-         Margin="0,0,16,14" Padding="12,7" Style="{StaticResource PrimaryButton}" Click="TransferPanel_Click"
-         Visibility="Collapsed" ToolTip="打开传输任务面板" AutomationProperties.Name="传输任务">
-  <StackPanel Orientation="Horizontal">
-   <TextBlock Text="&#xE896;" Style="{StaticResource Icon}" Margin="0,0,6,0"/>
-   <TextBlock x:Name="TransferCountText" Text="传输"/>
-  </StackPanel>
- </Button>
-   </Grid>
-  </TabItem>
- </TabControl>
- <ProgressBar x:Name="Progress" Grid.Row="1" Height="4" VerticalAlignment="Bottom" Visibility="Collapsed"/>
- <TextBlock Grid.Row="2" x:Name="ErrorText" Foreground="#FFB4A5" TextWrapping="Wrap" Margin="0,10,0,0"/>
  </Grid>
 </Window>

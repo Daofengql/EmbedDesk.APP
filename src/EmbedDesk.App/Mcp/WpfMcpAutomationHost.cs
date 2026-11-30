@@ -466,9 +466,14 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
             existing.RestoreFromBackground();
             return;
         }
-        var window = new LanFileShareWindow(_model.LanFileService);
-        if (Application.Current?.MainWindow is { } main && !ReferenceEquals(main, window)) window.Owner = main;
-        window.Show();
+        var lanPreferences = _model.AppSettings.GetNetworkToolPreferences().LanFiles;
+        var window = new LanFileShareWindow(_model.LanFileService, lanPreferences, _model.AppSettings.SaveLanFilePreferences);
+        if (Application.Current?.MainWindow is MainWindow main) main.ShowAuxiliaryWindow(window);
+        else
+        {
+            if (Application.Current?.MainWindow is { } fallbackOwner && !ReferenceEquals(fallbackOwner, window)) window.Owner = fallbackOwner;
+            window.Show();
+        }
         window.SyncServiceState();
     }
 
@@ -809,8 +814,12 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         }
         var preferences = _model.AppSettings.GetNetworkToolPreferences().Downloads;
         var window = new DownloadManagerWindow(preferences, _model.AppSettings.SaveDownloadToolPreferences, _model.DownloadManager);
-        if (Application.Current?.MainWindow is { } main && !ReferenceEquals(main, window)) window.Owner = main;
-        window.Show();
+        if (Application.Current?.MainWindow is MainWindow main) main.ShowAuxiliaryWindow(window);
+        else
+        {
+            if (Application.Current?.MainWindow is { } fallbackOwner && !ReferenceEquals(fallbackOwner, window)) window.Owner = fallbackOwner;
+            window.Show();
+        }
     }
 
     private McpDownloadTask FindDownload(Guid id)

@@ -24,7 +24,12 @@ public partial class PidDebugWindow : Window, IDebugToolWindow
     public new object? FindName(string name) => _view.FindName(name) ?? base.FindName(name);
     internal Task ExportCsvAsync(string path, bool includeFiltered, CancellationToken cancellationToken = default) =>
         _view.ExportCsvAsync(path, includeFiltered, cancellationToken);
-    public Task ShutdownAsync() => _view.ShutdownAsync();
+    public async Task ShutdownAsync()
+    {
+        _closing = true;
+        await _view.ShutdownAsync();
+        _closed = true;
+    }
 
     private async void OnClosing(object? sender, CancelEventArgs e)
     {

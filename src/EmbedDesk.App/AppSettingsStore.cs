@@ -343,6 +343,9 @@ internal sealed class AppSettingsStore : IDisposable
     public void SaveUpnpDiscoveryPreferences(UpnpDiscoveryPreferences preferences) => UpdateNetworkToolPreferences(
         current => current with { UpnpDiscovery = NormalizeUpnpDiscoveryPreferences(preferences) });
 
+    public void SaveLanFilePreferences(LanFilePreferences preferences) => UpdateNetworkToolPreferences(
+        current => current with { LanFiles = NormalizeLanFilePreferences(preferences) });
+
     public void SaveNow() { lock (_writeSync) SaveCore(); }
     public void SaveNowOrThrow() { lock (_writeSync) SaveCore(throwOnFailure: true); }
     private void SaveCore(bool throwOnFailure = false)
@@ -553,7 +556,8 @@ internal sealed class AppSettingsStore : IDisposable
         Downloads = NormalizeDownloadToolPreferences(preferences.Downloads ?? new DownloadToolPreferences()),
         NetworkDiscovery = NormalizeNetworkDiscoveryPreferences(preferences.NetworkDiscovery ?? new NetworkDiscoveryPreferences()),
         NatDetection = NormalizeNatDetectionPreferences(preferences.NatDetection ?? new NatDetectionPreferences()),
-        UpnpDiscovery = NormalizeUpnpDiscoveryPreferences(preferences.UpnpDiscovery ?? new UpnpDiscoveryPreferences())
+        UpnpDiscovery = NormalizeUpnpDiscoveryPreferences(preferences.UpnpDiscovery ?? new UpnpDiscoveryPreferences()),
+        LanFiles = NormalizeLanFilePreferences(preferences.LanFiles ?? new LanFilePreferences())
     };
 
     private static CidrCalculatorPreferences NormalizeCidrCalculatorPreferences(CidrCalculatorPreferences preferences) => preferences with
@@ -640,6 +644,13 @@ internal sealed class AppSettingsStore : IDisposable
     private static UpnpDiscoveryPreferences NormalizeUpnpDiscoveryPreferences(UpnpDiscoveryPreferences preferences) => preferences with
     {
         SearchTypeIndex = Math.Clamp(preferences.SearchTypeIndex, 0, 2)
+    };
+
+    private static LanFilePreferences NormalizeLanFilePreferences(LanFilePreferences preferences) => preferences with
+    {
+        DeviceAlias = NormalizeText(preferences.DeviceAlias, string.Empty, 64),
+        SaveDirectory = NormalizeText(preferences.SaveDirectory, string.Empty, 32700),
+        ShareRoot = NormalizeText(preferences.ShareRoot, string.Empty, 32700)
     };
 
     private static string NormalizeText(string? value, string fallback, int maximumLength)

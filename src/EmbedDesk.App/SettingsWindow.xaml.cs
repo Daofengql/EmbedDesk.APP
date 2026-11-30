@@ -253,12 +253,25 @@ public partial class SettingsWindow : Window
                 ClearProxy.IsChecked == true ? string.Empty : ProxyPassword.Password.Length > 0 ? ProxyPassword.Password : null);
             var mcpSettings = ReadMcpSettings();
             _model.AppSettings.Update(document => document.Mcp = mcpSettings);
+            _model.AppSettings.SaveNow();
             await _mcp.ApplySettingsAsync(mcpSettings);
             UpdateMcpStatus();
-            DialogResult = true;
+            CloseSaved();
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException or System.Security.Cryptography.CryptographicException or System.Net.Sockets.SocketException)
         { ErrorText.Text = ex.Message; }
+    }
+
+    private void Cancel_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void CloseSaved()
+    {
+        if (System.Windows.Interop.ComponentDispatcher.IsThreadModal)
+        {
+            try { DialogResult = true; return; }
+            catch (InvalidOperationException) { }
+        }
+        Close();
     }
     private void RefreshMcpHarnesses()
     {

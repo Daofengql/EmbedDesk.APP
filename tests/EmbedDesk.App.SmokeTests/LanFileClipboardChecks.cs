@@ -21,7 +21,21 @@ internal static class LanFileClipboardChecks
         var window = new LanFileShareWindow { Owner = host };
         try
         {
-            window.Show(); var copy = (Button)window.FindName("CopyConnectionButton");
+            window.Show();
+            await Task.Delay(60);
+            DeviceConnectionsChecks.Require(((Grid)window.FindName("ReceiveView")).IsVisible && !((Grid)window.FindName("BrowseView")).IsVisible,
+                "LAN window defaults to the LocalSend-style receive view while keeping shared browse as a sub-feature");
+            await CaptureAsync(window, "files-receive-default", 920, 660);
+            await CaptureAsync(window, "files-receive-minimum", 740, 540);
+            Click(window, "NavSendButton");
+            window.AddDroppedPaths([Path.Combine(shared, "sub")]);
+            await CaptureAsync(window, "files-send-default", 920, 660);
+            await CaptureAsync(window, "files-send-minimum", 740, 540);
+            Click(window, "ClearSelectionButton");
+            Click(window, "NavSettingsButton");
+            await CaptureAsync(window, "files-settings-minimum", 740, 540);
+            Click(window, "NavBrowseButton");
+            var copy = (Button)window.FindName("CopyConnectionButton");
             DeviceConnectionsChecks.Require(!copy.IsEnabled && ((TextBox)window.FindName("ServerCode")).IsReadOnly, "server credentials are selectable and sharing requires an active server");
             ((TextBox)window.FindName("Root")).Text = shared;
             Click(window, "StartServerButton"); await Operation(window);
@@ -47,15 +61,16 @@ internal static class LanFileClipboardChecks
             ((TextBox)window.FindName("Root")).Text = "共享目录";
             ((TextBox)window.FindName("ServerStatus")).Text = "http://127.0.0.1:9100\nhttp://127.0.0.2:9100";
             ((TextBox)window.FindName("ServerCode")).Text = "012345ABCDEF";
-            await CaptureAsync(window, "files-clipboard-server-default", 820, 620);
-            await CaptureAsync(window, "files-clipboard-server-minimum", 700, 500);
+            await CaptureAsync(window, "files-clipboard-server-default", 920, 660);
+            await CaptureAsync(window, "files-clipboard-server-minimum", 740, 540);
             ((TabControl)window.FindName("Modes")).SelectedIndex = 1;
             Clipboard.SetText(LanFileConnectionInfo.Encode(["http://127.0.0.1:9100", "http://127.0.0.2:9100"], "012345ABCDEF"));
             Click(window, "ImportConnectionButton");
-            await CaptureAsync(window, "files-clipboard-client-default", 820, 620);
-            await CaptureAsync(window, "files-clipboard-client-minimum", 700, 500);
+            await CaptureAsync(window, "files-clipboard-client-default", 920, 660);
+            await CaptureAsync(window, "files-clipboard-client-minimum", 740, 540);
             DeviceConnectionsChecks.Require(((Button)window.FindName("ImportConnectionButton")).ActualWidth >= ((Button)window.FindName("ImportConnectionButton")).DesiredSize.Width && ((DataGrid)window.FindName("Entries")).ActualHeight > 60,
                 "clipboard import controls and file listing fit the minimum window");
+            await CheckIncomingConfirmUiAsync(window, shared);
             await CloseChoiceAsync(window, "StopButton");
             DeviceConnectionsChecks.Require(!window.IsVisible && !window.HasActiveWork && !window.IsBackgroundService, "stop and close waits for file service cleanup");
             Console.WriteLine("PASS LAN clipboard copy/import UI and default/minimum screenshots");
@@ -122,6 +137,55 @@ internal static class LanFileClipboardChecks
         DeviceConnectionsChecks.Require(window.IsVisible && !window.IsBackgroundService && window.Owner.OwnedWindows.OfType<LanFileShareWindow>().Single() == window, "opening the tool restores the same retained service instance");
         Console.WriteLine("PASS root navigation, parallel queue, pause/resume, target snapshots and background restore");
     }
+    private static async Task CheckIncomingConfirmUiAsync(LanFileShareWindow window, string shared)
+    {
+        var service = (LanFileService)typeof(LanFileShareWindow).GetField("_service", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
+        await using var sender = new LanFileService();
+        var endpoint = $"http://127.0.0.1:{service.Port}";
+        var prepare = sender.PreparePeerSendAsync(endpoint, new LanPeerPrepareRequest(
+            "SENDER01", "测试发送端", "Windows", 39210, "files", null,
+            [new LanPeerFileOffer("f1", "folder/demo.txt", "demo.txt", 128)], null, null));
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (((FrameworkElement)window.FindName("IncomingOfferPanel")).Visibility != Visibility.Visible)
+        {
+            if (DateTime.UtcNow > deadline) throw new TimeoutException("Incoming confirm prompt did not appear");
+            await Task.Delay(30);
+        }
+        await CaptureAsync(window, "files-incoming-confirm", 740, 540);
+        Click(window, "IncomingDeclineButton");
+        var resp = await prepare;
+        DeviceConnectionsChecks.Require(!resp.Accepted, "declining incoming prompt rejects transfer cleanly");
+
+        // Share invite flow: remote offers shared root, receiver accepts & browses directly without typing access code.
+        await sender.StartServerAsync(shared, "远端共享端");
+        var inviteTask = sender.PreparePeerSendAsync(endpoint, new LanPeerPrepareRequest(
+            "SENDER01", "测试发送端", "Windows", sender.Port, "share-invite", null, null, null,
+            new LanPeerShareInvite("远端共享端", [$"http://127.0.0.1:{sender.Port}"], sender.AccessCode)));
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (((FrameworkElement)window.FindName("IncomingOfferPanel")).Visibility != Visibility.Visible)
+        {
+            if (DateTime.UtcNow > deadline) throw new TimeoutException("Incoming share-invite prompt did not appear");
+            await Task.Delay(30);
+        }
+        Click(window, "IncomingAcceptButton");
+        var inviteResp = await inviteTask;
+        await Operation(window);
+        var entriesGrid = (DataGrid)window.FindName("Entries");
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (entriesGrid.Items.Count == 0)
+        {
+            if (DateTime.UtcNow > deadline) break;
+            await Task.Delay(30);
+        }
+        DeviceConnectionsChecks.Require(inviteResp.Accepted
+            && ((Grid)window.FindName("BrowseView")).IsVisible
+            && ((TabControl)window.FindName("Modes")).SelectedIndex == 1
+            && entriesGrid.Items.Count > 0,
+            "accepting a share-directory invite switches to Shared Browse and lists entries without copying access codes");
+        Click(window, "NavBrowseButton");
+        ((TabControl)window.FindName("Modes")).SelectedIndex = 0;
+    }
+
     private static Task Browse(LanFileShareWindow window, string folder) => (Task)typeof(LanFileShareWindow).GetMethod("BrowseAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [folder])!;
     private static T Value<T>(object target, string name) => (T)target.GetType().GetProperty(name)!.GetValue(target)!;
     private static Task Work(object task) => (Task)task.GetType().GetField("Work", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(task)!;

@@ -14,7 +14,14 @@ public sealed record LanFileServerInfo(string Name, string Address, int Port)
 {
     public string Endpoint => $"http://{Address}:{Port}";
     public string FileTransport { get; init; } = "tcp-http";
-    public string DisplayName => $"{Name} · {Address}:{Port} · TCP";
+    public string DeviceId { get; init; } = string.Empty;
+    public string Platform { get; init; } = "Windows";
+    public bool SupportsPeer { get; init; }
+    public bool HasShareRoot { get; init; }
+    public bool RequiresPin { get; init; }
+    public string DisplayName => HasShareRoot
+        ? $"{Name} · {Address}:{Port} · 可快传/共享目录"
+        : $"{Name} · {Address}:{Port} · TCP";
 }
 
 /// <summary>LAN HTTP file share, bounded streaming and a root that excludes reparse points.</summary>
@@ -29,9 +36,13 @@ public sealed partial class LanFileService : IAsyncDisposable
     private UdpClient? _discovery;
     private CancellationTokenSource? _life;
     private Task _accept = Task.CompletedTask, _announce = Task.CompletedTask;
-    private string _root = string.Empty, _name = "EmbedDesk 文件服务";
+    private string _root = string.Empty, _name = Environment.MachineName;
+    private bool _peerEnabled;
     private int _sequence;
     public bool IsRunning => _listener is not null;
+    public bool HasShareRoot => !string.IsNullOrEmpty(_root);
+    public bool IsPeerListening => _listener is not null && _peerEnabled;
+    public string DeviceId { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(6));
     public string Root => _root;
     public string Name => _name;
     public int Port { get; private set; }
@@ -45,25 +56,56 @@ public sealed partial class LanFileService : IAsyncDisposable
         root = Path.GetFullPath(root); if (!Directory.Exists(root)) throw new DirectoryNotFoundException("共享根目录不存在。");
         RejectLinks(root);
         if (port != 0 && port is < 1024 or > 65535) throw new ArgumentException("端口须为 1024–65535，或 0 自动分配。");
+        var normalizedName = name.Trim();
+        if (normalizedName.Length is < 1 or > 64) throw new ArgumentException("服务名称长度须为 1–64。");
         await _lifecycle.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            await StopCoreAsync().ConfigureAwait(false);
-            _root = root; _name = name.Trim(); if (_name.Length is < 1 or > 64) throw new ArgumentException("服务名称长度须为 1–64。");
-            AccessCode = Convert.ToHexString(RandomNumberGenerator.GetBytes(6));
-            _life = new CancellationTokenSource(); _listener = new TcpListener(IPAddress.Any, port);
-            try
+            if (_listener is not null && _peerEnabled && (port == 0 || port == Port))
             {
-                _listener.Start();
-                Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
-                _discovery = new UdpClient(AddressFamily.InterNetwork);
-                _discovery.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-                _discovery.Client.Bind(new IPEndPoint(IPAddress.Any, DiscoveryPort));
-                _accept = AcceptAsync(_life.Token); _announce = DiscoverServerAsync(_life.Token);
+                _root = root;
+                _name = normalizedName;
+                AccessCode = Convert.ToHexString(RandomNumberGenerator.GetBytes(6));
+                return;
             }
-            catch { await StopCoreAsync().ConfigureAwait(false); throw; }
+            var keepPeer = _peerEnabled;
+            await StopCoreAsync().ConfigureAwait(false);
+            _root = root; _name = normalizedName; _peerEnabled = keepPeer;
+            AccessCode = Convert.ToHexString(RandomNumberGenerator.GetBytes(6));
+            await StartListenerCoreAsync(port).ConfigureAwait(false);
         }
         finally { _lifecycle.Release(); }
+    }
+
+    private async Task StartListenerCoreAsync(int port)
+    {
+        _life = new CancellationTokenSource();
+        _listener = new TcpListener(IPAddress.Any, port);
+        try
+        {
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            TryStartDiscovery();
+            _accept = AcceptAsync(_life.Token);
+        }
+        catch { await StopCoreAsync().ConfigureAwait(false); throw; }
+    }
+
+    private void TryStartDiscovery()
+    {
+        try
+        {
+            _discovery = new UdpClient(AddressFamily.InterNetwork);
+            _discovery.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+            _discovery.Client.Bind(new IPEndPoint(IPAddress.Any, DiscoveryPort));
+            _announce = DiscoverServerAsync(_life!.Token);
+        }
+        catch (SocketException)
+        {
+            _discovery?.Dispose();
+            _discovery = null;
+            _announce = Task.CompletedTask;
+        }
     }
     private async Task AcceptAsync(CancellationToken token)
     {
@@ -89,6 +131,12 @@ public sealed partial class LanFileService : IAsyncDisposable
         {
             if (client.Client.RemoteEndPoint is not IPEndPoint remote || !IsLan(remote.Address)) { await RespondAsync(stream, 403, [], token).ConfigureAwait(false); return; }
             var request = await ReadRequestAsync(stream, token).ConfigureAwait(false);
+            if (request.Url.AbsolutePath.StartsWith("/api/peer/", StringComparison.Ordinal))
+            {
+                await HandlePeerRouteAsync(stream, request, remote, token).ConfigureAwait(false);
+                return;
+            }
+            if (!HasShareRoot || AccessCode.Length == 0) { await RespondAsync(stream, 404, [], token).ConfigureAwait(false); return; }
             var supplied = request.Headers.GetValueOrDefault("X-EmbedDesk-Code", "");
             if (supplied.Length != AccessCode.Length || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(supplied), Encoding.UTF8.GetBytes(AccessCode))) { await RespondAsync(stream, 401, [], token).ConfigureAwait(false); return; }
             var query = request.Url.Query.TrimStart('?').Split('&').Select(p => p.Split('=', 2)).FirstOrDefault(p => p[0] == "path");
@@ -216,13 +264,13 @@ public sealed partial class LanFileService : IAsyncDisposable
         var length = headers.TryGetValue("Content-Length", out var text) && long.TryParse(text, out var size) ? size : start[0] == "GET" ? 0 : -1;
         return new(start[0], new Uri("http://localhost" + start[1]), headers, length, bytes[(headerEnd + 4)..]);
     }
-    private static Task HeadersAsync(Stream stream, int code, long length, CancellationToken token, string extra = "")
+    private static Task HeadersAsync(Stream stream, int code, long length, CancellationToken token, string extra = "", string contentType = "application/octet-stream")
     {
         var label = code switch { 200 => "OK", 204 => "No Content", 206 => "Partial Content", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 409 => "Conflict", 412 => "Precondition Failed", 416 => "Range Not Satisfiable", _ => "Bad Request" };
-        return stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {code} {label}\r\nContent-Length: {length}\r\nConnection: close\r\nContent-Type: application/octet-stream\r\n{extra}\r\n"), token).AsTask();
+        return stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {code} {label}\r\nContent-Length: {length}\r\nConnection: close\r\nContent-Type: {contentType}\r\n{extra}\r\n"), token).AsTask();
     }
-    private static async Task RespondAsync(Stream stream, int code, byte[] body, CancellationToken token)
-    { await HeadersAsync(stream, code, body.Length, token).ConfigureAwait(false); if (body.Length > 0) await stream.WriteAsync(body, token).ConfigureAwait(false); }
+    private static async Task RespondAsync(Stream stream, int code, byte[] body, CancellationToken token, string contentType = "application/octet-stream")
+    { await HeadersAsync(stream, code, body.Length, token, contentType: contentType).ConfigureAwait(false); if (body.Length > 0) await stream.WriteAsync(body, token).ConfigureAwait(false); }
     private string Resolve(string relative)
     {
         if (relative.Length > 2048 || relative.Contains('\\') || relative.Contains(':') || relative.StartsWith('/') || relative.Split('/').Any(s => s is ".." || IsTransferFile(s))) throw new UnauthorizedAccessException("路径超出共享目录或包含非法名称。");
@@ -246,7 +294,18 @@ public sealed partial class LanFileService : IAsyncDisposable
             {
                 var packet = await _discovery!.ReceiveAsync(token).ConfigureAwait(false);
                 if (!IsLan(packet.RemoteEndPoint.Address) || !packet.Buffer.AsSpan().SequenceEqual(Probe)) continue;
-                var payload = JsonSerializer.SerializeToUtf8Bytes(new { name = _name, port = Port, protocol = 1, fileTransport = "tcp-http" });
+                var payload = JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    name = _name,
+                    port = Port,
+                    protocol = 1,
+                    fileTransport = "tcp-http",
+                    deviceId = DeviceId,
+                    platform = "Windows",
+                    supportsPeer = _peerEnabled,
+                    hasShareRoot = HasShareRoot,
+                    requiresPin = !string.IsNullOrEmpty(PeerPin)
+                });
                 await _discovery.SendAsync(payload, packet.RemoteEndPoint, token).ConfigureAwait(false);
             }
         }
@@ -275,7 +334,20 @@ public sealed partial class LanFileService : IAsyncDisposable
                     {
                         var transport = root.TryGetProperty("fileTransport", out var advertised) ? advertised.GetString() : "tcp-http";
                         if (transport != "tcp-http") continue;
-                        var item = new LanFileServerInfo(name, packet.RemoteEndPoint.Address.ToString(), port) { FileTransport = transport };
+                        var deviceId = root.TryGetProperty("deviceId", out var idProp) ? idProp.GetString() ?? string.Empty : string.Empty;
+                        var platform = root.TryGetProperty("platform", out var platProp) ? platProp.GetString() ?? "Windows" : "Windows";
+                        var supportsPeer = root.TryGetProperty("supportsPeer", out var peerProp) && peerProp.ValueKind == JsonValueKind.True;
+                        var hasShareRoot = root.TryGetProperty("hasShareRoot", out var shareProp) ? shareProp.ValueKind == JsonValueKind.True : !supportsPeer;
+                        var requiresPin = root.TryGetProperty("requiresPin", out var pinProp) && pinProp.ValueKind == JsonValueKind.True;
+                        var item = new LanFileServerInfo(name, packet.RemoteEndPoint.Address.ToString(), port)
+                        {
+                            FileTransport = transport,
+                            DeviceId = deviceId,
+                            Platform = platform,
+                            SupportsPeer = supportsPeer,
+                            HasShareRoot = hasShareRoot,
+                            RequiresPin = requiresPin
+                        };
                         if (result.Count < 128 || result.ContainsKey(item.Endpoint)) result[item.Endpoint] = item;
                     }
                 }
@@ -384,6 +456,8 @@ public sealed partial class LanFileService : IAsyncDisposable
         _life?.Cancel(); _listener?.Stop(); _discovery?.Dispose();
         await Task.WhenAll(_accept, _announce).ConfigureAwait(false); await Task.WhenAll(_requests.Values).ConfigureAwait(false); _requests.Clear();
         _listener = null; _discovery = null; _life?.Dispose(); _life = null;
+        _root = string.Empty; AccessCode = string.Empty; _peerEnabled = false;
+        ClearPeerSessions();
     }
     public async ValueTask DisposeAsync() { await StopServerAsync().ConfigureAwait(false); _http.Dispose(); }
 }

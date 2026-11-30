@@ -14,18 +14,12 @@ public partial class NetworkToolsWorkspace : UserControl
         OpenTool(tool);
     }
 
-    internal void OpenTool(string tool)
+    internal void OpenTool(string tool, MainWindow? host = null)
     {
-        if (tool == "LanFiles")
-        {
-            var existing = Window.GetWindow(this)?.OwnedWindows.OfType<LanFileShareWindow>().FirstOrDefault();
-            if (existing is not null) { existing.RestoreFromBackground(); return; }
-        }
-        if (tool == "Downloads")
-        {
-            var existing = Window.GetWindow(this)?.OwnedWindows.OfType<DownloadManagerWindow>().FirstOrDefault();
-            if (existing is not null) { existing.RestoreFromBackground(); return; }
-        }
+        var owner = host ?? Window.GetWindow(this);
+        var mainWindow = owner as MainWindow;
+        if (tool == "LanFiles" && TryRestoreExisting<LanFileShareWindow>(owner, mainWindow, w => w.RestoreFromBackground())) return;
+        if (tool == "Downloads" && TryRestoreExisting<DownloadManagerWindow>(owner, mainWindow, w => w.RestoreFromBackground())) return;
         var workspace = DataContext as MainWindowViewModel;
         var toolPreferences = workspace?.AppSettings.GetNetworkToolPreferences();
         var settings = workspace?.AppSettings;
@@ -48,11 +42,27 @@ public partial class NetworkToolsWorkspace : UserControl
             "LocalInfo" => new LocalInfoWindow(),
             "Hosts" => new HostsManagerWindow(settings is null ? AppDataPaths.SettingsDirectory : System.IO.Path.GetDirectoryName(settings.FilePath)!),
             "Stcp" when workspace is not null => new DeviceServicesWindow(workspace.Connections),
-            "LanFiles" => new LanFileShareWindow(workspace?.LanFileService),
+            "LanFiles" => new LanFileShareWindow(workspace?.LanFileService, toolPreferences?.LanFiles, settings is null ? null : new Action<LanFilePreferences>(settings.SaveLanFilePreferences)),
             "Downloads" => new DownloadManagerWindow(toolPreferences?.Downloads, settings is null ? null : new Action<DownloadToolPreferences>(settings.SaveDownloadToolPreferences), workspace?.DownloadManager),
             _ => throw new InvalidOperationException($"Unknown network tool: {tool}")
         };
-        window.Owner = Window.GetWindow(this);
-        window.Show();
+        if (mainWindow is not null) mainWindow.ShowAuxiliaryWindow(window);
+        else { window.Owner = owner; window.Show(); }
+    }
+
+    private static bool TryRestoreExisting<T>(Window? owner, MainWindow? mainWindow, Action<T> restore) where T : Window
+    {
+        var existing = mainWindow?.FindAuxiliaryWindow<T>()
+            ?? owner?.OwnedWindows.OfType<T>().FirstOrDefault()
+            ?? Application.Current?.Windows.OfType<T>().FirstOrDefault();
+        if (existing is null) return false;
+        if (mainWindow is not null)
+        {
+            if (!mainWindow.IsVisible && ReferenceEquals(existing.Owner, mainWindow))
+                existing.Owner = null;
+            mainWindow.RegisterAuxiliaryWindow(existing);
+        }
+        restore(existing);
+        return true;
     }
 }

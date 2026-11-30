@@ -198,7 +198,12 @@ internal static class ConnectionCenterUiChecks
         DeviceConnectionsChecks.Require(editEditor.ShowDialog() == true && editEditor.Result?.Kind == SharedServiceKind.Tcp
             && editEditor.Result.Id == addEditor.Result!.Id, "editing switches UDP to TCP while preserving service identity");
         var choice = new CloseChoiceWindow(); choice.Show(); await CaptureAsync(choice, "close-choice", 460, 240); choice.Close();
-        var files = new LanFileShareWindow(); files.Show(); await CaptureAsync(files, "files-server-minimum", 700, 500); ((TabControl)files.FindName("Modes")).SelectedIndex = 1; await CaptureAsync(files, "files-client-minimum", 700, 500); await files.ShutdownAsync(); files.Close();
+        var files = new LanFileShareWindow(); files.Show();
+        await CaptureAsync(files, "files-receive-minimum", 740, 540);
+        ((Button)files.FindName("NavSendButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await CaptureAsync(files, "files-send-minimum", 740, 540);
+        ((Button)files.FindName("NavBrowseButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await CaptureAsync(files, "files-server-minimum", 740, 540); ((TabControl)files.FindName("Modes")).SelectedIndex = 1; await CaptureAsync(files, "files-client-minimum", 740, 540); await files.ShutdownAsync(); files.Close();
         main.Close();
         Console.WriteLine("PASS connection center/settings/tray/LAN windows screenshots");
     }

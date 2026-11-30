@@ -13,6 +13,8 @@ public partial class MainWindow : Window
     private bool _closing;
     private bool _cleanupComplete;
     private LogWindow? _logWindow;
+    private SettingsWindow? _settingsWindow;
+    private readonly HashSet<Window> _auxiliaryWindows = [];
     private bool _terminalFullscreen;
     private WindowState _windowStateBeforeFullscreen;
     private WindowStyle _windowStyleBeforeFullscreen;
@@ -116,7 +118,14 @@ public partial class MainWindow : Window
         MainWorkspaceTabs.SelectedIndex = 1;
     }
     private void OpenSettings_Click(object sender, RoutedEventArgs e) => ShowSettings();
-    private void ShowSettings() { if (DataContext is MainWindowViewModel model) new SettingsWindow(model, _mcp) { Owner = this }.ShowDialog(); }
+    private void ShowSettings()
+    {
+        if (_settingsWindow is not null) { RestoreAuxiliaryWindow(_settingsWindow); return; }
+        if (DataContext is not MainWindowViewModel model) return;
+        _settingsWindow = new SettingsWindow(model, _mcp);
+        _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+        ShowAuxiliaryWindow(_settingsWindow, forceIndependent: true);
+    }
     private void OnApprovalRequested(object? sender, EmbedDesk.Infrastructure.Connections.DeviceApproval approval) => Dispatcher.BeginInvoke(new Action(() =>
     {
         if (!IsVisible && _tray is not null) { _balloonOpensConnectionCenter = true; _tray.BalloonTipTitle = "设备请求授权"; _tray.BalloonTipText = $"设备 {approval.DeviceId} 请求连接，点击处理。"; _tray.ShowBalloonTip(5000); }
@@ -130,13 +139,90 @@ public partial class MainWindow : Window
     private void OpenLogs_Click(object sender, RoutedEventArgs e) => ShowLogs();
     private void ShowLogs()
     {
-        if (_logWindow is null)
+        if (_logWindow is not null) { RestoreAuxiliaryWindow(_logWindow); return; }
+        _logWindow = new LogWindow { DataContext = DataContext };
+        _logWindow.Closed += (_, _) => _logWindow = null;
+        ShowAuxiliaryWindow(_logWindow);
+    }
+
+    internal void RegisterAuxiliaryWindow(Window window)
+    {
+        if (_auxiliaryWindows.Add(window))
+            window.Closed += AuxiliaryWindow_Closed;
+    }
+
+    private void AuxiliaryWindow_Closed(object? sender, EventArgs e)
+    {
+        if (sender is not Window window) return;
+        window.Closed -= AuxiliaryWindow_Closed;
+        _auxiliaryWindows.Remove(window);
+    }
+
+    internal T? FindAuxiliaryWindow<T>() where T : Window =>
+        OwnedWindows.OfType<T>().FirstOrDefault() ?? _auxiliaryWindows.OfType<T>().FirstOrDefault();
+
+    internal void ShowAuxiliaryWindow(Window window, bool forceIndependent = false)
+    {
+        RegisterAuxiliaryWindow(window);
+        if (!forceIndependent && IsVisible)
         {
-            _logWindow = new LogWindow { Owner = this, DataContext = DataContext };
-            _logWindow.Closed += (_, _) => _logWindow = null;
-            _logWindow.Show();
+            window.Owner = this;
         }
-        else { _logWindow.Show(); _logWindow.Activate(); }
+        else
+        {
+            window.Owner = null;
+            if (IsVisible) CenterWindowOverMain(window);
+            else window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        }
+        window.Show();
+        window.Activate();
+    }
+
+    internal void RestoreAuxiliaryWindow(Window window)
+    {
+        RegisterAuxiliaryWindow(window);
+        if (!IsVisible && ReferenceEquals(window.Owner, this))
+            window.Owner = null;
+        window.Show();
+        if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+        window.Activate();
+    }
+
+    private void CenterWindowOverMain(Window window)
+    {
+        var workArea = SystemParameters.WorkArea;
+        var ownerBounds = WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
+        if (ownerBounds.Width <= 0 || ownerBounds.Height <= 0)
+        {
+            window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            return;
+        }
+        var targetWidth = window.Width > 0 ? window.Width : window.MinWidth;
+        var targetHeight = window.Height > 0 ? window.Height : window.MinHeight;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = Math.Clamp(ownerBounds.Left + (ownerBounds.Width - targetWidth) / 2, workArea.Left, Math.Max(workArea.Left, workArea.Right - targetWidth));
+        window.Top = Math.Clamp(ownerBounds.Top + (ownerBounds.Height - targetHeight) / 2, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - targetHeight));
+    }
+
+    private void DetachAuxiliaryWindowsFromOwner()
+    {
+        foreach (var window in OwnedWindows.Cast<Window>().Where(w => w is not FilePaneWindow).ToArray())
+        {
+            RegisterAuxiliaryWindow(window);
+            window.Owner = null;
+        }
+    }
+
+    private IEnumerable<Window> AllToolWindows() =>
+        OwnedWindows.Cast<Window>().Concat(_auxiliaryWindows).Distinct();
+
+    private void CloseAuxiliaryWindows()
+    {
+        foreach (var window in _auxiliaryWindows.ToArray())
+        {
+            try { window.Close(); }
+            catch (InvalidOperationException) { }
+        }
     }
 
     private void OpenConfiguration_Click(object sender, RoutedEventArgs e)
@@ -242,12 +328,12 @@ public partial class MainWindow : Window
                         || activeRemote.DesktopSessions.Any(s => s.IsConnected || s.IsConnecting)
                         || activeRemote.S3Sessions.Any(s => s.IsBusy)
                         || activeRemote.LocalShells.Any(s => s.IsRunning))
-                    || OwnedWindows.OfType<LanFileShareWindow>().Any(w => w.HasActiveWork)
-                    || OwnedWindows.OfType<IDebugToolWindow>().Any(w => w.HasActiveWork))
+                    || AllToolWindows().OfType<LanFileShareWindow>().Any(w => w.HasActiveWork)
+                    || AllToolWindows().OfType<IDebugToolWindow>().Any(w => w.HasActiveWork))
                 && new ConfirmationWindow("退出程序", "退出将结束当前连接、串口、映射和后台任务，确定退出吗？", "退出程序") { Owner = this }.ShowDialog() != true) return;
             if (DataContext is MainWindowViewModel { RemoteDebug: { } remote } && remote.Documents.Any(document => document.IsDirty)
                 && new ConfirmationWindow("退出程序", "有远程文件尚未保存，确定放弃修改并退出吗？", "放弃并退出") { Owner = this }.ShowDialog() != true) return;
-            if (OwnedWindows.OfType<IDebugToolWindow>().Any(w => w.HasUnsavedChanges)
+            if (AllToolWindows().OfType<IDebugToolWindow>().Any(w => w.HasUnsavedChanges)
                 && new ConfirmationWindow("退出程序", "二进制编辑器有未保存修改，确定放弃并退出吗？", "放弃并退出") { Owner = this }.ShowDialog() != true) return;
             if (DataContext is MainWindowViewModel viewModel) viewModel.AppSettings.SaveNow();
             _closing = true;
@@ -255,10 +341,10 @@ public partial class MainWindow : Window
             IsEnabled = false;
             try
             {
-                foreach (var files in OwnedWindows.OfType<LanFileShareWindow>().ToArray())
+                foreach (var files in AllToolWindows().OfType<LanFileShareWindow>().ToArray())
                     await RunShutdownStepAsync(files.ShutdownAsync);
                 await RunShutdownStepAsync(DebugAssistant.ShutdownAsync);
-                foreach (var tool in OwnedWindows.OfType<IDebugToolWindow>().ToArray())
+                foreach (var tool in AllToolWindows().OfType<IDebugToolWindow>().ToArray())
                     await RunShutdownStepAsync(tool.ShutdownAsync);
                 if (Application.Current is App app)
                     await RunShutdownStepAsync(app.StopAsync);
@@ -266,6 +352,7 @@ public partial class MainWindow : Window
             finally
             {
                 _cleanupComplete = true;
+                CloseAuxiliaryWindows();
                 _ = Dispatcher.BeginInvoke(new Action(Close));
             }
             return;

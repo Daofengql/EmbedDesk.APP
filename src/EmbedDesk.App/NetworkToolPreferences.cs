@@ -14,6 +14,7 @@ public sealed record NetworkToolPreferences
     public NetworkDiscoveryPreferences NetworkDiscovery { get; init; } = new();
     public NatDetectionPreferences NatDetection { get; init; } = new();
     public UpnpDiscoveryPreferences UpnpDiscovery { get; init; } = new();
+    public LanFilePreferences LanFiles { get; init; } = new();
 }
 
 public sealed record CidrCalculatorPreferences
@@ -88,4 +89,12 @@ public sealed record NatDetectionPreferences
 public sealed record UpnpDiscoveryPreferences
 {
     public int SearchTypeIndex { get; init; }
+}
+
+public sealed record LanFilePreferences
+{
+    public string DeviceAlias { get; init; } = string.Empty;
+    public string SaveDirectory { get; init; } = string.Empty;
+    public bool QuickSave { get; init; }
+    public string ShareRoot { get; init; } = string.Empty;
 }

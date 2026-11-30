@@ -87,30 +87,52 @@ internal static class TrayMenuChecks
             await CheckToolReuseAsync<DownloadManagerWindow>(TrayMenuAction.Downloads);
             await CheckToolReuseAsync<LanFileShareWindow>(TrayMenuAction.LanFiles);
             await CheckToolReuseAsync<LogWindow>(TrayMenuAction.Logs);
+            await CheckToolReuseAsync<SettingsWindow>(TrayMenuAction.Settings);
+
+            // When MainWindow is visible, opening standalone/tool windows and then hiding MainWindow to tray keeps them open independently.
+            menu.ActionItem(TrayMenuAction.ShowWindow).PerformClick();
+            await UntilAsync(() => main.IsVisible);
+            ((Button)main.FindName("SettingsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await UntilAsync(() => Application.Current.Windows.OfType<SettingsWindow>().Count() == 1);
+            var openSettings = Application.Current.Windows.OfType<SettingsWindow>().Single();
+            Require(main.IsEnabled && openSettings.IsVisible && openSettings.Owner is null,
+                "Settings opens non-modally so MainWindow remains usable and can minimize to tray");
+            menu.ActionItem(TrayMenuAction.Logs).PerformClick();
+            await UntilAsync(() => Application.Current.Windows.OfType<LogWindow>().Count() == 1);
+            var openLogs = Application.Current.Windows.OfType<LogWindow>().Single();
+            main.HideToTray();
+            Require(!main.IsVisible && openSettings.IsVisible && openLogs.IsVisible && openLogs.Owner is null,
+                "Hiding MainWindow to tray preserves open Settings and tool windows independently");
+
             main.HideToTray();
             menu.ActionItem(TrayMenuAction.ShowWindow).PerformClick();
             await UntilAsync(() => main.IsVisible);
             Require(serial.IsOpen && model.SelectedSerialSession == serial, "Show window preserves live sessions and the selected serial tab");
 
-            // Exercise the same exit action against this isolated smoke window.
+            // Exercise the same exit action against this isolated smoke window (including closing open auxiliary windows).
             await serial.CloseAsync();
             main.HideToTray();
             menu.ActionItem(TrayMenuAction.Exit).PerformClick();
             await UntilAsync(() => menu.IsDisposed);
-            Require(!main.IsVisible && main.TrayMenu is null, "Exiting disposes the tray menu and notification icon");
+            Require(!main.IsVisible && main.TrayMenu is null
+                && !Application.Current.Windows.OfType<SettingsWindow>().Any()
+                && !Application.Current.Windows.OfType<LogWindow>().Any(),
+                "Exiting disposes the tray menu, notification icon, and auxiliary windows");
 
             async Task CheckToolReuseAsync<T>(TrayMenuAction action) where T : Window
             {
                 main.HideToTray();
                 menu.ActionItem(action).PerformClick();
-                await UntilAsync(() => main.OwnedWindows.OfType<T>().Count() == 1);
-                var window = main.OwnedWindows.OfType<T>().Single();
+                await UntilAsync(() => Application.Current.Windows.OfType<T>().Count() == 1);
+                var window = Application.Current.Windows.OfType<T>().Single();
+                Require(!main.IsVisible && window.IsVisible && window.Owner is null,
+                    $"{action} opens independently from tray without restoring MainWindow");
                 window.Hide();
                 main.HideToTray();
                 menu.ActionItem(action).PerformClick();
                 await UntilAsync(() => window.IsVisible);
-                Require(main.OwnedWindows.OfType<T>().Count() == 1 && serial.IsOpen,
-                    $"{action} restores its existing window and keeps the active session");
+                Require(!main.IsVisible && Application.Current.Windows.OfType<T>().Count() == 1 && serial.IsOpen,
+                    $"{action} restores its existing window without showing MainWindow and keeps the active session");
                 window.Close();
             }
         }

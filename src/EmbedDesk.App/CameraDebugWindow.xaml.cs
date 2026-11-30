@@ -22,7 +22,12 @@ public partial class CameraDebugWindow : Window, IDebugToolWindow
     }
 
     public new object? FindName(string name) => _view.FindName(name) ?? base.FindName(name);
-    public Task ShutdownAsync() => _view.ShutdownAsync();
+    public async Task ShutdownAsync()
+    {
+        _closing = true;
+        await _view.ShutdownAsync();
+        _closed = true;
+    }
 
     private async void OnClosing(object? sender, CancelEventArgs e)
     {
