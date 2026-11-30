@@ -127,6 +127,11 @@ public sealed class McpServerHost : IAsyncDisposable
                 await WriteJsonErrorAsync(response, HttpStatusCode.RequestEntityTooLarge, (int)McpErrorCode.InvalidRequest, ex.Message, default, cancellationToken).ConfigureAwait(false);
                 return;
             }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                await WriteJsonErrorAsync(response, HttpStatusCode.RequestTimeout, (int)McpErrorCode.InvalidRequest, "Timed out reading MCP request body.", default, cancellationToken).ConfigureAwait(false);
+                return;
+            }
 
             JsonRpcMessage? message;
             try { message = JsonSerializer.Deserialize(body, GetMessageTypeInfo()); }
@@ -229,11 +234,13 @@ public sealed class McpServerHost : IAsyncDisposable
     private static async Task<byte[]> ReadBodyAsync(Stream input, long contentLength, CancellationToken cancellationToken)
     {
         if (contentLength > MaximumRequestBytes) throw new InvalidDataException("MCP request body exceeds 1 MiB.");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
         using var output = new MemoryStream(contentLength is > 0 and <= MaximumRequestBytes ? (int)contentLength : 4096);
         var buffer = new byte[16 * 1024];
         while (true)
         {
-            var read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            var read = await input.ReadAsync(buffer, timeout.Token).ConfigureAwait(false);
             if (read == 0) break;
             if (output.Length + read > MaximumRequestBytes) throw new InvalidDataException("MCP request body exceeds 1 MiB.");
             output.Write(buffer, 0, read);

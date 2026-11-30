@@ -21,7 +21,7 @@ internal static class Program
         }
     }
 
-    internal static void ReportFailure(Exception exception)
+    internal static string LogFailure(Exception exception)
     {
         var detail = exception.Message;
         try
@@ -35,6 +35,14 @@ internal static class Program
         catch (Exception logError) when (logError is IOException or UnauthorizedAccessException)
         {
         }
+        return detail;
+    }
+
+    internal static void ReportFailure(Exception exception)
+    {
+        var detail = LogFailure(exception);
+        if (App.IsShuttingDown || Application.Current?.Dispatcher is { HasShutdownStarted: true } or { HasShutdownFinished: true })
+            return;
         MessageBox.Show(detail, "EmbedDesk 启动失败", MessageBoxButton.OK, MessageBoxImage.Error);
     }
 }

@@ -13,6 +13,7 @@ namespace EmbedDesk.App.ViewModels;
 
 public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IAsyncDisposable
 {
+    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
     private readonly IRemoteDebugService _service;
     private readonly IAppLogSink? _log;
     private readonly AppSettingsStore? _appSettings;
@@ -807,7 +808,7 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
             var temporaryPath = _profilePath + ".tmp";
             try
             {
-                File.WriteAllText(temporaryPath, JsonSerializer.Serialize(records, new JsonSerializerOptions { WriteIndented = true }));
+                File.WriteAllText(temporaryPath, JsonSerializer.Serialize(records, IndentedJsonOptions));
                 if (File.Exists(_profilePath)) File.Replace(temporaryPath, _profilePath, null);
                 else File.Move(temporaryPath, _profilePath);
             }
@@ -914,16 +915,28 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
         SaveWorkspaceState();
         _workspaceState?.Flush();
         _savingStopped = true;
-        foreach (var desktop in DesktopSessions.ToArray()) CloseDesktop(desktop);
-        foreach (var browser in S3Sessions.ToArray()) await CloseS3BrowserAsync(browser);
-        foreach (var session in Sessions.ToArray()) await session.DisposeAsync();
+        foreach (var desktop in DesktopSessions.ToArray())
+        {
+            desktop.PropertyChanged -= DesktopChanged;
+            DesktopSessions.Remove(desktop);
+            if (SelectedDesktop == desktop) SelectedDesktop = DesktopSessions.LastOrDefault();
+            await IgnoreShutdownErrorAsync(desktop.CloseWithViewAsync);
+        }
+        foreach (var browser in S3Sessions.ToArray()) await IgnoreShutdownErrorAsync(() => CloseS3BrowserAsync(browser));
+        foreach (var session in Sessions.ToArray()) await IgnoreShutdownErrorAsync(() => session.DisposeAsync().AsTask());
         foreach (var profile in Profiles) { profile.S3AccessKeyId = string.Empty; profile.S3SecretAccessKey = string.Empty; }
         Documents.Clear();
         SelectedDocument = null;
         Sessions.Clear();
-        foreach (var shell in LocalShells.ToArray()) await shell.DisposeAsync();
+        foreach (var shell in LocalShells.ToArray()) await IgnoreShutdownErrorAsync(() => shell.DisposeAsync().AsTask());
         LocalShells.Clear();
         StopWorkspaceState();
+    }
+
+    private async Task IgnoreShutdownErrorAsync(Func<Task> action)
+    {
+        try { await action(); }
+        catch (Exception ex) { _log?.Add("远程", $"退出清理异常：{ex.GetBaseException().Message}", TransportEventKind.Error); }
     }
 
     private sealed class PersistedProfile
@@ -951,6 +964,6 @@ public sealed partial class RemoteDebugWorkspaceViewModel : ObservableObject, IA
     }
     private void SaveSshKeys()
     {
-        try { Directory.CreateDirectory(Path.GetDirectoryName(KeyPath)!); File.WriteAllText(KeyPath, JsonSerializer.Serialize(SshKeys.ToArray(), new JsonSerializerOptions { WriteIndented = true })); } catch { }
+        try { Directory.CreateDirectory(Path.GetDirectoryName(KeyPath)!); File.WriteAllText(KeyPath, JsonSerializer.Serialize(SshKeys.ToArray(), IndentedJsonOptions)); } catch { }
     }
 }

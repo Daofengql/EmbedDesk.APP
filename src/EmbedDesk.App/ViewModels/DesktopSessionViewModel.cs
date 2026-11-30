@@ -12,6 +12,7 @@ public sealed class DesktopSessionViewModel : ObservableObject, IDisposable, IRe
     private bool _isFullscreen;
     private string _customTitle = string.Empty;
     private IDesktopAutomationSession? _automationSession;
+    private Func<Task>? _shutdownAsync;
     public DesktopSessionViewModel(RemoteConnectionProfile profile, bool autoConnect = true)
     {
         Profile = profile;
@@ -73,6 +74,14 @@ public sealed class DesktopSessionViewModel : ObservableObject, IDisposable, IRe
         if (!IsConnected) IsFullscreen = false;
         ReconnectCommand.NotifyCanExecuteChanged();
         DisconnectCommand.NotifyCanExecuteChanged();
+    }
+    internal void RegisterShutdownHandler(Func<Task> handler) => _shutdownAsync = handler;
+    internal async Task CloseWithViewAsync()
+    {
+        var shutdown = _shutdownAsync;
+        _shutdownAsync = null;
+        Dispose();
+        if (shutdown is not null) await shutdown();
     }
     public void Dispose()
     {

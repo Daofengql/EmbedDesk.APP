@@ -38,15 +38,16 @@ MCP 只接受回环 Host 和回环来源，不通过连接中心中继或局域�
 
 「AI / MCP」设置页会检测本机常见的 Harness，并可在确认后执行“安装 / 更新”或“移除”。当前内置适配器包括：
 
-| 客户端 | 用户级配置 |
-| --- | --- |
-| Codex CLI | `~/.codex/config.toml` |
-| Claude Code | `~/.claude.json` |
-| DSH（DeepSeek Harness） | 每个 profile 的 `cordis.patch.yml` 与 `$DSH_HOME/.credentials.yaml` |
-| OpenCode | `~/.config/opencode/opencode.json(c)` |
-| OMP（oh-my-pi） | `~/.omp/agent/mcp.json`，命名 profile 使用对应 profile 目录 |
+| 客户端 | 用户级配置 | 引导 Skill（可选） |
+| --- | --- | --- |
+| Codex CLI | `~/.codex/config.toml` | `~/.codex/skills/embeddesk/SKILL.md` |
+| Claude Code | `~/.claude.json` | `~/.claude/skills/embeddesk/SKILL.md` |
+| DSH（DeepSeek Harness） | 每个 profile 的 `cordis.patch.yml` 与 `$DSH_HOME/.credentials.yaml` | — |
+| OpenCode | `~/.config/opencode/opencode.json(c)` | `~/.config/opencode/skills/embeddesk/SKILL.md` |
+| OMP（oh-my-pi） | `~/.omp/agent/mcp.json`，命名 profile 使用对应 profile 目录 | — |
+| Antigravity（agy） | `~/.gemini/config/mcp_config.json`（未迁移的旧版使用 `~/.gemini/antigravity/mcp_config.json`） | `~/.gemini/config/skills/embeddesk/SKILL.md`（未迁移旧版使用 `~/.gemini/antigravity/skills/embeddesk/SKILL.md`） |
 
-安装器只更新 EmbedDesk 自己的服务器条目，保留其他服务器、未知字段和客户端设置；写盘前在原文件旁创建 `.embeddesk.bak`。DSH 使用单独的凭据引用，凭据文件限制为当前 Windows 用户访问。OpenCode 的 JSONC 配置在更新时会被规范化为 JSON，原注释可能丢失，但原始文件已保留在备份中。
+安装器只更新 EmbedDesk 自己的服务器条目，保留其他服务器、未知字段和客户端设置；写盘前在原文件旁创建 `.embeddesk.bak`。对于支持标准 `SKILL.md` 的客户端，安装时可勾选「同时注册配套引导 Skill」写入 `embeddesk/SKILL.md`，提示 Agent 在对应任务下优先使用已暴露的 EmbedDesk MCP 工具而非临时拼接 PowerShell 命令；点击「移除」或取消勾选后更新会同步清理该引导文件及空的 `embeddesk` Skill 目录。DSH 使用单独的凭据引用，凭据文件限制为当前 Windows 用户访问。OpenCode 的 JSONC 配置在更新时会被规范化为 JSON，原注释可能丢失，但原始文件已保留在备份中。
 
 安装 / 更新不会自动启动 MCP 服务。请先通过托盘快捷菜单或设置页启用服务，再重启对应 AI 工具使 MCP 配置生效。重置 MCP 令牌或修改端口后，应重新执行一次“安装 / 更新”。
 

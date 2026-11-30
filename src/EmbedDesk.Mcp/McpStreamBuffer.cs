@@ -34,8 +34,15 @@ public sealed class McpStreamBuffer
 
     public (long SequenceStart, long NextSequence) Append(DateTimeOffset timestamp, bool received, ReadOnlyMemory<byte> data, string? remoteEndpoint = null)
     {
-        if (data.IsEmpty) return (LastSequence, LastSequence + 1);
-        long start = 0, next = 0;
+        if (data.IsEmpty)
+        {
+            lock (_gate)
+            {
+                var last = _nextSequence - 1;
+                return (last, last);
+            }
+        }
+        long start = 0, lastSequence = 0;
         TaskCompletionSource? signal = null;
         lock (_gate)
         {
@@ -44,20 +51,25 @@ public sealed class McpStreamBuffer
                 var count = Math.Min(MaximumChunkBytes, data.Length - offset);
                 var sequence = _nextSequence++;
                 if (start == 0) start = sequence;
-                next = sequence + 1;
+                lastSequence = sequence;
                 _chunks.Add(new BufferedChunk(sequence, timestamp, received, remoteEndpoint, data.Slice(offset, count).ToArray()));
                 _bytes += count;
             }
-            while (_bytes > _capacityBytes && _chunks.Count > 1)
+            if (_bytes > _capacityBytes && _chunks.Count > 1)
             {
-                _bytes -= _chunks[0].Data.Length;
-                _chunks.RemoveAt(0);
+                var evictCount = 0;
+                while (_bytes > _capacityBytes && _chunks.Count - evictCount > 1)
+                {
+                    _bytes -= _chunks[evictCount].Data.Length;
+                    evictCount++;
+                }
+                if (evictCount > 0) _chunks.RemoveRange(0, evictCount);
             }
             signal = _dataSignal;
             _dataSignal = NewSignal();
         }
         signal.TrySetResult();
-        return (start, next);
+        return (start, lastSequence);
     }
 
     public async Task<McpReadPage> ReadAsync(
@@ -68,6 +80,7 @@ public sealed class McpStreamBuffer
         string state,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         afterSequence = Math.Max(0, afterSequence);
         maxBytes = Math.Clamp(maxBytes, 1024, 1024 * 1024);
         waitMs = Math.Clamp(waitMs, 0, 5000);
@@ -76,50 +89,70 @@ public sealed class McpStreamBuffer
         while (true)
         {
             Task signal;
+            long remaining;
             lock (_gate)
             {
-                if (HasDataAfterLocked(afterSequence) || waitMs == 0)
-                    return BuildPageLocked(sessionId, afterSequence, maxBytes, state);
+                if (HasDataAfterLocked(afterSequence) || waitMs == 0) break;
+                remaining = deadline - Environment.TickCount64;
+                if (remaining <= 0) break;
                 signal = _dataSignal.Task;
             }
 
-            var remaining = deadline - Environment.TickCount64;
-            if (remaining <= 0) return BuildPageLocked(sessionId, afterSequence, maxBytes, state);
-            var delay = Task.Delay(TimeSpan.FromMilliseconds(remaining), cancellationToken);
-            await Task.WhenAny(signal, delay).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                await signal.WaitAsync(TimeSpan.FromMilliseconds(remaining), cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                break;
+            }
         }
+        return BuildPage(sessionId, afterSequence, maxBytes, state);
     }
 
     private bool HasDataAfterLocked(long sequence) => _chunks.Count > 0 && _chunks[^1].Sequence > sequence;
 
-    private McpReadPage BuildPageLocked(string sessionId, long afterSequence, int maxBytes, string state)
+    private McpReadPage BuildPage(string sessionId, long afterSequence, int maxBytes, string state)
     {
-        var start = _chunks.Count == 0 ? _nextSequence : _chunks[0].Sequence;
-        var last = _nextSequence - 1;
-        var selected = new List<McpReadChunk>();
-        var selectedBytes = 0;
-        var next = Math.Max(afterSequence, 0);
-
-        foreach (var chunk in _chunks)
+        long start, last, next;
+        bool hasMore, truncated;
+        List<BufferedChunk> selected;
+        lock (_gate)
         {
-            if (chunk.Sequence <= afterSequence) continue;
-            if (selected.Count > 0 && selectedBytes + chunk.Data.Length > maxBytes) break;
-            selected.Add(new McpReadChunk(
+            start = _chunks.Count == 0 ? _nextSequence : _chunks[0].Sequence;
+            last = _nextSequence - 1;
+            selected = [];
+            var selectedBytes = 0;
+            next = Math.Max(afterSequence, 0);
+
+            foreach (var chunk in _chunks)
+            {
+                if (chunk.Sequence <= afterSequence) continue;
+                if (selected.Count > 0 && selectedBytes + chunk.Data.Length > maxBytes) break;
+                selected.Add(chunk);
+                selectedBytes += chunk.Data.Length;
+                next = chunk.Sequence;
+            }
+
+            hasMore = selected.Count > 0 && selected[^1].Sequence < last;
+            truncated = afterSequence > 0 && afterSequence < start - 1;
+        }
+
+        var encoded = new McpReadChunk[selected.Count];
+        for (var i = 0; i < selected.Count; i++)
+        {
+            var chunk = selected[i];
+            encoded[i] = new McpReadChunk(
                 chunk.Sequence,
                 chunk.Timestamp,
                 chunk.Received ? "rx" : "tx",
                 chunk.RemoteEndpoint,
                 Convert.ToBase64String(chunk.Data),
                 Encoding.UTF8.GetString(chunk.Data),
-                chunk.Data.Length));
-            selectedBytes += chunk.Data.Length;
-            next = chunk.Sequence + 1;
+                chunk.Data.Length);
         }
 
-        var hasMore = selected.Count > 0 && selected[^1].Sequence < last;
-        var truncated = afterSequence > 0 && afterSequence < start - 1;
-        return new McpReadPage(sessionId, start, next, last, hasMore, truncated, state, selected);
+        return new McpReadPage(sessionId, start, next, last, hasMore, truncated, state, encoded);
     }
 
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);

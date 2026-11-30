@@ -10,6 +10,23 @@ namespace EmbedDesk.App;
 public partial class App : Application
 {
     private ServiceProvider? _services;
+    internal static bool IsShuttingDown { get; private set; }
+    internal static void BeginShutdown() => IsShuttingDown = true;
+
+    public App()
+    {
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+    }
+
+    private static void OnDispatcherUnhandledException(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
+    {
+        if (!IsShuttingDown && !e.Dispatcher.HasShutdownStarted && !e.Dispatcher.HasShutdownFinished) return;
+        if (e.Exception is OperationCanceledException or ObjectDisposedException or System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            Program.LogFailure(e.Exception);
+            e.Handled = true;
+        }
+    }
 
     public static ServiceProvider CreateServices(LocalShellStartupOptions? startup = null)
     {
@@ -55,6 +72,7 @@ public partial class App : Application
 
     public async Task StopAsync()
     {
+        BeginShutdown();
         var services = _services;
         _services = null;
         if (services is not null) await services.DisposeAsync();

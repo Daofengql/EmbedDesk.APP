@@ -189,13 +189,69 @@ public sealed class McpServerTests
         var first = buffer.Append(DateTimeOffset.Now, true, Encoding.UTF8.GetBytes("hello"));
         var page = await buffer.ReadAsync("s1", 0, 4096, 0, "connected");
         Assert.Single(page.Chunks);
-        Assert.True(page.NextSequence > first.SequenceStart);
+        Assert.Equal(first.SequenceStart, page.NextSequence);
         Assert.Equal("hello", page.Chunks[0].Text);
+
+        var second = buffer.Append(DateTimeOffset.Now, true, Encoding.UTF8.GetBytes("world"));
+        var nextPage = await buffer.ReadAsync("s1", page.NextSequence, 4096, 0, "connected");
+        Assert.Single(nextPage.Chunks);
+        Assert.Equal(second.SequenceStart, nextPage.Chunks[0].Sequence);
+        Assert.Equal("world", nextPage.Chunks[0].Text);
 
         for (var i = 0; i < 4; i++) buffer.Append(DateTimeOffset.Now, true, new byte[16 * 1024]);
         var overflow = await buffer.ReadAsync("s1", 1, 4096, 0, "connected");
         Assert.True(overflow.Truncated);
         Assert.True(overflow.BufferStartSequence > 1);
+    }
+
+    [Fact]
+    public async Task Stream_buffer_write_cursor_and_pagination_preserve_every_chunk()
+    {
+        var buffer = new McpStreamBuffer(capacityBytes: 64 * 1024);
+        var write = buffer.Append(DateTimeOffset.Now, false, Encoding.UTF8.GetBytes("cmd\r"));
+        Assert.Equal(write.SequenceStart, write.NextSequence);
+
+        // Immediately appended RX chunks after a write must not be skipped by after_sequence = write.NextSequence.
+        buffer.Append(DateTimeOffset.Now, true, Encoding.UTF8.GetBytes("rx-1"));
+        buffer.Append(DateTimeOffset.Now, true, Encoding.UTF8.GetBytes("rx-2"));
+        var rxOnly = await buffer.ReadAsync("s1", write.NextSequence, 4096, 0, "connected");
+        Assert.Equal(2, rxOnly.Chunks.Count);
+        Assert.Equal(["rx-1", "rx-2"], rxOnly.Chunks.Select(chunk => chunk.Text).ToArray());
+
+        // Paginated reads with a small maxBytes budget must return every chunk across page boundaries.
+        var pageBuffer = new McpStreamBuffer(capacityBytes: 64 * 1024);
+        for (var i = 0; i < 5; i++)
+            pageBuffer.Append(DateTimeOffset.Now, true, new byte[1024]);
+
+        var cursor = 0L;
+        var seen = new List<long>();
+        while (true)
+        {
+            var page = await pageBuffer.ReadAsync("s2", cursor, 2048, 0, "connected");
+            seen.AddRange(page.Chunks.Select(chunk => chunk.Sequence));
+            cursor = page.NextSequence;
+            if (!page.HasMore) break;
+        }
+        Assert.Equal([1L, 2L, 3L, 4L, 5L], seen);
+
+        var empty = pageBuffer.Append(DateTimeOffset.Now, false, ReadOnlyMemory<byte>.Empty);
+        Assert.Equal((5L, 5L), empty);
+    }
+
+    [Fact]
+    public async Task Stream_buffer_wait_wakes_on_append_and_honors_cancellation()
+    {
+        var buffer = new McpStreamBuffer();
+        var reader = buffer.ReadAsync("s3", 0, 4096, 5000, "connected");
+        await Task.Delay(30);
+        buffer.Append(DateTimeOffset.Now, true, Encoding.UTF8.GetBytes("wake"));
+        var page = await reader.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Single(page.Chunks);
+        Assert.Equal("wake", page.Chunks[0].Text);
+
+        using var cts = new CancellationTokenSource(40);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            buffer.ReadAsync("s3", page.NextSequence, 4096, 5000, "connected", cts.Token));
     }
     private static async Task<HttpResponseMessage> PostAsync(HttpClient client, string endpoint, string? token, string body)
     {

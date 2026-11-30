@@ -23,6 +23,7 @@ internal static class RemoteLifecycleChecks
         await CloseDuringDirectoryReadAsync();
         await CloseDuringSaveAsync();
         await CloseFailureAsync();
+        await WorkspaceDisposeToleratesSessionFailureAsync();
         await ProtocolCloseDuringHandshakeAsync();
         await TelnetDisconnectAsync();
         await TerminalDisposalAsync();
@@ -120,6 +121,27 @@ internal static class RemoteLifecycleChecks
             service.Session.DisposeError = new IOException("loopback teardown failed");
             await manager.CloseTabAsync(vm);
             Require(manager.Status.Contains("失败"), "A close failure is reported without escaping the tab click event");
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    private static async Task WorkspaceDisposeToleratesSessionFailureAsync()
+    {
+        var first = new TestSession { DisposeError = new IOException("loopback teardown failed") };
+        var second = new TestSession();
+        var sessions = new Queue<TestSession>([first, second]);
+        var service = new DelegateService(() => sessions.Dequeue());
+        var directory = Path.Combine(Path.GetTempPath(), "EmbedDesk-DisposeResilience-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using (var state = new WorkspaceStateStore(directory)) state.SaveRemote([], -1);
+            var manager = new RemoteDebugWorkspaceViewModel(service, directory);
+            await manager.OpenProfileInNewTabAsync(new() { Name = "Loopback 1", Host = "127.0.0.1" }, saveProfiles: false);
+            await manager.OpenProfileInNewTabAsync(new() { Name = "Loopback 2", Host = "127.0.0.1" }, saveProfiles: false);
+            await manager.DisposeAsync();
+            Require(first.DisposeCount == 1 && second.DisposeCount == 1 && manager.Sessions.Count == 0,
+                "Workspace shutdown isolates session disposal errors and still cleans up remaining sessions");
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
@@ -226,6 +248,11 @@ internal static class RemoteLifecycleChecks
     {
         if (!condition) throw new InvalidOperationException(message);
         Console.WriteLine("PASS " + message);
+    }
+
+    private sealed class DelegateService(Func<IRemoteDebugSession> factory) : IRemoteDebugService
+    {
+        public IRemoteDebugSession CreateSession(RemoteConnectionProfile profile) => factory();
     }
 
     private sealed class TestService : IRemoteDebugService

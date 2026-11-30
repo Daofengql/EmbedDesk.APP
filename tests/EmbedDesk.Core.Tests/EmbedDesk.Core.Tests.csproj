@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\EmbedDesk.Core\EmbedDesk.Core.csproj" />
+    <ProjectReference Include="..\..\src\EmbedDesk.Infrastructure\EmbedDesk.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\EmbedDesk.Protocols\EmbedDesk.Protocols.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />

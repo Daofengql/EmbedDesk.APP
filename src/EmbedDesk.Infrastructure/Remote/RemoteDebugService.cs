@@ -1,4 +1,4 @@
-using System.Net.Sockets;
+﻿using System.Net.Sockets;
 using System.Text;
 using EmbedDesk.Core.Abstractions;
 using EmbedDesk.Core.Models;
@@ -200,7 +200,7 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
                 }
                 else if (output.Contains("Windows", StringComparison.OrdinalIgnoreCase)) return "windows";
             }
-            catch (Exception ex) when (ex is SshException or IOException or SocketException)
+            catch (Exception ex) when (ex is SshException or IOException or SocketException or ObjectDisposedException)
             {
                 // System identification is optional; it must not prevent a usable shell.
             }
@@ -245,7 +245,7 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
         lock (_gate) return CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _sessionCts?.Token ?? CancellationToken.None);
     }
 
-    private static bool IsTransportFailure(Exception exception) => exception is SshException or IOException or SocketException or InvalidOperationException;
+    private static bool IsTransportFailure(Exception exception) => exception is SshException or IOException or SocketException or InvalidOperationException or TimeoutException;
 
     private async Task DisconnectCoreAsync()
     {
@@ -255,7 +255,7 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
         void Release(Action action)
         {
             try { action(); }
-            catch (Exception ex) when (IsTransportFailure(ex)) { Log($"断开时连接已不可用：{ex.Message}"); }
+            catch (Exception ex) when (ex is OperationCanceledException || IsTransportFailure(ex)) { Log($"断开时连接已不可用：{ex.Message}"); }
             catch (Exception ex) { errors.Add(ex); }
         }
         try
@@ -284,14 +284,19 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
                     await _sftpGate.WaitAsync();
                     try
                     {
-                        await Task.Run(() =>
+                        await _commandGate.WaitAsync();
+                        try
                         {
-                            if (_shell is { } shell) Release(shell.Dispose);
-                            if (_networkStream is { } network) Release(network.Dispose);
-                            if (_tcp is { } tcp) Release(tcp.Dispose);
-                            if (_sftp is { } sftp) Release(sftp.Dispose);
-                            if (_ssh is { } ssh) Release(ssh.Dispose);
-                        });
+                            await Task.Run(() =>
+                            {
+                                if (_shell is { } shell) Release(shell.Dispose);
+                                if (_networkStream is { } network) Release(network.Dispose);
+                                if (_tcp is { } tcp) Release(tcp.Dispose);
+                                if (_sftp is { } sftp) Release(sftp.Dispose);
+                                if (_ssh is { } ssh) Release(ssh.Dispose);
+                            });
+                        }
+                        finally { _commandGate.Release(); }
                     }
                     finally { _sftpGate.Release(); }
                 }
@@ -386,7 +391,10 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
     private static string LimitUtf8(string text, int maxBytes)
     {
         var bytes = Encoding.UTF8.GetBytes(text);
-        return bytes.Length <= maxBytes ? text : Encoding.UTF8.GetString(bytes, 0, maxBytes);
+        if (bytes.Length <= maxBytes) return text;
+        var count = maxBytes;
+        while (count > 0 && (bytes[count] & 0xC0) == 0x80) count--;
+        return Encoding.UTF8.GetString(bytes, 0, count);
     }
     public async Task ResizeAsync(int columns, int rows, CancellationToken cancellationToken = default)
     {
@@ -482,7 +490,7 @@ internal sealed class RemoteDebugSession : IRemoteDebugSession
                 PerformanceChanged?.Invoke(this, snapshot);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { break; }
-            catch (Exception ex) when (ex is SshException or InvalidOperationException or IOException or SocketException)
+            catch (Exception ex) when (cancellationToken.IsCancellationRequested || ex is SshException or InvalidOperationException or IOException or SocketException or TimeoutException or OperationCanceledException)
             {
                 if (cancellationToken.IsCancellationRequested) break;
                 if (_lastPerformanceError != ex.Message) Log($"性能采集失败：{ex.Message}");

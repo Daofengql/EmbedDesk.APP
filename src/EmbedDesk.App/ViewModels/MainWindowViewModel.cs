@@ -319,19 +319,25 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
         _serialPortAutoRefresh.Dispose();
         Connections.PropertyChanged -= ConnectionLogChanged;
         Connections.Node.Changed -= OnDeviceConnectionsChanged;
-        await Connections.DisposeAsync();
-        foreach (var session in SerialSessions.ToArray()) await session.DisposeAsync();
+        await IgnoreDisposeErrorAsync(() => Connections.DisposeAsync().AsTask());
+        foreach (var session in SerialSessions.ToArray()) await IgnoreDisposeErrorAsync(() => session.DisposeAsync().AsTask());
         _remoteSerialClient.PortsChanged -= OnRemotePortsChanged;
         _remoteSerialClient.ConnectionChanged -= OnRemoteConnectionChanged;
-        await _remoteSerialClient.DisconnectAsync();
-        foreach (var session in Sessions.ToArray()) await session.DisposeAsync();
-        if (_bridgeId is not null) await _serialBridgeService.StopAsync(_bridgeId);
-        if (RemoteDebug is not null) await RemoteDebug.DisposeAsync();
+        await IgnoreDisposeErrorAsync(() => _remoteSerialClient.DisconnectAsync());
+        foreach (var session in Sessions.ToArray()) await IgnoreDisposeErrorAsync(() => session.DisposeAsync().AsTask());
+        if (_bridgeId is not null) await IgnoreDisposeErrorAsync(() => _serialBridgeService.StopAsync(_bridgeId));
+        if (RemoteDebug is not null) await IgnoreDisposeErrorAsync(() => RemoteDebug.DisposeAsync().AsTask());
         if (_ownsSerialPortService && _serialPortService is IDisposable serialPorts) serialPorts.Dispose();
-        await DownloadManager.DisposeAsync();
-        await LanFileService.DisposeAsync();
+        await IgnoreDisposeErrorAsync(() => DownloadManager.DisposeAsync().AsTask());
+        await IgnoreDisposeErrorAsync(() => LanFileService.DisposeAsync().AsTask());
         _appSettings.Dispose();
         WorkspaceState.Dispose();
+    }
+
+    private static async Task IgnoreDisposeErrorAsync(Func<Task> action)
+    {
+        try { await action(); }
+        catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex); }
     }
 
     private async Task AddNetworkSessionAsync(CancellationToken cancellationToken = default)

@@ -1,12 +1,22 @@
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using EmbedDesk.App.ViewModels;
 using EmbedDesk.Harness;
 
 namespace EmbedDesk.App.SmokeTests;
 
 internal static class McpHarnessChecks
 {
+    internal static async Task RunAsync(MainWindowViewModel viewModel)
+    {
+        Run();
+        await CheckSettingsUiAsync(viewModel);
+    }
+
     internal static void Run()
     {
         var directory = Path.Combine(Path.GetTempPath(), "EmbedDesk-McpHarness-" + Guid.NewGuid().ToString("N"));
@@ -18,8 +28,10 @@ internal static class McpHarnessChecks
             CheckDsh(directory);
             CheckOpenCode(directory);
             CheckOmp(directory);
+            CheckAntigravity(directory);
+            CheckSkills(directory);
             CheckDiscovery(directory);
-            Console.WriteLine("PASS Codex, Claude Code, DSH, OpenCode and OMP MCP configuration installers preserve unrelated settings");
+            Console.WriteLine("PASS Codex, Claude Code, DSH, OpenCode, OMP and Antigravity MCP + Skill configuration installers preserve unrelated settings");
         }
         finally
         {
@@ -51,6 +63,33 @@ internal static class McpHarnessChecks
             var ids = McpHarnessInstaller.Discover().Select(target => target.Id).ToArray();
             Require(ids.Contains("opencode") && ids.Contains("omp"),
                 "Harness discovery finds OpenCode global config and the default OMP agent config");
+
+            var agyHome = Path.Combine(root, "discovery-agy-modern");
+            var agyModern = Path.Combine(agyHome, ".gemini", "config", "mcp_config.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(agyModern)!);
+            File.WriteAllText(agyModern, """{"mcpServers":{"embeddesk":{"url":"http://127.0.0.1:38471/mcp"}}}""");
+            var modernTarget = McpHarnessInstaller.DiscoverFromHome(agyHome).FirstOrDefault(target => target.Id == "antigravity");
+            Require(modernTarget is { Kind: McpHarnessKind.Antigravity, Configured: true, SupportsSkill: true, SkillConfigured: false }
+                && modernTarget.ConfigPath == agyModern
+                && modernTarget.SkillPath == Path.Combine(agyHome, ".gemini", "config", "skills", "embeddesk", "SKILL.md"),
+                "Harness discovery finds Antigravity modern ~/.gemini/config/mcp_config.json and skill target");
+
+            var agyLegacyHome = Path.Combine(root, "discovery-agy-legacy");
+            var agyLegacy = Path.Combine(agyLegacyHome, ".gemini", "antigravity", "mcp_config.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(agyLegacy)!);
+            File.WriteAllText(agyLegacy, "{}");
+            var legacyTarget = McpHarnessInstaller.DiscoverFromHome(agyLegacyHome).FirstOrDefault(target => target.Id == "antigravity");
+            Require(legacyTarget is { Kind: McpHarnessKind.Antigravity, Configured: false, SupportsSkill: true }
+                && legacyTarget.ConfigPath == agyLegacy
+                && legacyTarget.SkillPath == Path.Combine(agyLegacyHome, ".gemini", "antigravity", "skills", "embeddesk", "SKILL.md"),
+                "Harness discovery falls back to unmigrated ~/.gemini/antigravity/mcp_config.json and skill target");
+
+            File.WriteAllText(Path.Combine(agyLegacyHome, ".gemini", "antigravity", ".migrated"), string.Empty);
+            var migratedTarget = McpHarnessInstaller.DiscoverFromHome(agyLegacyHome).FirstOrDefault(target => target.Id == "antigravity");
+            Require(migratedTarget is { Kind: McpHarnessKind.Antigravity }
+                && migratedTarget.ConfigPath == Path.Combine(agyLegacyHome, ".gemini", "config", "mcp_config.json")
+                && migratedTarget.SkillPath == Path.Combine(agyLegacyHome, ".gemini", "config", "skills", "embeddesk", "SKILL.md"),
+                "Harness discovery targets ~/.gemini/config/mcp_config.json once .migrated marker exists");
         }
         finally
         {
@@ -230,6 +269,124 @@ internal static class McpHarnessChecks
         Require(!removed["mcpServers"]!.AsObject().ContainsKey("embeddesk")
             && removed["mcpServers"]!.AsObject().ContainsKey("other"),
             "OMP remover keeps unrelated settings");
+    }
+
+    private static void CheckAntigravity(string root)
+    {
+        var path = Path.Combine(root, "antigravity", ".gemini", "config", "mcp_config.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, """
+            {
+              // Existing comment should be safely tolerated on read.
+              "mcpServers": {
+                "sqlite-helper": { "command": "sqlite-mcp-server", "args": ["test.db"] },
+              }
+            }
+            """);
+        var target = new McpHarnessTarget("antigravity", McpHarnessKind.Antigravity, "Antigravity (agy)", "test", path, false);
+        McpHarnessInstaller.Install(target, TestEndpoint, TestToken);
+        var installed = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        var servers = installed["mcpServers"]!.AsObject();
+        Require(servers.ContainsKey("sqlite-helper")
+            && (string?)servers["embeddesk"]?["url"] == TestEndpoint
+            && (string?)servers["embeddesk"]?["headers"]?["Authorization"] == "Bearer " + TestToken,
+            "Antigravity installer preserves unrelated servers and writes Streamable HTTP MCP entry");
+        McpHarnessInstaller.Install(target, TestEndpoint, TestToken);
+        Require(JsonNode.Parse(File.ReadAllText(path))!["mcpServers"]!.AsObject().Count == 2,
+            "Antigravity installer is idempotent");
+        McpHarnessInstaller.Remove(target);
+        var removed = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        Require(!removed["mcpServers"]!.AsObject().ContainsKey("embeddesk")
+            && removed["mcpServers"]!.AsObject().ContainsKey("sqlite-helper"),
+            "Antigravity remover keeps unrelated servers");
+    }
+
+    private static void CheckSkills(string root)
+    {
+        var skillHome = Path.Combine(root, "skills-home");
+        Directory.CreateDirectory(Path.Combine(skillHome, ".codex"));
+        File.WriteAllText(Path.Combine(skillHome, ".codex", "config.toml"), "");
+        File.WriteAllText(Path.Combine(skillHome, ".claude.json"), "{}");
+        Directory.CreateDirectory(Path.Combine(skillHome, ".gemini", "config"));
+        Directory.CreateDirectory(Path.Combine(skillHome, ".config", "opencode"));
+        File.WriteAllText(Path.Combine(skillHome, ".config", "opencode", "opencode.json"), "{}");
+        Directory.CreateDirectory(Path.Combine(skillHome, ".omp", "agent"));
+        File.WriteAllText(Path.Combine(skillHome, ".omp", "agent", "mcp.json"), "{}");
+
+        var oldXdg = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+        var oldCodex = Environment.GetEnvironmentVariable("CODEX_HOME");
+        var oldPi = Environment.GetEnvironmentVariable("PI_CONFIG_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", Path.Combine(skillHome, ".config"));
+            Environment.SetEnvironmentVariable("CODEX_HOME", Path.Combine(skillHome, ".codex"));
+            Environment.SetEnvironmentVariable("PI_CONFIG_DIR", Path.Combine(skillHome, ".omp"));
+            var targets = McpHarnessInstaller.DiscoverFromHome(skillHome);
+            foreach (var id in new[] { "codex", "claude-code", "antigravity", "opencode" })
+            {
+                var target = targets.First(t => t.Id == id);
+                Require(target.SupportsSkill && !target.SkillConfigured && !string.IsNullOrWhiteSpace(target.SkillPath),
+                    $"Harness {id} exposes companion SKILL.md target");
+                var siblingSkill = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(target.SkillPath!)!)!, "other-skill", "SKILL.md");
+                Directory.CreateDirectory(Path.GetDirectoryName(siblingSkill)!);
+                File.WriteAllText(siblingSkill, "other");
+                var installed = McpHarnessInstaller.InstallSkill(target);
+                var content = File.ReadAllText(target.SkillPath!);
+                Require(installed.SkillConfigured && content.Contains("name: embeddesk", StringComparison.Ordinal)
+                    && content.Contains("remote_exec", StringComparison.Ordinal),
+                    $"Skill installer writes embeddesk/SKILL.md for {id}");
+                McpHarnessInstaller.InstallSkill(installed);
+                var skillFolder = Path.GetDirectoryName(target.SkillPath!)!;
+                var removed = McpHarnessInstaller.RemoveSkill(installed);
+                Require(!removed.SkillConfigured && !File.Exists(target.SkillPath!) && !Directory.Exists(skillFolder) && File.Exists(siblingSkill),
+                    $"Skill remover deletes embeddesk/SKILL.md and empty folder while preserving sibling skills for {id}");
+            }
+
+            var ompTarget = targets.First(t => t.Id == "omp");
+            var rejected = false;
+            try { McpHarnessInstaller.InstallSkill(ompTarget); }
+            catch (InvalidOperationException) { rejected = true; }
+            Require(!ompTarget.SupportsSkill && rejected, "Unsupported harness rejects Skill installation cleanly");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", oldXdg);
+            Environment.SetEnvironmentVariable("CODEX_HOME", oldCodex);
+            Environment.SetEnvironmentVariable("PI_CONFIG_DIR", oldPi);
+        }
+    }
+
+    private static async Task CheckSettingsUiAsync(MainWindowViewModel viewModel)
+    {
+        var window = new SettingsWindow(viewModel);
+        window.Show();
+        await window.ProbeTask;
+        var tabs = (TabControl)window.FindName("SettingsTabs");
+        tabs.SelectedItem = tabs.Items.OfType<TabItem>().First(tab => Equals(tab.Header, "AI / MCP"));
+        window.UpdateLayout();
+        var scroll = Descendant<ScrollViewer>((DependencyObject)tabs.SelectedContent);
+        scroll?.ScrollToBottom();
+        window.UpdateLayout();
+        await FileWorkspaceChecks.CaptureAsync(window, "embeddesk-settings-mcp-default.png");
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        window.UpdateLayout();
+        scroll?.ScrollToBottom();
+        window.UpdateLayout();
+        await FileWorkspaceChecks.CaptureAsync(window, "embeddesk-settings-mcp-minimum.png");
+        var skillBox = (CheckBox)window.FindName("InstallMcpSkillBox");
+        var targets = (System.Windows.Controls.ComboBox)window.FindName("McpHarnessTargetBox");
+        Require(skillBox is not null && targets is not null, "Settings window exposes MCP harness and companion Skill controls");
+        window.Close();
+    }
+
+    private static T? Descendant<T>(DependencyObject? root) where T : DependencyObject
+    {
+        if (root is null) return null;
+        if (root is T match) return match;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            if (Descendant<T>(VisualTreeHelper.GetChild(root, i)) is { } found) return found;
+        return null;
     }
 
     private static JsonDocumentOptions JsonOptions() => new()

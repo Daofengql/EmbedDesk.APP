@@ -32,10 +32,13 @@ internal static class SingleFilePackagingChecks
             window.UpdateLayout();
             var terminal = Descendants<ShellTerminal>(window).First();
             var browser = (WebView2)terminal.FindName("Browser");
+            var errorText = (TextBlock)terminal.FindName("ErrorText");
             var deadline = DateTime.UtcNow.AddSeconds(20);
-            while (browser.CoreWebView2 is null || await browser.ExecuteScriptAsync("typeof terminal !== 'undefined' && terminal.cols > 0 && terminal.rows > 0") != "true")
+            string? probe = null;
+            while (browser.CoreWebView2 is null || (probe = await browser.ExecuteScriptAsync("typeof terminal !== 'undefined' && terminal.cols > 0 && terminal.rows > 0")) != "true")
             {
-                if (DateTime.UtcNow > deadline) throw new TimeoutException("The single-file terminal failed to initialize.");
+                if (DateTime.UtcNow > deadline)
+                    throw new TimeoutException($"The single-file terminal failed to initialize (core={(browser.CoreWebView2 is not null)}, visible={terminal.IsVisible}, loaded={terminal.IsLoaded}, probe={probe ?? "<null>"}, error='{errorText.Text}').");
                 await Task.Delay(100);
             }
             if (await browser.ExecuteScriptAsync("getComputedStyle(document.querySelector('.xterm-screen')).position === 'relative'") != "true")

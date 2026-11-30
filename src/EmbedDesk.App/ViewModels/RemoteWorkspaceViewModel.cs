@@ -567,15 +567,21 @@ public sealed partial class RemoteWorkspaceViewModel : ObservableObject, IAsyncD
         NotifyCommands();
         NetworkStatus.Dispose();
         _fileOperations.Cancel();
-        await _busyTask;
-        await _disconnectedCleanup;
+        try { await _busyTask; }
+        catch (Exception ex) when (ex is OperationCanceledException or SshException or IOException or SocketException or InvalidOperationException) { }
+        try { await _disconnectedCleanup; }
+        catch (Exception ex) when (ex is OperationCanceledException or SshException or IOException or SocketException or InvalidOperationException) { }
         await StopLocalShellAsync();
         await _previewGate.WaitAsync();
         try
         {
             foreach (var document in _documents.ToArray())
             {
-                if (document.SaveCommand.ExecutionTask is { } saving) await saving;
+                if (document.SaveCommand.ExecutionTask is { } saving)
+                {
+                    try { await saving; }
+                    catch (Exception ex) when (ex is OperationCanceledException or SshException or IOException or SocketException or InvalidOperationException) { }
+                }
                 document.Dispose();
             }
             _documents.Clear();

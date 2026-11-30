@@ -93,9 +93,9 @@ public partial class ShellTerminal : UserControl, IDisposable
         try
         {
             var environment = await CoreWebView2Environment.CreateAsync(null, AppDataPaths.TerminalDirectory);
-            if (_disposed) return;
+            if (IsTearingDown) return;
             await Browser.EnsureCoreWebView2Async(environment);
-            if (_disposed) return;
+            if (IsTearingDown) return;
             Browser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
             Browser.CoreWebView2.Settings.AreDevToolsEnabled = false;
             Browser.CoreWebView2.Settings.IsStatusBarEnabled = false;
@@ -144,10 +144,17 @@ public partial class ShellTerminal : UserControl, IDisposable
                 _navigationPending = false;
                 if (!_disposed && args.IsSuccess)
                 {
-                    _ready = true;
-                    InitializeDirectoryDrop();
-                    await ExecuteTerminalScriptAsync($"window.directoryDropEnabled = {(_localShell is not null ? "true" : "false")}");
-                    UpdateFullscreen(); await UpdateViewportAsync(); await ReplayAsync();
+                    try
+                    {
+                        _ready = true;
+                        InitializeDirectoryDrop();
+                        await ExecuteTerminalScriptAsync($"window.directoryDropEnabled = {(_localShell is not null ? "true" : "false")}");
+                        UpdateFullscreen(); await UpdateViewportAsync(); await ReplayAsync();
+                    }
+                    catch (Exception ex) when (IsExpectedShutdownException(ex))
+                    {
+                        // Window/tab teardown may dispose WebView2 while navigation completes.
+                    }
                 }
             };
             // A tab can be hidden and restored between Source assignment and NavigationCompleted.
@@ -158,7 +165,7 @@ public partial class ShellTerminal : UserControl, IDisposable
         catch (Exception ex)
         {
             _navigationPending = false;
-            if (_disposed) return;
+            if (IsTearingDown) return;
             ErrorText.Text = $"终端初始化失败：{ex.Message}";
             ErrorText.Visibility = Visibility.Visible;
         }
@@ -189,25 +196,25 @@ public partial class ShellTerminal : UserControl, IDisposable
 
     private async Task UpdateViewportAsync()
     {
-        if (!_ready || _disposed || Browser.ActualWidth <= 0 || Browser.ActualHeight <= 0) return;
+        if (!_ready || IsTearingDown || Browser.ActualWidth <= 0 || Browser.ActualHeight <= 0) return;
         try
         {
             // A hidden WebView can retain a default native viewport until shown.
             // WPF layout is available earlier, so use it for the initial SSH PTY.
             await ExecuteTerminalScriptAsync($"window.setTerminalViewport({JsonSerializer.Serialize(Browser.ActualWidth)}, {JsonSerializer.Serialize(Browser.ActualHeight)})");
         }
-        catch (ObjectDisposedException) { }
+        catch (Exception ex) when (ex is ObjectDisposedException || IsExpectedShutdownException(ex)) { }
     }
 
     private async void UpdateFullscreen()
     {
-        if (!_ready || _disposed) return;
+        if (!_ready || IsTearingDown) return;
         try
         {
             await ExecuteTerminalScriptAsync($"window.setTerminalFullscreen({(IsFullscreen ? "true" : "false")})");
-            if (!_disposed && IsVisible && IsOutputVisible) Browser.Focus();
+            if (!IsTearingDown && IsVisible && IsOutputVisible) Browser.Focus();
         }
-        catch (ObjectDisposedException) { }
+        catch (Exception ex) when (ex is ObjectDisposedException || IsExpectedShutdownException(ex)) { }
     }
 
     private static void OnBufferChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
@@ -274,20 +281,23 @@ public partial class ShellTerminal : UserControl, IDisposable
                     await ExecuteTerminalScriptAsync($"window.writeTerminal({JsonSerializer.Serialize(Convert.ToBase64String(batch, 0, count))})");
             }
         }
-        catch (ObjectDisposedException) { }
+        catch (Exception ex) when (ex is ObjectDisposedException || IsExpectedShutdownException(ex)) { }
         finally { ArrayPool<byte>.Shared.Return(batch); _writing = false; }
     }
     private void OwnerWindow_Closed(object? sender, EventArgs e) => Dispose();
     private void LocalShell_Disposed(object? sender, EventArgs e) => Dispose();
     private void RemoteWorkspace_Disposed(object? sender, EventArgs e) => Dispose();
+    private bool IsTearingDown => _disposed || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished;
+    private bool IsExpectedShutdownException(Exception ex) =>
+        IsTearingDown && ex is ObjectDisposedException or InvalidOperationException or COMException or OperationCanceledException;
 
     private async Task ExecuteTerminalScriptAsync(string script)
     {
-        if (_disposed) return;
+        if (IsTearingDown) return;
         try { await Browser.ExecuteScriptAsync(script); }
-        catch (Exception ex) when (_disposed && ex is ObjectDisposedException or InvalidOperationException or COMException)
+        catch (Exception ex) when (IsExpectedShutdownException(ex))
         {
-            // WebView2 may complete a pending script with an error after tab disposal.
+            // WebView2 may complete a pending script with an error after tab/window disposal.
         }
     }
     public void Dispose()
@@ -302,6 +312,7 @@ public partial class ShellTerminal : UserControl, IDisposable
         if (_remoteWorkspace is not null) _remoteWorkspace.Disposed -= RemoteWorkspace_Disposed;
         _directoryDrop?.Dispose();
         Browser.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     private void HandleContextCommand(string? action, string? selectedText)

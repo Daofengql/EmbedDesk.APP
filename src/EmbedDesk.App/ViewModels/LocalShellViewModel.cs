@@ -155,8 +155,15 @@ public sealed class LocalShellViewModel : ObservableObject, IAsyncDisposable, IR
             var bytes = Encoding.UTF8.GetBytes(text);
             lock (_writeGate)
             {
-                _input.Write(bytes, 0, bytes.Length);
-                _input.Flush();
+                try
+                {
+                    _input.Write(bytes, 0, bytes.Length);
+                    _input.Flush();
+                }
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+                {
+                    // ConPTY may close concurrently while exiting or shutting down.
+                }
             }
         }
         finally { _lifecycleGate.Release(); }

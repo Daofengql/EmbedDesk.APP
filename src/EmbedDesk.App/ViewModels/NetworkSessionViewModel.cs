@@ -363,18 +363,26 @@ public sealed class NetworkSessionViewModel : ObservableObject, IAsyncDisposable
     {
         if (!SupportsPeerTargeting || string.IsNullOrWhiteSpace(message.RemoteEndPoint)) return;
         var endpoint = message.RemoteEndPoint!;
+        var changed = false;
         if (message.Kind is TransportEventKind.Connected or TransportEventKind.Received)
         {
-            if (PeerTargets.All(peer => peer.Endpoint != endpoint))
+            if (PeerTargets.Count < 512 && PeerTargets.All(peer => peer.Endpoint != endpoint))
+            {
                 PeerTargets.Add(new NetworkPeerTarget(endpoint, endpoint));
+                changed = true;
+            }
         }
         else if (message.Kind == TransportEventKind.Disconnected)
         {
             var removed = PeerTargets.FirstOrDefault(peer => peer.Endpoint == endpoint);
-            if (removed is not null) PeerTargets.Remove(removed);
+            if (removed is not null)
+            {
+                PeerTargets.Remove(removed);
+                changed = true;
+            }
             if (SelectedPeerTarget.Endpoint == endpoint) SelectedPeerTarget = NetworkPeerTarget.Broadcast;
         }
-        OnPropertyChanged(nameof(PeerTargets));
+        if (changed) OnPropertyChanged(nameof(PeerTargets));
     }
 
     private Task SendPayloadAsync(ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)

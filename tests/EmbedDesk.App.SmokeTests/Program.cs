@@ -56,7 +56,7 @@ internal sealed class SmokeApplication : Application
             if (e.Args.Contains("--download-manager-check")) { await DownloadManagerChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--workspace-state-check")) { await WorkspaceStateChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--mcp-check")) { await McpSmokeChecks.RunAsync(); SetExitCode(0); return; }
-            if (e.Args.Contains("--mcp-harness-check")) { McpHarnessChecks.Run(); SetExitCode(0); return; }
+            if (e.Args.Contains("--mcp-harness-check")) { await McpHarnessChecks.RunAsync(viewModel); SetExitCode(0); return; }
             if (e.Args.Contains("--serial-refresh-check")) { await SerialRefreshChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--serial-recovery-check")) { await SerialRecoveryChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--remote-lifecycle-check")) { await RemoteLifecycleChecks.RunAsync(); SetExitCode(0); return; }

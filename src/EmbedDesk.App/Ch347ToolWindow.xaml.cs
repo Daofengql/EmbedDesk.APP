@@ -11,6 +11,7 @@ namespace EmbedDesk.App;
 
 public partial class Ch347ToolWindow : Window
 {
+    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
     private SpiFlashClient? _client;
     private CancellationTokenSource? _cancellation;
     private bool _closeAfterCancel;
@@ -93,7 +94,7 @@ public partial class Ch347ToolWindow : Window
                 File.Move(partial, target, true);
                 var metadata = new { Chip = _client.Info, Offset = offset, Length = length, IncludesOob = raw, EccEnabled = _client.Info.Kind == SpiFlashKind.Nand && !raw, _client.CorrectedPages, Sha256 = hash, CreatedAt = DateTimeOffset.Now };
                 var sidecar = target + "." + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture) + ".json";
-                await File.WriteAllTextAsync(sidecar, JsonSerializer.Serialize(metadata, new JsonSerializerOptions { WriteIndented = true }), CancellationToken.None);
+                await File.WriteAllTextAsync(sidecar, JsonSerializer.Serialize(metadata, IndentedJsonOptions), CancellationToken.None);
                 Append($"备份：{target}\nSHA-256：{hash}\n元数据：{sidecar}");
             }
             catch { if (File.Exists(partial)) Append($"未完成的备份保留在：{partial}"); throw; }

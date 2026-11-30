@@ -251,13 +251,17 @@ public partial class MainWindow : Window
                 && new ConfirmationWindow("退出程序", "二进制编辑器有未保存修改，确定放弃并退出吗？", "放弃并退出") { Owner = this }.ShowDialog() != true) return;
             if (DataContext is MainWindowViewModel viewModel) viewModel.AppSettings.SaveNow();
             _closing = true;
+            App.BeginShutdown();
             IsEnabled = false;
             try
             {
-                foreach (var files in OwnedWindows.OfType<LanFileShareWindow>().ToArray()) await files.ShutdownAsync();
-                await DebugAssistant.ShutdownAsync();
-                foreach (var tool in OwnedWindows.OfType<IDebugToolWindow>().ToArray()) await tool.ShutdownAsync();
-                if (Application.Current is App app) await app.StopAsync();
+                foreach (var files in OwnedWindows.OfType<LanFileShareWindow>().ToArray())
+                    await RunShutdownStepAsync(files.ShutdownAsync);
+                await RunShutdownStepAsync(DebugAssistant.ShutdownAsync);
+                foreach (var tool in OwnedWindows.OfType<IDebugToolWindow>().ToArray())
+                    await RunShutdownStepAsync(tool.ShutdownAsync);
+                if (Application.Current is App app)
+                    await RunShutdownStepAsync(app.StopAsync);
             }
             finally
             {
@@ -267,5 +271,11 @@ public partial class MainWindow : Window
             return;
         }
         base.OnClosing(e);
+    }
+
+    private static async Task RunShutdownStepAsync(Func<Task> step)
+    {
+        try { await step(); }
+        catch (Exception ex) { Program.LogFailure(ex); }
     }
 }

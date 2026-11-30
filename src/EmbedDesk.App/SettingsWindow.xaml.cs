@@ -278,11 +278,22 @@ public partial class SettingsWindow : Window
     private void UpdateMcpHarnessButtons()
     {
         var target = McpHarnessTargetBox.SelectedItem;
+        var configured = target is not null && HarnessProperty(target, "Configured") is true;
+        var supportsSkill = target is not null && HarnessProperty(target, "SupportsSkill") is true;
+        var skillConfigured = target is not null && HarnessProperty(target, "SkillConfigured") is true;
+        var skillPath = target is not null ? HarnessProperty(target, "SkillPath") as string : null;
         InstallMcpHarnessButton.IsEnabled = target is not null;
-        RemoveMcpHarnessButton.IsEnabled = target is not null && HarnessProperty(target, "Configured") is true;
+        RemoveMcpHarnessButton.IsEnabled = configured || skillConfigured;
+        InstallMcpSkillBox.IsEnabled = supportsSkill;
+        InstallMcpSkillBox.IsChecked = supportsSkill && (!configured || skillConfigured);
+        InstallMcpSkillBox.ToolTip = supportsSkill
+            ? $"引导 Skill 路径：{skillPath}"
+            : "该客户端当前未提供统一用户级 SKILL.md 路径，仅安装 MCP 配置。";
         McpHarnessHint.Text = target is null
-            ? "未检测到 Codex CLI、Claude Code、DSH、OpenCode 或 OMP。安装并启动一次对应客户端后重新检测。"
-            : "安装 / 更新会写入该客户端的用户级配置，安装后请重启客户端。配置可能包含访问令牌，请勿同步到公开仓库。";
+            ? "未检测到 Codex CLI、Claude Code、DSH、OpenCode、OMP 或 Antigravity。安装并启动一次对应客户端后重新检测。"
+            : supportsSkill
+                ? $"配置文件：{HarnessProperty(target, "ConfigPath")}\n引导 Skill：{skillPath}（{(skillConfigured ? "已安装" : "未安装")}）。安装或移除后请重启客户端。"
+                : "安装 / 更新会写入该客户端的用户级配置，安装后请重启客户端。配置可能包含访问令牌，请勿同步到公开仓库。";
     }
 
     private void InstallMcpHarness_Click(object sender, RoutedEventArgs e)
@@ -296,14 +307,25 @@ public partial class SettingsWindow : Window
         }
         var name = HarnessProperty(target, "Name") as string ?? "MCP 客户端";
         var path = HarnessProperty(target, "ConfigPath") as string ?? "用户级配置";
-        if (new ConfirmationWindow("安装 MCP 配置",
-                $"将安装或更新「{name}」的 MCP 配置：\n{path}\n\n是否继续？",
-                "安装 / 更新") { Owner = this }.ShowDialog() != true) return;
+        var installSkill = InstallMcpSkillBox.IsEnabled && InstallMcpSkillBox.IsChecked == true;
+        var removeStaleSkill = InstallMcpSkillBox.IsEnabled && InstallMcpSkillBox.IsChecked != true
+            && HarnessProperty(target, "SkillConfigured") is true;
+        var skillPath = HarnessProperty(target, "SkillPath") as string;
+        var detail = $"将安装或更新「{name}」的 MCP 配置：\n{path}";
+        if (installSkill && !string.IsNullOrWhiteSpace(skillPath))
+            detail += $"\n\n并同时写入配套引导 Skill：\n{skillPath}";
+        else if (removeStaleSkill && !string.IsNullOrWhiteSpace(skillPath))
+            detail += $"\n\n并移除现有引导 Skill：\n{skillPath}";
+        if (new ConfirmationWindow("安装 MCP 配置", detail + "\n\n是否继续？", "安装 / 更新") { Owner = this }.ShowDialog() != true) return;
         try
         {
-            InvokeHarness("Install", target, $"http://127.0.0.1:{port}/mcp", _mcp.GetOrCreateToken());
+            var updated = InvokeHarness("Install", target, $"http://127.0.0.1:{port}/mcp", _mcp.GetOrCreateToken()) ?? target;
+            if (installSkill) InvokeHarness("InstallSkill", updated);
+            else if (removeStaleSkill) InvokeHarness("RemoveSkill", updated);
             RefreshMcpHarnesses();
-            McpHarnessHint.Text = "安装完成。请重启对应 AI 工具，使 MCP 配置生效。";
+            McpHarnessHint.Text = installSkill
+                ? "已安装 MCP 配置与配套引导 Skill。请重启对应 AI 工具使其生效。"
+                : "安装完成。请重启对应 AI 工具，使 MCP 配置生效。";
             ErrorText.Text = string.Empty;
         }
         catch (Exception ex) when (UnwrapHarnessException(ex) is ArgumentException or IOException or UnauthorizedAccessException
@@ -319,12 +341,16 @@ public partial class SettingsWindow : Window
         if (target is null) return;
         var name = HarnessProperty(target, "Name") as string ?? "MCP 客户端";
         var path = HarnessProperty(target, "ConfigPath") as string ?? "用户级配置";
-        if (new ConfirmationWindow("移除 MCP 配置",
-                $"将从「{name}」移除 EmbedDesk MCP 配置：\n{path}\n\n是否继续？",
-                "移除") { Owner = this }.ShowDialog() != true) return;
+        var skillConfigured = HarnessProperty(target, "SkillConfigured") is true;
+        var skillPath = HarnessProperty(target, "SkillPath") as string;
+        var detail = $"将从「{name}」移除 EmbedDesk MCP 配置：\n{path}";
+        if (skillConfigured && !string.IsNullOrWhiteSpace(skillPath))
+            detail += $"\n\n并同步移除配套引导 Skill：\n{skillPath}";
+        if (new ConfirmationWindow("移除 MCP 配置", detail + "\n\n是否继续？", "移除") { Owner = this }.ShowDialog() != true) return;
         try
         {
-            InvokeHarness("Remove", target);
+            var updated = InvokeHarness("Remove", target) ?? target;
+            if (HarnessProperty(target, "SupportsSkill") is true) InvokeHarness("RemoveSkill", updated);
             RefreshMcpHarnesses();
             McpHarnessHint.Text = "已移除。请重启对应 AI 工具，使配置变更生效。";
             ErrorText.Text = string.Empty;

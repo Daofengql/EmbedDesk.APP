@@ -123,7 +123,7 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         foreach (var row in SerialPorts.ToArray())
         {
             row.IsAvailable = available.Any(p => string.Equals(p.PortName, row.PortName, StringComparison.OrdinalIgnoreCase));
-            row.IsShared = available.FirstOrDefault(p => p.PortName == row.PortName)?.IsShared == true;
+            row.IsShared = available.FirstOrDefault(p => string.Equals(p.PortName, row.PortName, StringComparison.OrdinalIgnoreCase))?.IsShared == true;
             if (!row.IsAvailable && row != SelectedSerialPort) SerialPorts.Remove(row);
         }
         foreach (var port in available)

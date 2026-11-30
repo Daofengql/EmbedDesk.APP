@@ -65,6 +65,7 @@ internal sealed class TcpUdpSession : ITransportSession
 
         try
         {
+            _lifetime.Token.ThrowIfCancellationRequested();
             if (_options.Protocol == TransportProtocol.Tcp)
             {
                 if (_options.Mode == TransportMode.Server)
@@ -112,7 +113,19 @@ internal sealed class TcpUdpSession : ITransportSession
         }
         catch (Exception ex)
         {
-            if (_lifetime?.IsCancellationRequested == true) return;
+            var cancelled = _lifetime?.IsCancellationRequested == true || cancellationToken.IsCancellationRequested;
+            _listener?.Stop();
+            _listener?.Dispose();
+            _listener = null;
+            _udpClient?.Dispose();
+            _udpClient = null;
+            _lifetime?.Dispose();
+            _lifetime = null;
+            if (cancelled)
+            {
+                SetState(TransportSessionState.Stopped);
+                return;
+            }
             SetState(TransportSessionState.Faulted);
             Publish(TransportEventKind.Error, null, ReadOnlyMemory<byte>.Empty, ex.Message, ex);
             throw;
@@ -203,7 +216,7 @@ internal sealed class TcpUdpSession : ITransportSession
             }
             if (_options.Mode == TransportMode.Server)
             {
-                var target = _lastUdpRemote ?? (_options.LockFirstUdpPeer ? throw new InvalidOperationException("尚未锁定 UDP 对端，请等待首个数据报。") : new IPEndPoint(ParseAddress(_options.RemoteHost), _options.RemotePort));
+                var target = Volatile.Read(ref _lastUdpRemote) ?? (_options.LockFirstUdpPeer ? throw new InvalidOperationException("尚未锁定 UDP 对端，请等待首个数据报。") : new IPEndPoint(ParseAddress(_options.RemoteHost), _options.RemotePort));
                 cancellationToken.ThrowIfCancellationRequested();
                 await _udpClient.SendAsync(data, target, cancellationToken);
                 Publish(TransportEventKind.Sent, target.ToString(), data, null, null);
@@ -247,7 +260,7 @@ internal sealed class TcpUdpSession : ITransportSession
         {
             if (_udpClient is null) throw new InvalidOperationException("Session is not started.");
             if (!IPEndPoint.TryParse(remoteEndpoint, out var target)) throw new FormatException("无效的 UDP 对端地址。");
-            if (_options.LockFirstUdpPeer && !Equals(target, _lastUdpRemote)) throw new InvalidOperationException("只能向本次会话锁定的 UDP 对端发送。");
+            if (_options.LockFirstUdpPeer && !Equals(target, Volatile.Read(ref _lastUdpRemote))) throw new InvalidOperationException("只能向本次会话锁定的 UDP 对端发送。");
             cancellationToken.ThrowIfCancellationRequested();
             await _udpClient.SendAsync(data, target, cancellationToken);
             Publish(TransportEventKind.Sent, target.ToString(), data, null, null);
@@ -451,9 +464,10 @@ internal sealed class TcpUdpSession : ITransportSession
             while (!cancellationToken.IsCancellationRequested)
             {
                 var result = await _udpClient.ReceiveAsync(cancellationToken);
-                if (_options.LockFirstUdpPeer && _lastUdpRemote is not null && !_lastUdpRemote.Equals(result.RemoteEndPoint)) continue;
-                var firstPeer = _lastUdpRemote is null;
-                _lastUdpRemote = result.RemoteEndPoint;
+                var lockedPeer = Volatile.Read(ref _lastUdpRemote);
+                if (_options.LockFirstUdpPeer && lockedPeer is not null && !lockedPeer.Equals(result.RemoteEndPoint)) continue;
+                var firstPeer = lockedPeer is null;
+                Volatile.Write(ref _lastUdpRemote, result.RemoteEndPoint);
                 if (firstPeer && _options.LockFirstUdpPeer) Publish(TransportEventKind.Info, result.RemoteEndPoint.ToString(), ReadOnlyMemory<byte>.Empty, "UDP 已锁定首个发送端", null);
                 SetState(TransportSessionState.Connected);
                 Publish(TransportEventKind.Received, result.RemoteEndPoint.ToString(), result.Buffer, Encoding.UTF8.GetString(result.Buffer), null);

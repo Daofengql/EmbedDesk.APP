@@ -301,8 +301,39 @@ public sealed partial class LanFileService : IAsyncDisposable
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
-    private static IEnumerable<IPAddress> LocalAddresses() => NetworkInterface.GetAllNetworkInterfaces().Where(i => i.OperationalStatus == OperationalStatus.Up).SelectMany(i => i.GetIPProperties().UnicastAddresses).Select(a => a.Address).Where(a => a.AddressFamily == AddressFamily.InterNetwork && IsLan(a) && !IPAddress.IsLoopback(a)).Distinct().DefaultIfEmpty(IPAddress.Loopback);
-    private static IEnumerable<IPAddress> BroadcastAddresses() => NetworkInterface.GetAllNetworkInterfaces().Where(i => i.OperationalStatus == OperationalStatus.Up).SelectMany(i => i.GetIPProperties().UnicastAddresses).Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork && IsLan(a.Address)).Select(a => new IPAddress(a.Address.GetAddressBytes().Zip(a.IPv4Mask.GetAddressBytes(), (ip, mask) => (byte)(ip | ~mask)).ToArray()));
+    private static IEnumerable<IPAddress> LocalAddresses()
+    {
+        var addresses = new List<IPAddress>();
+        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces().Where(i => i.OperationalStatus == OperationalStatus.Up))
+        {
+            try
+            {
+                foreach (var unicast in nic.GetIPProperties().UnicastAddresses)
+                    if (unicast.Address.AddressFamily == AddressFamily.InterNetwork && IsLan(unicast.Address) && !IPAddress.IsLoopback(unicast.Address))
+                        addresses.Add(unicast.Address);
+            }
+            catch (NetworkInformationException) { }
+        }
+        return addresses.Count > 0 ? addresses.Distinct() : [IPAddress.Loopback];
+    }
+    private static IEnumerable<IPAddress> BroadcastAddresses()
+    {
+        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces().Where(i => i.OperationalStatus == OperationalStatus.Up))
+        {
+            UnicastIPAddressInformationCollection unicasts;
+            try { unicasts = nic.GetIPProperties().UnicastAddresses; }
+            catch (NetworkInformationException) { continue; }
+            foreach (var unicast in unicasts)
+            {
+                if (unicast.Address.AddressFamily == AddressFamily.InterNetwork
+                    && unicast.IPv4Mask is { AddressFamily: AddressFamily.InterNetwork } mask
+                    && IsLan(unicast.Address))
+                {
+                    yield return new IPAddress(unicast.Address.GetAddressBytes().Zip(mask.GetAddressBytes(), (ip, m) => (byte)(ip | ~m)).ToArray());
+                }
+            }
+        }
+    }
     internal static bool IsLan(IPAddress address)
     {
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4(); if (IPAddress.IsLoopback(address)) return true;

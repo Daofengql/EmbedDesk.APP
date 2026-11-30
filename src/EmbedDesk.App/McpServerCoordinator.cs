@@ -13,6 +13,7 @@ namespace EmbedDesk.App;
 public sealed class McpServerCoordinator : IAsyncDisposable
 {
     internal const string CredentialTarget = "EmbedDesk/McpServerToken";
+    private static readonly System.Text.Json.JsonSerializerOptions ClientConfigJsonOptions = new() { WriteIndented = true };
     private readonly MainWindowViewModel _model;
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private McpServerHost? _host;
@@ -117,7 +118,7 @@ public sealed class McpServerCoordinator : IAsyncDisposable
                 }
             }
         };
-        return System.Text.Json.JsonSerializer.Serialize(config, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+        return System.Text.Json.JsonSerializer.Serialize(config, ClientConfigJsonOptions);
     }
     private string EnsureToken() => WindowsCredentialStore.Read(CredentialTarget)?.Secret is { Length: >= 32 } token ? token : ResetToken();
 

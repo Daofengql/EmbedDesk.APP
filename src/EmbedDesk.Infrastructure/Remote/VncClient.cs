@@ -20,6 +20,7 @@ public sealed class VncClient : IAsyncDisposable
     private NetworkStream? _stream;
     private Task? _reader;
     private readonly object _snapshotGate = new();
+    private TaskCompletionSource _frameSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private byte[] _pixels = [];
     private byte[] _snapshot = [];
     private int _width, _height;
@@ -104,11 +105,28 @@ public sealed class VncClient : IAsyncDisposable
     public async Task<VncSnapshot> CaptureSnapshotAsync(long afterSequence, int waitMs, CancellationToken token = default)
     {
         var deadline = Environment.TickCount64 + Math.Clamp(waitMs, 0, 30000);
-        while (FrameSequence <= afterSequence)
+        while (true)
         {
             token.ThrowIfCancellationRequested();
-            if (Environment.TickCount64 >= deadline) break;
-            await Task.Delay(20, token);
+            Task signal;
+            lock (_snapshotGate)
+            {
+                if (_frameSequence > afterSequence && _snapshot.Length > 0 && _width > 0 && _height > 0)
+                    return new VncSnapshot(_width, _height, _frameSequence, _snapshot.ToArray());
+                var remaining = deadline - Environment.TickCount64;
+                if (remaining <= 0) break;
+                signal = _frameSignal.Task;
+            }
+            var waitRemaining = deadline - Environment.TickCount64;
+            if (waitRemaining <= 0) break;
+            try
+            {
+                await signal.WaitAsync(TimeSpan.FromMilliseconds(waitRemaining), token).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                break;
+            }
         }
         lock (_snapshotGate)
         {
@@ -125,8 +143,11 @@ public sealed class VncClient : IAsyncDisposable
     }
     public async Task SendPointerAsync(int x, int y, byte buttons, CancellationToken token = default)
     {
+        int width, height;
+        lock (_snapshotGate) { width = _width; height = _height; }
+        if (width <= 0 || height <= 0) throw new IOException("VNC 桌面尺寸尚未就绪。");
         var packet = new byte[6]; packet[0] = 5; packet[1] = buttons;
-        Put16(packet, 2, Math.Clamp(x, 0, _width - 1)); Put16(packet, 4, Math.Clamp(y, 0, _height - 1));
+        Put16(packet, 2, Math.Clamp(x, 0, width - 1)); Put16(packet, 4, Math.Clamp(y, 0, height - 1));
         await WriteAsync(packet, token);
     }
     public async Task SendClipboardAsync(string text, CancellationToken token = default)
@@ -192,11 +213,15 @@ public sealed class VncClient : IAsyncDisposable
                     // no full-screen snapshot allocation for every incremental update.
                     if (right > left && bottom > top && FrameReceived is { } render)
                         await render(new VncFrame(_width, _height, _pixels, left, top, right - left, bottom - top));
+                    TaskCompletionSource frameSignal;
                     lock (_snapshotGate)
                     {
                         if (_snapshot.Length == _pixels.Length) Buffer.BlockCopy(_pixels, 0, _snapshot, 0, _pixels.Length);
                         _frameSequence++;
+                        frameSignal = _frameSignal;
+                        _frameSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     }
+                    frameSignal.TrySetResult();
                     await RequestFrameAsync(!resized, ct);
                 }
                 else if (type == 2) { /* Bell */ }

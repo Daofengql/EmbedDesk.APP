@@ -111,7 +111,7 @@ public partial class RemoteDebugWorkspace : UserControl
         if (_viewModel is null || sender is not MenuItem { Tag: string action } item
             || ItemsControl.ItemsControlFromItemContainer(item) is not ContextMenu { PlacementTarget: FrameworkElement { DataContext: { } tab } }) return;
         if (action == "duplicate") await _viewModel.DuplicateTabAsync(tab);
-        else if (action == "rename") Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() => BeginTabRename(tab)));
+        else if (action == "rename") _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() => BeginTabRename(tab)));
         else if (action == "close") await CloseTabObjectAsync(tab);
     }
     private async Task CloseTabObjectAsync(object tab)

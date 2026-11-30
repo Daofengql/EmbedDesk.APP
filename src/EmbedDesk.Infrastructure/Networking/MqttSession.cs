@@ -177,11 +177,12 @@ internal sealed class MqttSession : IMqttTransportSession
                 ended.TrySetResult(true);
                 return Task.CompletedTask;
             };
+            var certificates = new List<X509Certificate2>();
             lock (_gate) _client = client;
             try
             {
                 SetState(TransportSessionState.Connecting);
-                var result = await client.ConnectAsync(BuildOptions(), cancellationToken);
+                var result = await client.ConnectAsync(BuildOptions(certificates), cancellationToken);
                 if (result.ResultCode != MqttClientConnectResultCode.Success)
                     throw new InvalidOperationException($"MQTT 连接被代理拒绝：{result.ResultCode} {result.ReasonString}".Trim());
                 BoundLocalEndpoint = Endpoint;
@@ -224,12 +225,14 @@ internal sealed class MqttSession : IMqttTransportSession
                 {
                     if (ReferenceEquals(_client, client)) _client = null;
                 }
+                client.Dispose();
+                foreach (var certificate in certificates) certificate.Dispose();
             }
             if (!_options.AutoReconnect) break;
         }
     }
 
-    private MqttClientOptions BuildOptions()
+    private MqttClientOptions BuildOptions(List<X509Certificate2> certificates)
     {
         var builder = _factory.CreateClientOptionsBuilder()
             .WithClientId(string.IsNullOrWhiteSpace(_options.MqttClientId) ? $"embeddesk-{Guid.NewGuid():N}" : _options.MqttClientId)
@@ -252,12 +255,14 @@ internal sealed class MqttSession : IMqttTransportSession
                 if (!string.IsNullOrWhiteSpace(_options.MqttCaCertificatePath))
                 {
                     var ca = LoadCertificate(_options.MqttCaCertificatePath, string.Empty);
+                    certificates.Add(ca);
                     tls.WithTrustChain(new X509Certificate2Collection(ca));
                 }
                 if (!string.IsNullOrWhiteSpace(_options.MqttClientCertificatePath))
                 {
                     var clientCertificate = LoadCertificate(_options.MqttClientCertificatePath,
                         _options.MqttClientCertificatePassword);
+                    certificates.Add(clientCertificate);
                     tls.WithClientCertificates([clientCertificate]);
                 }
                 tls.WithTargetHost(_options.RemoteHost);

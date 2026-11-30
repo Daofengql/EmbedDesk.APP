@@ -31,6 +31,7 @@ public partial class DesktopWorkspace : UserControl, IAsyncDisposable
     private int _generation;
     private bool _connecting;
     private bool _started;
+    private Task? _disposeTask;
     public DesktopWorkspace()
     {
         InitializeComponent();
@@ -41,6 +42,7 @@ public partial class DesktopWorkspace : UserControl, IAsyncDisposable
     {
         if (_started || DataContext is not DesktopSessionViewModel vm || vm.IsDisposed) return;
         _started = true; _vm = vm;
+        vm.RegisterShutdownHandler(() => DisposeAsync().AsTask());
         vm.ConnectRequested += ConnectRequested;
         vm.DisconnectRequested += DisconnectRequested;
         vm.Disposed += SessionDisposed;
@@ -158,7 +160,7 @@ public partial class DesktopWorkspace : UserControl, IAsyncDisposable
         if (automation is not null)
         {
             if (_vm is not null) _vm.DetachAutomationSession(automation);
-            try { await automation.DisposeAsync(); } catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException) { }
+            try { await automation.DisposeAsync(); } catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException or InvalidOperationException or COMException) { }
         }
         if (_rdp is not null)
         {
@@ -169,11 +171,19 @@ public partial class DesktopWorkspace : UserControl, IAsyncDisposable
             _rdp = null; _host = null;
         }
         if (_image is not null) { DesktopSurface.Children.Remove(_image); _image = null; _bitmap = null; }
-        if (vnc is not null) await vnc.DisposeAsync();
+        if (vnc is not null)
+        {
+            try { await vnc.DisposeAsync(); }
+            catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException or InvalidOperationException) { }
+        }
     }
     private async void SessionDisposed(object? sender, EventArgs e)
-        => await DisposeAsync();
-    public async ValueTask DisposeAsync()
+    {
+        try { await DisposeAsync(); }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException or InvalidOperationException or COMException) { }
+    }
+    public ValueTask DisposeAsync() => new(_disposeTask ??= DisposeCoreAsync());
+    private async Task DisposeCoreAsync()
     {
         if (_vm is not null)
         {

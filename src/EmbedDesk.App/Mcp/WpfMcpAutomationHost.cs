@@ -1471,12 +1471,23 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
             var taskId = Guid.NewGuid().ToString("N");
             var entry = new RecordingTaskEntry(taskId, "record", source.SessionId, source.Title, fullPath)
                 { Buffer = source.Terminal };
-            entry.Writer = new TrafficRecordingWriter(new FileStream(entry.TemporaryPath, FileMode.CreateNew,
-                FileAccess.Write, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.WriteThrough), source.Title);
-            entry.CaptureHandler = (timestamp, received, data) => CaptureRecording(entry, timestamp, received, data);
-            entry.Buffer.TrafficCaptured += entry.CaptureHandler;
+            try
+            {
+                entry.Writer = new TrafficRecordingWriter(new FileStream(entry.TemporaryPath, FileMode.CreateNew,
+                    FileAccess.Write, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.WriteThrough), source.Title);
+                entry.CaptureHandler = (timestamp, received, data) => CaptureRecording(entry, timestamp, received, data);
+                entry.Buffer.TrafficCaptured += entry.CaptureHandler;
+            }
+            catch
+            {
+                DetachRecordingSource(entry);
+                entry.Cancellation.Dispose();
+                TryDeleteFile(entry.TemporaryPath);
+                throw;
+            }
             _recordingTasks[taskId] = entry; _recordingTaskOrder.Enqueue(taskId); RememberRecordingRequest(requestKey, taskId);
             entry.Work = ObserveRecordingAsync(entry);
+            PruneRecordingTasks();
             return ToRecordingTask(entry);
         }
     }
@@ -1485,12 +1496,19 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     {
         RequireRecordingTools();
         var entry = FindRecordingTask(taskId);
-        if (entry.Operation != "record") throw new McpException("RECORDING_OPERATION_INVALID: Only a recording task can be stopped.");
-        DetachRecordingSource(entry);
-        if (entry.Writer is { } writer && entry.State == "recording")
+        TrafficRecordingWriter? writer;
+        lock (entry.Sync)
         {
-            entry.State = "stopping"; entry.Detail = "正在完成录制文件。"; await writer.DisposeAsync();
+            if (entry.Operation != "record") throw new McpException("RECORDING_OPERATION_INVALID: Only a recording task can be stopped.");
+            DetachRecordingSource(entry);
+            if (entry.Writer is { } current && entry.State == "recording")
+            {
+                entry.State = "stopping"; entry.Detail = "正在完成录制文件。"; entry.UpdatedAt = DateTimeOffset.UtcNow;
+                writer = current;
+            }
+            else writer = null;
         }
+        if (writer is not null) await writer.DisposeAsync();
         await AwaitRecordingWorkAsync(entry);
         return ToRecordingTask(entry);
     }
@@ -1538,6 +1556,7 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
                 { State = "running", Detail = "正在导出会话历史。" };
             _recordingTasks[taskId] = entry; _recordingTaskOrder.Enqueue(taskId); RememberRecordingRequest(requestKey, taskId);
             entry.Work = ExportRecordingCoreAsync(entry, source.Records);
+            PruneRecordingTasks();
             return ToRecordingTask(entry);
         }
     }
@@ -1566,6 +1585,7 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
                 Path.GetFileName(fullPath), fullPath) { State = "loading", Detail = "正在读取录制文件。" };
             _recordingTasks[taskId] = entry; _recordingTaskOrder.Enqueue(taskId); RememberRecordingRequest(requestKey, taskId);
             entry.Work = ReplayRecordingCoreAsync(entry, target, speed);
+            PruneRecordingTasks();
             return ToRecordingTask(entry);
         }
     }
@@ -1575,12 +1595,18 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     {
         RequireRecordingTools();
         var entry = FindRecordingTask(taskId);
-        if (entry.State is "completed" or "failed" or "canceled") return ToRecordingTask(entry);
-        entry.State = "canceling"; entry.Detail = "正在取消并清理任务。"; entry.Cancellation.Cancel();
-        DetachRecordingSource(entry);
-        if (entry.Writer is { } writer) await writer.DisposeAsync();
+        TrafficRecordingWriter? writer;
+        lock (entry.Sync)
+        {
+            if (entry.State is "completed" or "failed" or "canceled") return ToRecordingTask(entry);
+            entry.State = "canceling"; entry.Detail = "正在取消并清理任务。"; entry.UpdatedAt = DateTimeOffset.UtcNow;
+            entry.Cancellation.Cancel();
+            DetachRecordingSource(entry);
+            writer = entry.Writer;
+        }
+        if (writer is not null) await writer.DisposeAsync();
         await AwaitRecordingWorkAsync(entry);
-        entry.State = "canceled"; entry.UpdatedAt = DateTimeOffset.UtcNow;
+        lock (entry.Sync) { entry.State = "canceled"; entry.UpdatedAt = DateTimeOffset.UtcNow; }
         return ToRecordingTask(entry);
     }
 
@@ -2880,10 +2906,15 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     private static bool IsLocalListenAddress(IPAddress address)
     {
         if (address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) || IPAddress.IsLoopback(address)) return true;
-        return NetworkInterface.GetAllNetworkInterfaces()
-            .Where(item => item.OperationalStatus == OperationalStatus.Up)
-            .SelectMany(item => item.GetIPProperties().UnicastAddresses)
-            .Any(item => item.Address.Equals(address));
+        foreach (var item in NetworkInterface.GetAllNetworkInterfaces().Where(nic => nic.OperationalStatus == OperationalStatus.Up))
+        {
+            try
+            {
+                if (item.GetIPProperties().UnicastAddresses.Any(unicast => unicast.Address.Equals(address))) return true;
+            }
+            catch (NetworkInformationException) { }
+        }
+        return false;
     }
 
     private static McpIperf3UdpStatistics? ToIperf3Udp(Iperf3UdpStatistics? statistics) => statistics is null ? null :
@@ -3153,13 +3184,24 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
 
     private void RememberRecordingRequest(string? key, string taskId)
     {
-        if (key is null) return;
-        _recordingRequests[key] = taskId;
-        while (_recordingTaskOrder.Count > 512 && _recordingTaskOrder.TryDequeue(out var oldId))
+        if (key is not null) _recordingRequests[key] = taskId;
+    }
+
+    private void PruneRecordingTasks()
+    {
+        if (_recordingTasks.Count <= 512) return;
+        var remove = _recordingTasks.Values.Where(task =>
         {
-            if (_recordingTasks.TryGetValue(oldId, out var old) && old.State is "completed" or "failed" or "canceled")
-                _recordingTasks.TryRemove(oldId, out _);
+            lock (task.Sync) return task.State is "completed" or "failed" or "canceled";
+        }).OrderBy(task => task.StartedAt).Take(_recordingTasks.Count - 512).ToArray();
+        foreach (var task in remove)
+        {
+            _recordingTasks.TryRemove(task.TaskId, out _);
+            foreach (var request in _recordingRequests.Where(pair => pair.Value == task.TaskId).ToArray())
+                _recordingRequests.TryRemove(request.Key, out _);
+            task.Cancellation.Dispose();
         }
+        while (_recordingTaskOrder.TryDequeue(out var id) && !_recordingTasks.ContainsKey(id)) { }
     }
 
     private static void CaptureRecording(RecordingTaskEntry entry, DateTimeOffset timestamp, bool received,
@@ -3167,7 +3209,7 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     {
         if (entry.Writer?.TryAppend(timestamp, received, data) != true) return;
         Interlocked.Add(ref entry.Bytes, data.Length); Interlocked.Increment(ref entry.Records);
-        entry.UpdatedAt = DateTimeOffset.UtcNow;
+        lock (entry.Sync) entry.UpdatedAt = DateTimeOffset.UtcNow;
     }
 
     private static void DetachRecordingSource(RecordingTaskEntry entry)
@@ -3180,8 +3222,8 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     private async Task AwaitRecordingWorkAsync(RecordingTaskEntry entry)
     {
         try { await entry.Work; }
-        catch (OperationCanceledException) { entry.State = "canceled"; }
-        catch (Exception ex) { entry.State = "failed"; entry.Detail = ex.Message; }
+        catch (OperationCanceledException) { lock (entry.Sync) entry.State = "canceled"; }
+        catch (Exception ex) { lock (entry.Sync) { entry.State = "failed"; entry.Detail = ex.Message; } }
     }
 
     private async Task ObserveRecordingAsync(RecordingTaskEntry entry)
@@ -3191,23 +3233,29 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
             await entry.Writer!.Completion;
             if (entry.Cancellation.IsCancellationRequested)
             {
-                entry.State = "canceled"; entry.Detail = "录制已取消。"; TryDeleteFile(entry.TemporaryPath);
+                lock (entry.Sync) { entry.State = "canceled"; entry.Detail = "录制已取消。"; }
+                TryDeleteFile(entry.TemporaryPath);
             }
             else if (entry.Writer.Failure is { } failure)
             {
-                entry.State = "failed"; entry.Detail = failure.Message; TryDeleteFile(entry.TemporaryPath);
+                lock (entry.Sync) { entry.State = "failed"; entry.Detail = failure.Message; }
+                TryDeleteFile(entry.TemporaryPath);
             }
             else
             {
                 PublishTemporaryFile(entry.TemporaryPath, entry.Path);
-                entry.State = "completed"; entry.Detail = "录制文件已保存。";
+                lock (entry.Sync) { entry.State = "completed"; entry.Detail = "录制文件已保存。"; }
             }
         }
         catch (Exception ex)
         {
-            entry.State = "failed"; entry.Detail = ex.Message; TryDeleteFile(entry.TemporaryPath);
+            lock (entry.Sync) { entry.State = "failed"; entry.Detail = ex.Message; }
+            TryDeleteFile(entry.TemporaryPath);
         }
-        finally { DetachRecordingSource(entry); entry.UpdatedAt = DateTimeOffset.UtcNow; }
+        finally
+        {
+            lock (entry.Sync) { DetachRecordingSource(entry); entry.UpdatedAt = DateTimeOffset.UtcNow; }
+        }
     }
 
     private async Task ExportRecordingCoreAsync(RecordingTaskEntry entry, IReadOnlyList<TrafficRecord> records)
@@ -3226,11 +3274,19 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
             PublishTemporaryFile(entry.TemporaryPath, entry.Path);
             Interlocked.Exchange(ref entry.Bytes, records.Sum(record => (long)record.Data.Length));
             Interlocked.Exchange(ref entry.Records, records.Count);
-            entry.State = "completed"; entry.Detail = "会话历史已导出。";
+            lock (entry.Sync) { entry.State = "completed"; entry.Detail = "会话历史已导出。"; }
         }
-        catch (OperationCanceledException) { entry.State = "canceled"; entry.Detail = "导出已取消。"; TryDeleteFile(entry.TemporaryPath); }
-        catch (Exception ex) { entry.State = "failed"; entry.Detail = ex.Message; TryDeleteFile(entry.TemporaryPath); }
-        finally { entry.UpdatedAt = DateTimeOffset.UtcNow; }
+        catch (OperationCanceledException)
+        {
+            lock (entry.Sync) { entry.State = "canceled"; entry.Detail = "导出已取消。"; }
+            TryDeleteFile(entry.TemporaryPath);
+        }
+        catch (Exception ex)
+        {
+            lock (entry.Sync) { entry.State = "failed"; entry.Detail = ex.Message; }
+            TryDeleteFile(entry.TemporaryPath);
+        }
+        finally { lock (entry.Sync) entry.UpdatedAt = DateTimeOffset.UtcNow; }
     }
 
     private async Task ReplayRecordingCoreAsync(RecordingTaskEntry entry, SerialSessionViewModel? target, double speed)
@@ -3243,19 +3299,21 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
                 recording = await TrafficRecordingFile.LoadAsync(file, entry.Cancellation.Token);
             Interlocked.Exchange(ref entry.Bytes, recording.Records.Sum(record => (long)record.Data.Length));
             Interlocked.Exchange(ref entry.Records, recording.Records.Count);
-            entry.State = "running"; entry.Detail = target is null ? "正在按原始时间回放。" : "正在向串口重发 TX。";
+            lock (entry.Sync) { entry.State = "running"; entry.Detail = target is null ? "正在按原始时间回放。" : "正在向串口重发 TX。"; }
             if (target is not null)
                 await OnUiTaskAsync(() => target.ReplayRecordingAsync(recording.Records, speed, entry.Cancellation.Token));
             else
                 await TrafficRecordingFile.ReplayAsync(recording.Records, speed, (_, token) =>
                 {
-                    token.ThrowIfCancellationRequested(); entry.UpdatedAt = DateTimeOffset.UtcNow; return Task.CompletedTask;
+                    token.ThrowIfCancellationRequested();
+                    lock (entry.Sync) entry.UpdatedAt = DateTimeOffset.UtcNow;
+                    return Task.CompletedTask;
                 }, entry.Cancellation.Token);
-            entry.State = "completed"; entry.Detail = "回放完成。";
+            lock (entry.Sync) { entry.State = "completed"; entry.Detail = "回放完成。"; }
         }
-        catch (OperationCanceledException) { entry.State = "canceled"; entry.Detail = "回放已取消。"; }
-        catch (Exception ex) { entry.State = "failed"; entry.Detail = ex.Message; }
-        finally { entry.UpdatedAt = DateTimeOffset.UtcNow; }
+        catch (OperationCanceledException) { lock (entry.Sync) { entry.State = "canceled"; entry.Detail = "回放已取消。"; } }
+        catch (Exception ex) { lock (entry.Sync) { entry.State = "failed"; entry.Detail = ex.Message; } }
+        finally { lock (entry.Sync) entry.UpdatedAt = DateTimeOffset.UtcNow; }
     }
 
     private static void PublishTemporaryFile(string temporaryPath, string path)
@@ -3638,15 +3696,26 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     }
     private async Task<McpWriteResult> WriteThroughUiAsync(TrackedSession tracked, Func<Task> write, byte[] bytes, string? requestId, CancellationToken cancellationToken, bool manualTx = false)
     {
-        var registration = tracked.BeginWrite(bytes);
+        await tracked.WaitWriteTurnAsync(cancellationToken);
         try
         {
-            await OnUiTaskAsync(write);
-            if (manualTx) tracked.AppendManualTx(bytes, registration);
-            var range = await registration.Completion.Task.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken);
-            return new McpWriteResult(tracked.SessionId, range.Start, range.Next, bytes.Length, requestId, false);
+            if (bytes.Length == 0)
+            {
+                await OnUiTaskAsync(write);
+                var last = tracked.Buffer.LastSequence;
+                return new McpWriteResult(tracked.SessionId, last, last, 0, requestId, false);
+            }
+            var registration = tracked.BeginWrite(bytes);
+            try
+            {
+                await OnUiTaskAsync(write);
+                if (manualTx) tracked.AppendManualTx(bytes, registration);
+                var range = await registration.Completion.Task.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken);
+                return new McpWriteResult(tracked.SessionId, range.Start, range.Next, bytes.Length, requestId, false);
+            }
+            finally { tracked.CancelWrite(registration); }
         }
-        finally { tracked.CancelWrite(registration); }
+        finally { tracked.ReleaseWriteTurn(); }
     }
 
     private async Task EnsureTrackedAsync() => await OnUiAsync(() => { EnsureTrackedCoreOnUi(); });
@@ -3818,12 +3887,14 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         }
     }
 
-    private sealed class Iperf3ServerHandle(string sessionId, IPAddress address, int port, string? requestId)
+    private sealed class Iperf3ServerHandle
     {
+        private readonly IPAddress _address;
         private readonly object _sync = new();
         private readonly CancellationTokenSource _stop = new();
         private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private Task _worker = Task.CompletedTask;
+        private int _stopped;
         private string _state = "启动中";
         private string _message = "正在启动 iperf3 服务端…";
         private double? _progressSeconds;
@@ -3832,10 +3903,19 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         private bool? _progressSender;
         private McpIperf3Result? _lastResult;
 
-        public string SessionId { get; } = sessionId;
-        public string Endpoint { get; } = address.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{address}]:{port}" : $"{address}:{port}";
-        public int Port { get; } = port;
-        public string? RequestId { get; } = requestId;
+        public Iperf3ServerHandle(string sessionId, IPAddress address, int port, string? requestId)
+        {
+            SessionId = sessionId;
+            _address = address;
+            Port = port;
+            RequestId = requestId;
+            Endpoint = address.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{address}]:{port}" : $"{address}:{port}";
+        }
+
+        public string SessionId { get; }
+        public string Endpoint { get; }
+        public int Port { get; }
+        public string? RequestId { get; }
         public Task Ready => _ready.Task;
 
         public void Start()
@@ -3844,7 +3924,7 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
             {
                 try
                 {
-                    await Iperf3Client.RunServerAsync(address, port,
+                    await Iperf3Client.RunServerAsync(_address, Port,
                         new Progress<Iperf3Progress>(value =>
                         {
                             lock (_sync)
@@ -3860,7 +3940,7 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
                         }),
                         new Progress<Iperf3Result>(result =>
                         {
-                            lock (_sync) _lastResult = ToIperf3Result("server", port, result.LocalUdp is not null || result.PeerUdp is not null, result);
+                            lock (_sync) _lastResult = ToIperf3Result("server", Port, result.LocalUdp is not null || result.PeerUdp is not null, result);
                         }),
                         _stop.Token);
                     lock (_sync) { _state = "已停止"; _message = "iperf3 服务端已停止。"; }
@@ -3891,6 +3971,13 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
 
         public async Task StopAsync()
         {
+            if (Interlocked.Exchange(ref _stopped, 1) != 0)
+            {
+                try { await _worker.WaitAsync(TimeSpan.FromSeconds(5)); }
+                catch (OperationCanceledException) { }
+                return;
+            }
+            _ready.TrySetCanceled();
             _stop.Cancel();
             try { await _worker.WaitAsync(TimeSpan.FromSeconds(5)); }
             catch (OperationCanceledException) { }
@@ -3923,6 +4010,7 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     private sealed class TrackedSession
     {
         private readonly object _writeGate = new();
+        private readonly SemaphoreSlim _automationWriteGate = new(1, 1);
         private WriteRegistration? _pending;
         private readonly IMqttTransportSession? _mqtt;
         public TrackedSession(string sessionId, object owner, TerminalBufferViewModel terminal)
@@ -3960,6 +4048,8 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
             if (_mqtt is not null) _mqtt.MessageReceived -= OnTransportMessage;
             else Terminal.TrafficCaptured -= OnCaptured;
         }
+        public Task WaitWriteTurnAsync(CancellationToken cancellationToken) => _automationWriteGate.WaitAsync(cancellationToken);
+        public void ReleaseWriteTurn() => _automationWriteGate.Release();
         public WriteRegistration BeginWrite(byte[] data) { var registration = new WriteRegistration(data); lock (_writeGate) _pending = registration; return registration; }
         public void AppendManualTx(byte[] data, WriteRegistration registration)
         {
