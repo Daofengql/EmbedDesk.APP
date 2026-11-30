@@ -39,6 +39,7 @@ public partial class SerialWorkspace : UserControl
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs args)
     {
         if (args.PropertyName == nameof(SerialSessionViewModel.SelectedSerialPort)) BindBuffer();
+        else if (args.PropertyName == nameof(SerialSessionViewModel.SerialTextEncoding)) RefreshReceive();
     }
     private void BindBuffer()
     {
@@ -46,9 +47,20 @@ public partial class SerialWorkspace : UserControl
         RefreshReceive();
     }
     private void DisplayOption_Changed(object sender, RoutedEventArgs args) => RefreshReceive();
+    private void EncodingSelector_SelectionChanged(object sender, SelectionChangedEventArgs args) => RefreshReceive();
+    private void WordWrap_Changed(object sender, RoutedEventArgs args)
+    {
+        if (ReceiveText is null) return;
+        ReceiveText.TextWrapping = WordWrapBox.IsChecked == true ? TextWrapping.Wrap : TextWrapping.NoWrap;
+    }
     private void RefreshReceive()
     {
-        _presenter?.Configure(new(HexDisplay.IsChecked == true, ShowTime.IsChecked == true, ShowSent.IsChecked == true), AutoScroll.IsChecked == true);
+        var encodingName = _viewModel?.SerialTextEncoding
+            ?? EncodingSelector.SelectedItem as string
+            ?? SerialEncodingCatalog.Default;
+        _presenter?.Configure(
+            new(HexDisplay.IsChecked == true, ShowTime.IsChecked == true, ShowSent.IsChecked == true, EncodingName: encodingName),
+            AutoScroll.IsChecked == true);
     }
     private async void Shell_InputReceived(object? sender, string text) { if (_viewModel is not null) await _viewModel.SendShellInputAsync(text); }
     private async void SaveReceive_Click(object sender, RoutedEventArgs e)

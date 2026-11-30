@@ -61,7 +61,12 @@ internal sealed class AppSettingsStore : IDisposable
             DataBits = row.DataBits,
             Parity = row.Parity,
             StopBits = row.StopBits,
-            Handshake = row.Handshake
+            Handshake = row.Handshake,
+            DtrEnable = row.DtrEnable,
+            RtsEnable = row.RtsEnable,
+            ReadBufferSize = row.ReadBufferSize,
+            ReadTimeoutMs = row.ReadTimeoutMs,
+            WriteTimeoutMs = row.WriteTimeoutMs
         };
         Update(document =>
         {
@@ -406,6 +411,11 @@ internal sealed class AppSettingsStore : IDisposable
         if (Enum.IsDefined(preference.Parity)) row.Parity = preference.Parity;
         if (Enum.IsDefined(preference.StopBits) && preference.StopBits != StopBits.None) row.StopBits = preference.StopBits;
         if (Enum.IsDefined(preference.Handshake)) row.Handshake = preference.Handshake;
+        row.DtrEnable = preference.DtrEnable;
+        row.RtsEnable = preference.RtsEnable;
+        if (preference.ReadBufferSize is >= 4096 and <= 1024 * 1024) row.ReadBufferSize = preference.ReadBufferSize;
+        if (preference.ReadTimeoutMs is >= 100 and <= 30000) row.ReadTimeoutMs = preference.ReadTimeoutMs;
+        if (preference.WriteTimeoutMs is >= 100 and <= 30000) row.WriteTimeoutMs = preference.WriteTimeoutMs;
     }
 
     private static AppSettingsDocument Load(string path)
@@ -755,4 +765,9 @@ internal sealed class SerialPortPreference
     public Parity Parity { get; set; } = Parity.None;
     public StopBits StopBits { get; set; } = StopBits.One;
     public Handshake Handshake { get; set; } = Handshake.None;
+    public bool DtrEnable { get; set; }
+    public bool RtsEnable { get; set; }
+    public int ReadBufferSize { get; set; } = 64 * 1024;
+    public int ReadTimeoutMs { get; set; } = 500;
+    public int WriteTimeoutMs { get; set; } = 500;
 }

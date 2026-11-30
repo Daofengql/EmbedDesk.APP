@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Text;
 using System.Windows;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using EmbedDesk.Core.Abstractions;
@@ -14,18 +15,25 @@ namespace EmbedDesk.App.ViewModels;
 /// <summary>A tab owns its connection, traffic and send jobs for its entire lifetime.</summary>
 public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
 {
+    private const int MaxCoalescedFrameBytes = 64 * 1024;
     private readonly SemaphoreSlim _sendGate = new(1, 1);
+    private readonly MemoryStream _frameBuffer = new();
     private ISerialPortChannel? _channel;
     private BoundedDispatcherQueue<(DateTimeOffset Timestamp, byte[] Data)>? _receiveQueue;
+    private DispatcherTimer? _frameTimer;
+    private DateTimeOffset _frameTimestamp;
     private CancellationTokenSource? _connecting, _jobCancellation;
     private TaskCompletionSource? _connectionCompletion;
     private Task _jobTask = Task.CompletedTask;
     private Task? _closeTask;
     private SerialPortRowViewModel? _selectedSerialPort;
     private SerialPortRowViewModel? _accessDeniedPort;
+    private SerialPinState _pinState;
+    private SerialLineEnding _lineEnding;
     private bool _busy, _disposed, _shellMode, _serialLoopEnabled, _serialSending;
-    private bool _sendHex, _appendCrLf, _queueRepeat;
-    private string _customTitle = "";
+    private bool _sendHex, _queueRepeat, _supportsPinStatus, _supportsBreak;
+    private int _frameTimeoutMs;
+    private string _customTitle = "", _textEncoding = SerialEncodingCatalog.Default, _controlError = "";
     private string _sendText = "", _interval = "1000", _jobStatus = "未运行", _status = "未连接";
 
     public SerialSessionViewModel(MainWindowViewModel owner, int number)
@@ -36,6 +44,7 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         ForceOpenSerialCommand = new AsyncRelayCommand(token => ConnectAsync(true, token), () => CanForceOpenSerial);
         CloseSelectedSerialCommand = new AsyncRelayCommand(() => CloseAsync(), () => IsOpen && !IsBusy);
         SendSelectedSerialCommand = new AsyncRelayCommand(SendCurrentAsync, () => IsOpen && !IsBusy && !_serialSending && !string.IsNullOrWhiteSpace(SerialSendText));
+        SendBreakCommand = new AsyncRelayCommand(SendBreakSignalAsync, () => IsOpen && !IsBusy && SupportsBreak);
         AddQueueItemCommand = new RelayCommand(() => SerialSendQueue.Add(new SerialSendQueueItem { Payload = SerialSendText }));
         RemoveQueueItemCommand = new RelayCommand(() => { if (SelectedQueueItem is not null) SerialSendQueue.Remove(SelectedQueueItem); });
         RunQueueCommand = new AsyncRelayCommand(RunQueueAsync, () => IsOpen && !IsBusy && !_serialSending);
@@ -68,14 +77,85 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         && ReferenceEquals(port, _accessDeniedPort) && Owner.CanRecoverSerialPort(port);
     public string Status { get => _status; private set { if (SetProperty(ref _status, value)) { OnPropertyChanged(nameof(Detail)); OnPropertyChanged(nameof(StatusLabel)); OnPropertyChanged(nameof(ConnectionError)); } } }
     public string StatusLabel => Status.StartsWith("连接失败", StringComparison.Ordinal) ? "连接失败" : Status.StartsWith("连接中断", StringComparison.Ordinal) ? "连接中断" : Status;
-    public string ConnectionError => StatusLabel is "连接失败" or "连接中断" ? Status : "";
+    public string ConnectionError => StatusLabel is "连接失败" or "连接中断" ? Status : _controlError;
     public string SerialJobStatus { get => _jobStatus; private set => SetProperty(ref _jobStatus, value); }
     public string SerialSendText { get => _sendText; set { if (SetProperty(ref _sendText, value)) SendSelectedSerialCommand.NotifyCanExecuteChanged(); } }
     public bool SerialSendAsHex { get => _sendHex; set => SetProperty(ref _sendHex, value); }
-    public bool SerialAppendCrLf { get => _appendCrLf; set => SetProperty(ref _appendCrLf, value); }
+    public string SerialTextEncoding
+    {
+        get => _textEncoding;
+        set => SetProperty(ref _textEncoding, SerialEncodingCatalog.Normalize(value));
+    }
+    public SerialLineEnding SerialLineEnding
+    {
+        get => _lineEnding;
+        set
+        {
+            if (!SetProperty(ref _lineEnding, value)) return;
+            OnPropertyChanged(nameof(SerialAppendCrLf));
+        }
+    }
+    public bool SerialAppendCrLf
+    {
+        get => _lineEnding == SerialLineEnding.CrLf;
+        set => SerialLineEnding = value ? SerialLineEnding.CrLf : SerialLineEnding.None;
+    }
+    public int FrameTimeoutMs
+    {
+        get => _frameTimeoutMs;
+        set
+        {
+            var clamped = Math.Clamp(value, 0, 1000);
+            if (!SetProperty(ref _frameTimeoutMs, clamped)) return;
+            if (clamped == 0) FlushFrameBuffer();
+        }
+    }
+    public bool LiveDtrEnable
+    {
+        get => SelectedSerialPort?.DtrEnable ?? false;
+        set
+        {
+            if (SelectedSerialPort is not { } port || port.DtrEnable == value) return;
+            var previous = port.DtrEnable;
+            port.DtrEnable = value;
+            OnPropertyChanged();
+            if (IsOpen) _ = ApplyControlLinesAsync(port, value, port.RtsEnable, previous, port.RtsEnable);
+        }
+    }
+    public bool LiveRtsEnable
+    {
+        get => SelectedSerialPort?.RtsEnable ?? false;
+        set
+        {
+            if (SelectedSerialPort is not { } port || port.RtsEnable == value) return;
+            var previous = port.RtsEnable;
+            port.RtsEnable = value;
+            OnPropertyChanged();
+            if (IsOpen) _ = ApplyControlLinesAsync(port, port.DtrEnable, value, port.DtrEnable, previous);
+        }
+    }
+    public bool CanToggleDtr => SelectedSerialPort is not null && !IsBusy && (!IsOpen || _channel is ISerialPortControl);
+    public bool CanToggleRts => SelectedSerialPort is { } port && !IsBusy
+        && port.Handshake is not (System.IO.Ports.Handshake.RequestToSend or System.IO.Ports.Handshake.RequestToSendXOnXOff)
+        && (!IsOpen || _channel is ISerialPortControl);
+    public bool CtsHolding => _pinState.CtsHolding;
+    public bool DsrHolding => _pinState.DsrHolding;
+    public bool CarrierDetect => _pinState.CarrierDetect;
+    public bool SupportsPinStatus { get => _supportsPinStatus; private set => SetProperty(ref _supportsPinStatus, value); }
+    public bool SupportsBreak { get => _supportsBreak; private set => SetProperty(ref _supportsBreak, value); }
     public string SerialIntervalMs { get => _interval; set => SetProperty(ref _interval, value); }
     public bool QueueRepeat { get => _queueRepeat; set => SetProperty(ref _queueRepeat, value); }
-    public bool ShellMode { get => _shellMode; set { if (SetProperty(ref _shellMode, value)) { OnPropertyChanged(nameof(NormalMode)); StopJob(); } } }
+    public bool ShellMode
+    {
+        get => _shellMode;
+        set
+        {
+            if (!SetProperty(ref _shellMode, value)) return;
+            if (value) FlushFrameBuffer();
+            OnPropertyChanged(nameof(NormalMode));
+            StopJob();
+        }
+    }
     public bool NormalMode { get => !ShellMode; set { if (value) ShellMode = false; } }
     public bool SerialLoopEnabled
     {
@@ -104,6 +184,8 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
             SetProperty(ref _selectedSerialPort, value);
             _accessDeniedPort = null;
             if (value is not null) value.PropertyChanged += PortChanged;
+            _controlError = "";
+            OnPropertyChanged(nameof(ConnectionError));
             Status = "未连接";
             OnPropertyChanged(nameof(Title)); OnPropertyChanged(nameof(Detail)); NotifyState();
         }
@@ -113,6 +195,7 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
     public IAsyncRelayCommand ForceOpenSerialCommand { get; }
     public IAsyncRelayCommand CloseSelectedSerialCommand { get; }
     public IAsyncRelayCommand SendSelectedSerialCommand { get; }
+    public IAsyncRelayCommand SendBreakCommand { get; }
     public IRelayCommand AddQueueItemCommand { get; }
     public IRelayCommand RemoveQueueItemCommand { get; }
     public IAsyncRelayCommand RunQueueCommand { get; }
@@ -181,16 +264,33 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
                 Status = "正在重新连接";
             }
             _accessDeniedPort = null;
+            _controlError = "";
+            OnPropertyChanged(nameof(ConnectionError));
             var channel = Owner.CreateSerialChannel(port);
             _channel = channel;
             _receiveQueue = new(Application.Current?.Dispatcher,
-                item => { if (!_disposed && ReferenceEquals(channel, _channel)) Terminal.Add(item.Timestamp, true, item.Data); },
+                item => HandleReceivedChunk(channel, item.Timestamp, item.Data),
                 () => { if (ReferenceEquals(channel, _channel)) _ = CloseAsync("连接中断：接收处理速度不足，请降低发送速率。"); });
             channel.DataReceived += OnDataReceived;
             if (channel is ISerialPortFaultNotifier notifier) notifier.Faulted += OnChannelFaulted;
+            if (channel is ISerialPortPinStatus pinStatus) pinStatus.PinStateChanged += OnPinStateChanged;
             await Task.Run(() => channel.OpenAsync(cancellation.Token), cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             port.IsOpen = true; Status = "已连接";
+            if (channel is ISerialPortPinStatus openedPinStatus)
+            {
+                SupportsPinStatus = true;
+                SupportsBreak = true;
+                _pinState = openedPinStatus.PinState;
+            }
+            else
+            {
+                SupportsPinStatus = false;
+                SupportsBreak = false;
+                _pinState = default;
+            }
+            NotifyPinState();
+            NotifyState();
             Owner.AddSerialLog($"已打开 {port.PortName} @ {port.EffectiveBaudRate}", TransportEventKind.Connected);
         }
         catch (Exception ex)
@@ -238,22 +338,81 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
     {
         var channel = _channel; _channel = null;
         _receiveQueue?.Dispose(); _receiveQueue = null;
+        FlushFrameBuffer();
         try
         {
             if (channel is not null)
             {
                 channel.DataReceived -= OnDataReceived;
                 if (channel is ISerialPortFaultNotifier notifier) notifier.Faulted -= OnChannelFaulted;
+                if (channel is ISerialPortPinStatus pinStatus) pinStatus.PinStateChanged -= OnPinStateChanged;
                 await Task.Run(async () => await channel.DisposeAsync());
             }
         }
         catch (Exception ex) { Owner.AddSerialLog($"{Title} 关闭失败: {ex.Message}", TransportEventKind.Error); }
         finally
         {
+            _pinState = default;
+            SupportsPinStatus = false;
+            SupportsBreak = false;
+            NotifyPinState();
             if (SelectedSerialPort is not null) SelectedSerialPort.IsOpen = false;
             Owner.ReleaseSerialPort(this);
             NotifyState();
         }
+    }
+
+    private void HandleReceivedChunk(ISerialPortChannel channel, DateTimeOffset timestamp, byte[] data)
+    {
+        if (_disposed || !ReferenceEquals(channel, _channel) || data.Length == 0) return;
+        if (FrameTimeoutMs <= 0 || ShellMode)
+        {
+            FlushFrameBuffer();
+            Terminal.Add(timestamp, true, data);
+            return;
+        }
+        if (_frameBuffer.Length == 0) _frameTimestamp = timestamp;
+        if (_frameBuffer.Length + data.Length > MaxCoalescedFrameBytes)
+        {
+            FlushFrameBuffer();
+            _frameTimestamp = timestamp;
+        }
+        _frameBuffer.Write(data, 0, data.Length);
+        if (_frameBuffer.Length >= MaxCoalescedFrameBytes) FlushFrameBuffer();
+        else RestartFrameTimer();
+    }
+
+    private void RestartFrameTimer()
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null)
+        {
+            FlushFrameBuffer();
+            return;
+        }
+        if (_frameTimer is null)
+        {
+            _frameTimer = new DispatcherTimer(DispatcherPriority.Normal, dispatcher);
+            _frameTimer.Tick += (_, _) => FlushFrameBuffer();
+        }
+        _frameTimer.Stop();
+        _frameTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(1, FrameTimeoutMs));
+        _frameTimer.Start();
+    }
+
+    private void FlushFrameBuffer()
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.BeginInvoke(new Action(FlushFrameBuffer));
+            return;
+        }
+        _frameTimer?.Stop();
+        if (_frameBuffer.Length == 0) return;
+        var payload = _frameBuffer.ToArray();
+        _frameBuffer.SetLength(0);
+        if (!_disposed) Terminal.Add(_frameTimestamp, true, payload);
     }
 
     private void OnDataReceived(object? sender, ReadOnlyMemory<byte> data)
@@ -262,6 +421,17 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         var queue = _receiveQueue;
         var timestamp = DateTimeOffset.Now;
         queue?.Post(() => (timestamp, data.ToArray()), data.Length);
+    }
+    private void OnPinStateChanged(object? sender, SerialPinState state)
+    {
+        void Handle()
+        {
+            if (_disposed || !ReferenceEquals(sender, _channel)) return;
+            _pinState = state;
+            NotifyPinState();
+        }
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess()) Handle(); else dispatcher.BeginInvoke(new Action(Handle));
     }
     private void OnChannelFaulted(object? sender, string error)
     {
@@ -312,13 +482,65 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         var channel = _channel ?? throw new InvalidOperationException("串口会话尚未连接。");
         if (channel is not ISerialPortControl control) throw new NotSupportedException("当前串口通道不支持 DTR/RTS 控制。");
         await control.SetControlLinesAsync(dtr, rts, token);
+        if (SelectedSerialPort is { } port)
+        {
+            port.DtrEnable = dtr;
+            port.RtsEnable = rts;
+            OnPropertyChanged(nameof(LiveDtrEnable));
+            OnPropertyChanged(nameof(LiveRtsEnable));
+        }
+    }
+
+    private async Task ApplyControlLinesAsync(SerialPortRowViewModel port, bool dtr, bool rts, bool previousDtr, bool previousRts)
+    {
+        var channel = _channel;
+        if (!IsOpen || channel is not ISerialPortControl control) return;
+        _controlError = "";
+        OnPropertyChanged(nameof(ConnectionError));
+        try
+        {
+            await control.SetControlLinesAsync(dtr, rts, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(SelectedSerialPort, port))
+            {
+                port.DtrEnable = previousDtr;
+                port.RtsEnable = previousRts;
+                OnPropertyChanged(nameof(LiveDtrEnable));
+                OnPropertyChanged(nameof(LiveRtsEnable));
+            }
+            _controlError = $"控制线设置失败：{ex.Message}";
+            OnPropertyChanged(nameof(ConnectionError));
+            Owner.AddSerialLog($"{Title} 控制线设置失败: {ex.Message}", TransportEventKind.Error);
+        }
+    }
+
+    private async Task SendBreakSignalAsync(CancellationToken token)
+    {
+        var channel = _channel;
+        if (!IsOpen || IsBusy || channel is not ISerialPortPinStatus pinStatus) return;
+        _controlError = "";
+        OnPropertyChanged(nameof(ConnectionError));
+        try
+        {
+            await Task.Run(() => pinStatus.SendBreakAsync(250, token), token);
+            Owner.AddSerialLog($"{Title} 已发送 Break 信号", TransportEventKind.Info);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            _controlError = $"Break 发送失败：{ex.Message}";
+            OnPropertyChanged(nameof(ConnectionError));
+            Owner.AddSerialLog($"{Title} Break 发送失败: {ex.Message}", TransportEventKind.Error);
+        }
     }
 
     internal SerialPortRowViewModel? FindPort(string portName) => SerialPorts.FirstOrDefault(item => string.Equals(item.PortName, portName, StringComparison.OrdinalIgnoreCase));
     private async Task SendCurrentAsync(CancellationToken token)
     {
         if (!IsOpen || _serialSending || string.IsNullOrEmpty(SerialSendText)) return;
-        try { await SendBytesAsync(SendPayload.Encode(SerialSendText, SerialSendAsHex, SerialAppendCrLf), token); }
+        try { await SendBytesAsync(SendPayload.Encode(SerialSendText, SerialSendAsHex, SerialLineEnding, SerialTextEncoding), token); }
         catch (OperationCanceledException) { }
         catch (Exception ex) { ReportSendFailure(ex); }
     }
@@ -382,7 +604,7 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
                 {
                     cancellation.Token.ThrowIfCancellationRequested();
                     SerialJobStatus = loop ? "循环发送中" : $"队列发送 {index + 1}/{items.Length}";
-                    await SendBytesAsync(SendPayload.Encode(payloads[index], SerialSendAsHex, SerialAppendCrLf), cancellation.Token);
+                    await SendBytesAsync(SendPayload.Encode(payloads[index], SerialSendAsHex, SerialLineEnding, SerialTextEncoding), cancellation.Token);
                     await Task.Delay(Math.Max(50, int.TryParse(SerialIntervalMs, out var ms) ? ms : 1000), cancellation.Token);
                 }
             } while (loop || QueueRepeat);
@@ -410,20 +632,34 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
     private void PortChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(SerialPortRowViewModel.IsOpen) or nameof(SerialPortRowViewModel.IsAvailable) or nameof(SerialPortRowViewModel.IsShared)) NotifyState();
+        if (e.PropertyName is nameof(SerialPortRowViewModel.DtrEnable)) OnPropertyChanged(nameof(LiveDtrEnable));
+        if (e.PropertyName is nameof(SerialPortRowViewModel.RtsEnable)) OnPropertyChanged(nameof(LiveRtsEnable));
+        if (e.PropertyName is nameof(SerialPortRowViewModel.Handshake)) OnPropertyChanged(nameof(CanToggleRts));
         if (e.PropertyName is nameof(SerialPortRowViewModel.BaudRate) or nameof(SerialPortRowViewModel.CustomBaudRate)) OnPropertyChanged(nameof(SelectedSerialPort));
+    }
+    private void NotifyPinState()
+    {
+        OnPropertyChanged(nameof(CtsHolding));
+        OnPropertyChanged(nameof(DsrHolding));
+        OnPropertyChanged(nameof(CarrierDetect));
     }
     private void NotifyState()
     {
         OnPropertyChanged(nameof(IsOpen)); OnPropertyChanged(nameof(CanConfigure));
+        OnPropertyChanged(nameof(CanToggleDtr)); OnPropertyChanged(nameof(CanToggleRts));
+        OnPropertyChanged(nameof(LiveDtrEnable)); OnPropertyChanged(nameof(LiveRtsEnable));
         OnPropertyChanged(nameof(CanForceOpenSerial)); ForceOpenSerialCommand.NotifyCanExecuteChanged();
         OpenSelectedSerialCommand.NotifyCanExecuteChanged(); CloseSelectedSerialCommand.NotifyCanExecuteChanged();
         SendSelectedSerialCommand.NotifyCanExecuteChanged(); RunQueueCommand.NotifyCanExecuteChanged();
+        SendBreakCommand.NotifyCanExecuteChanged();
     }
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
         _disposed = true;
         await CloseAsync();
+        _frameTimer?.Stop();
+        _frameBuffer.Dispose();
         if (_selectedSerialPort is not null) _selectedSerialPort.PropertyChanged -= PortChanged;
     }
 }

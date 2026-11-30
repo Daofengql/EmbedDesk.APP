@@ -50,7 +50,7 @@ public sealed class SharedSerialPortService : ISerialPortService, ISerialPortSha
     {
         if (_inner is ISerialPortChangeNotifier notifier) notifier.PortsChanged -= OnPortsChanged;
     }
-    private sealed class ReservedChannel : ISerialPortChannel, ISerialPortControl, ISerialPortConfiguration, ISerialPortFaultNotifier
+    private sealed class ReservedChannel : ISerialPortChannel, ISerialPortControl, ISerialPortConfiguration, ISerialPortFaultNotifier, ISerialPortPinStatus
     {
         private readonly SharedSerialPortService owner;
         private readonly ISerialPortChannel inner;
@@ -61,16 +61,20 @@ public sealed class SharedSerialPortService : ISerialPortService, ISerialPortSha
             this.owner = owner; this.inner = inner; this.shared = shared; portName = inner.Settings.PortName;
             inner.DataReceived += OnReceived;
             if (inner is ISerialPortFaultNotifier notifier) notifier.Faulted += OnFaulted;
+            if (inner is ISerialPortPinStatus pinStatus) pinStatus.PinStateChanged += OnPinStateChanged;
         }
         private readonly SemaphoreSlim _operations = new(1, 1);
         private bool _acquired, _disposed;
         public string Id => inner.Id;
         public SerialPortSettings Settings => inner.Settings;
         public bool IsOpen => inner.IsOpen;
+        public SerialPinState PinState => inner is ISerialPortPinStatus pinStatus ? pinStatus.PinState : default;
         public event EventHandler<ReadOnlyMemory<byte>>? DataReceived;
         public event EventHandler<string>? Faulted;
+        public event EventHandler<SerialPinState>? PinStateChanged;
         private void OnReceived(object? sender, ReadOnlyMemory<byte> bytes) => DataReceived?.Invoke(this, bytes);
         private void OnFaulted(object? sender, string error) => Faulted?.Invoke(this, error);
+        private void OnPinStateChanged(object? sender, SerialPinState state) => PinStateChanged?.Invoke(this, state);
         public async Task OpenAsync(CancellationToken cancellationToken = default)
         {
             await _operations.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -101,6 +105,8 @@ public sealed class SharedSerialPortService : ISerialPortService, ISerialPortSha
             inner is ISerialPortControl control ? control.SetBaudRateAsync(baudRate, cancellationToken) : throw new NotSupportedException("设备不支持波特率设置。");
         public Task ConfigureAsync(SerialPortSettings settings, CancellationToken cancellationToken = default) =>
             inner is ISerialPortConfiguration configuration ? configuration.ConfigureAsync(settings, cancellationToken) : throw new NotSupportedException("设备不支持在线修改串口参数。");
+        public Task SendBreakAsync(int durationMilliseconds = 250, CancellationToken cancellationToken = default) =>
+            inner is ISerialPortPinStatus pinStatus ? pinStatus.SendBreakAsync(durationMilliseconds, cancellationToken) : throw new NotSupportedException("设备不支持发送 Break 信号。");
         public async ValueTask DisposeAsync()
         {
             await _operations.WaitAsync().ConfigureAwait(false);
@@ -109,6 +115,7 @@ public sealed class SharedSerialPortService : ISerialPortService, ISerialPortSha
                 if (_disposed) return; _disposed = true;
                 inner.DataReceived -= OnReceived;
                 if (inner is ISerialPortFaultNotifier notifier) notifier.Faulted -= OnFaulted;
+                if (inner is ISerialPortPinStatus pinStatus) pinStatus.PinStateChanged -= OnPinStateChanged;
                 try { await inner.DisposeAsync().ConfigureAwait(false); }
                 finally { if (_acquired) owner.Release(portName); _acquired = false; }
             }

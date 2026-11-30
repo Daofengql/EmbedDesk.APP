@@ -37,6 +37,17 @@ public interface ISerialPortControl
     Task SetBaudRateAsync(int baudRate, CancellationToken cancellationToken = default);
 }
 
+/// <summary>Live modem input line state reported by a serial channel.</summary>
+public readonly record struct SerialPinState(bool CtsHolding, bool DsrHolding, bool CarrierDetect);
+
+/// <summary>Optional live modem pin status and Break signal support for local serial channels.</summary>
+public interface ISerialPortPinStatus
+{
+    SerialPinState PinState { get; }
+    event EventHandler<SerialPinState>? PinStateChanged;
+    Task SendBreakAsync(int durationMilliseconds = 250, CancellationToken cancellationToken = default);
+}
+
 /// <summary>Applies framing and control lines to an already open serial port.</summary>
 public interface ISerialPortConfiguration
 {

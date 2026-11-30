@@ -174,6 +174,11 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
     public System.IO.Ports.Parity[] ParityOptions { get; } = [System.IO.Ports.Parity.None, System.IO.Ports.Parity.Odd, System.IO.Ports.Parity.Even, System.IO.Ports.Parity.Mark, System.IO.Ports.Parity.Space];
     public System.IO.Ports.StopBits[] StopBitsOptions { get; } = [System.IO.Ports.StopBits.One, System.IO.Ports.StopBits.OnePointFive, System.IO.Ports.StopBits.Two];
     public System.IO.Ports.Handshake[] HandshakeOptions { get; } = [System.IO.Ports.Handshake.None, System.IO.Ports.Handshake.RequestToSend, System.IO.Ports.Handshake.XOnXOff, System.IO.Ports.Handshake.RequestToSendXOnXOff];
+    public string[] SerialEncodingOptions => SerialEncodingCatalog.Options;
+    public SerialLineEnding[] SerialLineEndingOptions { get; } = [SerialLineEnding.None, SerialLineEnding.CrLf, SerialLineEnding.Lf, SerialLineEnding.Cr];
+    public int[] ReadBufferSizeOptions { get; } = [4096, 16384, 65536, 262144, 1048576];
+    public int[] FrameTimeoutOptions { get; } = [0, 10, 20, 50, 100, 200];
+    public int[] SerialTimeoutOptions { get; } = [200, 500, 1000, 3000];
     public bool HasSerialPorts => SerialPorts.Count > 0;
     public ObservableCollection<SerialSessionViewModel> SerialSessions { get; } = [];
     public IRelayCommand AddSerialSessionCommand { get; }

@@ -8,7 +8,7 @@ using EmbedDesk.App.ViewModels;
 
 namespace EmbedDesk.App.Controls;
 
-internal readonly record struct TrafficDisplayOptions(bool Hex, bool Time, bool Sent, bool SeparateMessages = false);
+internal readonly record struct TrafficDisplayOptions(bool Hex, bool Time, bool Sent, bool SeparateMessages = false, string EncodingName = "UTF-8");
 
 /// <summary>Append new traffic in UI batches; hidden views do no formatting or layout work.</summary>
 internal sealed class BufferedTrafficPresenter
@@ -17,9 +17,9 @@ internal sealed class BufferedTrafficPresenter
     private readonly TextBox _text;
     private readonly DispatcherTimer _timer;
     private readonly List<TrafficEntryViewModel> _pending = [];
-    private readonly Decoder _rx = Encoding.UTF8.GetDecoder(), _tx = Encoding.UTF8.GetDecoder();
+    private Decoder _rx = Encoding.UTF8.GetDecoder(), _tx = Encoding.UTF8.GetDecoder();
     private TerminalBufferViewModel? _buffer;
-    private TrafficDisplayOptions _options;
+    private TrafficDisplayOptions _options = new(false, false, false, false, "UTF-8");
     private bool _replay = true, _attached, _autoScroll;
     private int _characters, _pendingBytes;
 
@@ -43,7 +43,17 @@ internal sealed class BufferedTrafficPresenter
     public void Configure(TrafficDisplayOptions options, bool autoScroll)
     {
         _autoScroll = autoScroll;
-        if (_options != options) { _options = options; Invalidate(); }
+        if (_options != options)
+        {
+            if (!string.Equals(_options.EncodingName, options.EncodingName, StringComparison.OrdinalIgnoreCase))
+            {
+                var encoding = SerialEncodingCatalog.Resolve(options.EncodingName);
+                _rx = encoding.GetDecoder();
+                _tx = encoding.GetDecoder();
+            }
+            _options = options;
+            Invalidate();
+        }
         else if (autoScroll && _text.IsVisible) _text.ScrollToEnd();
     }
 
@@ -92,7 +102,8 @@ internal sealed class BufferedTrafficPresenter
             if (_options.Hex) builder.Append(entry.DisplayHex);
             else
             {
-                var characters = ArrayPool<char>.Shared.Rent(Encoding.UTF8.GetMaxCharCount(entry.Data.Length));
+                var encoding = SerialEncodingCatalog.Resolve(_options.EncodingName);
+                var characters = ArrayPool<char>.Shared.Rent(encoding.GetMaxCharCount(entry.Data.Length));
                 try
                 {
                     var decoder = entry.IsReceived ? _rx : _tx;

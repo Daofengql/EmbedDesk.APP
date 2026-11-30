@@ -17,6 +17,8 @@ public sealed class SerialPortSettings
     public bool DtrEnable { get; init; }
     public bool RtsEnable { get; init; }
     public int ReadBufferSize { get; init; } = 64 * 1024;
+    public int ReadTimeoutMs { get; init; } = 500;
+    public int WriteTimeoutMs { get; init; } = 500;
 }
 
 public enum SerialBridgeMode

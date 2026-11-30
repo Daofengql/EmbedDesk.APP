@@ -158,7 +158,12 @@ internal static class AppSettingsChecks
                         DataBits = 7,
                         Parity = Parity.Even,
                         StopBits = StopBits.Two,
-                        Handshake = Handshake.None
+                        Handshake = Handshake.None,
+                        DtrEnable = true,
+                        RtsEnable = true,
+                        ReadBufferSize = 262144,
+                        ReadTimeoutMs = 2000,
+                        WriteTimeoutMs = 1000
                     };
                 });
                 store.SaveNetworkPreset(new NetworkConnectionPreset
@@ -287,8 +292,10 @@ internal static class AppSettingsChecks
             Require(saved.RemoteSessionPaneWidth == 204 && !saved.RemoteSessionPaneExpanded,
                 "remote session pane preferences round-trip");
             Require(saved.SerialPorts.TryGetValue("com7", out var serial) && serial.BaudRate == 230400
-                && serial.DataBits == 7 && serial.Parity == Parity.Even && serial.StopBits == StopBits.Two,
-                "per-port serial communication parameters round-trip case-insensitively");
+                && serial.DataBits == 7 && serial.Parity == Parity.Even && serial.StopBits == StopBits.Two
+                && serial.DtrEnable && serial.RtsEnable && serial.ReadBufferSize == 262144
+                && serial.ReadTimeoutMs == 2000 && serial.WriteTimeoutMs == 1000,
+                "per-port serial communication, control-line, buffer and timeout parameters round-trip case-insensitively");
             Require(saved.NetworkPresets.Single().Name == "本机 TCP" && saved.NetworkPresets[0].LocalPort == 19000
                 && saved.NetworkPresets[0].ClientLocalAddress == "127.0.0.1",
                 "network connection presets round-trip with a client source address and no session data");

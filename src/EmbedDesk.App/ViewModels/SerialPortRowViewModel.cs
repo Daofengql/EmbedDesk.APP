@@ -18,6 +18,9 @@ public sealed class SerialPortRowViewModel : ObservableObject
     private System.IO.Ports.Handshake _handshake;
     private bool _dtrEnable;
     private bool _rtsEnable;
+    private int _readBufferSize = 64 * 1024;
+    private int _readTimeoutMs = 500;
+    private int _writeTimeoutMs = 500;
 
     public SerialPortRowViewModel(SerialPortDescriptor descriptor)
     {
@@ -42,6 +45,9 @@ public sealed class SerialPortRowViewModel : ObservableObject
     public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
     public bool DtrEnable { get => _dtrEnable; set { if (SetProperty(ref _dtrEnable, value)) SettingsChanged?.Invoke(this); } }
     public bool RtsEnable { get => _rtsEnable; set { if (SetProperty(ref _rtsEnable, value)) SettingsChanged?.Invoke(this); } }
+    public int ReadBufferSize { get => _readBufferSize; set { if (SetProperty(ref _readBufferSize, Math.Clamp(value, 4096, 1024 * 1024))) SettingsChanged?.Invoke(this); } }
+    public int ReadTimeoutMs { get => _readTimeoutMs; set { if (SetProperty(ref _readTimeoutMs, Math.Clamp(value, 100, 30000))) SettingsChanged?.Invoke(this); } }
+    public int WriteTimeoutMs { get => _writeTimeoutMs; set { if (SetProperty(ref _writeTimeoutMs, Math.Clamp(value, 100, 30000))) SettingsChanged?.Invoke(this); } }
     public bool IsOpen
     {
         get => _isOpen;
@@ -76,6 +82,9 @@ public sealed class SerialPortRowViewModel : ObservableObject
         StopBits = StopBits,
         Handshake = Handshake,
         DtrEnable = DtrEnable,
-        RtsEnable = RtsEnable
+        RtsEnable = RtsEnable,
+        ReadBufferSize = ReadBufferSize,
+        ReadTimeoutMs = ReadTimeoutMs,
+        WriteTimeoutMs = WriteTimeoutMs
     };
 }

@@ -93,7 +93,7 @@ public sealed class SerialPortService : ISerialPortService, ISerialPortChangeNot
     }
 }
 
-internal sealed class SerialPortChannel : ISerialPortChannel, ISerialPortControl, ISerialPortConfiguration
+internal sealed class SerialPortChannel : ISerialPortChannel, ISerialPortControl, ISerialPortConfiguration, ISerialPortPinStatus
 {
     private readonly SerialPort _port;
     private int _disposed;
@@ -107,16 +107,18 @@ internal sealed class SerialPortChannel : ISerialPortChannel, ISerialPortControl
             Handshake = settings.Handshake,
             DtrEnable = settings.DtrEnable,
             RtsEnable = settings.RtsEnable,
-            ReadBufferSize = settings.ReadBufferSize,
-            ReadTimeout = 500,
-            WriteTimeout = 500
+            ReadBufferSize = Math.Clamp(settings.ReadBufferSize, 4096, 1024 * 1024),
+            ReadTimeout = Math.Clamp(settings.ReadTimeoutMs, 100, 30000),
+            WriteTimeout = Math.Clamp(settings.WriteTimeoutMs, 100, 30000)
         };
     }
 
     public string Id { get; }
     public SerialPortSettings Settings { get; private set; }
     public bool IsOpen => _port.IsOpen;
+    public SerialPinState PinState { get; private set; }
     public event EventHandler<ReadOnlyMemory<byte>>? DataReceived;
+    public event EventHandler<SerialPinState>? PinStateChanged;
 
     public Task OpenAsync(CancellationToken cancellationToken = default)
     {
@@ -125,7 +127,9 @@ internal sealed class SerialPortChannel : ISerialPortChannel, ISerialPortControl
         if (!_port.IsOpen)
         {
             _port.DataReceived += OnDataReceived;
+            _port.PinChanged += OnPinChanged;
             _port.Open();
+            PublishPinState();
         }
         return Task.CompletedTask;
     }
@@ -136,8 +140,11 @@ internal sealed class SerialPortChannel : ISerialPortChannel, ISerialPortControl
         if (_port.IsOpen)
         {
             _port.DataReceived -= OnDataReceived;
+            _port.PinChanged -= OnPinChanged;
             _port.Close();
         }
+        PinState = default;
+        PinStateChanged?.Invoke(this, PinState);
         return Task.CompletedTask;
     }
 
@@ -165,12 +172,42 @@ internal sealed class SerialPortChannel : ISerialPortChannel, ISerialPortControl
         cancellationToken.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
         if (!_port.IsOpen) throw new InvalidOperationException("Serial port is not open.");
-        if (_port.Handshake is Handshake.RequestToSend or Handshake.RequestToSendXOnXOff)
-            throw new InvalidOperationException("请先禁用硬件流控，再使用 Bootloader 复位控制。");
+        var hardwareRts = _port.Handshake is Handshake.RequestToSend or Handshake.RequestToSendXOnXOff;
+        if (hardwareRts && rtsEnable != _port.RtsEnable)
+            throw new InvalidOperationException("请先禁用硬件流控，再手动修改 RTS 控制线。");
         _port.DtrEnable = dtrEnable;
-        _port.RtsEnable = rtsEnable;
+        if (!hardwareRts) _port.RtsEnable = rtsEnable;
         UpdateSettings();
         return Task.CompletedTask;
+    }
+
+    public async Task SendBreakAsync(int durationMilliseconds = 250, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        if (!_port.IsOpen) throw new InvalidOperationException("Serial port is not open.");
+        var duration = Math.Clamp(durationMilliseconds, 20, 2000);
+        _port.BreakState = true;
+        try { await Task.Delay(duration, cancellationToken).ConfigureAwait(false); }
+        finally
+        {
+            try { if (_port.IsOpen) _port.BreakState = false; }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or ObjectDisposedException) { }
+        }
+    }
+
+    private void OnPinChanged(object sender, SerialPinChangedEventArgs e) => PublishPinState();
+
+    private void PublishPinState()
+    {
+        try
+        {
+            if (!_port.IsOpen) return;
+            var next = new SerialPinState(_port.CtsHolding, _port.DsrHolding, _port.CDHolding);
+            PinState = next;
+            PinStateChanged?.Invoke(this, next);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or ObjectDisposedException) { }
     }
 
     public Task SetBaudRateAsync(int baudRate, CancellationToken cancellationToken = default)
@@ -189,7 +226,7 @@ internal sealed class SerialPortChannel : ISerialPortChannel, ISerialPortControl
         PortName = Settings.PortName, BaudRate = _port.BaudRate,
         DataBits = Settings.DataBits, Parity = Settings.Parity, StopBits = Settings.StopBits,
         Handshake = Settings.Handshake, DtrEnable = _port.DtrEnable, RtsEnable = _port.RtsEnable,
-        ReadBufferSize = Settings.ReadBufferSize
+        ReadBufferSize = Settings.ReadBufferSize, ReadTimeoutMs = Settings.ReadTimeoutMs, WriteTimeoutMs = Settings.WriteTimeoutMs
     };
 
     public Task ConfigureAsync(SerialPortSettings settings, CancellationToken cancellationToken = default)

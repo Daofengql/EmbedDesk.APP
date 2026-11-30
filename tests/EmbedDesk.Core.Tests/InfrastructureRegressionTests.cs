@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using EmbedDesk.Core.Abstractions;
 using EmbedDesk.Core.Models;
 using EmbedDesk.Infrastructure.Diagnostics;
 using EmbedDesk.Infrastructure.Networking;
@@ -90,5 +91,22 @@ public sealed class InfrastructureRegressionTests
         await using var service = new LanFileService();
         var servers = await service.DiscoverAsync(TimeSpan.FromMilliseconds(150));
         Assert.NotNull(servers);
+    }
+
+    [Fact]
+    public void SerialPortSettingsAndPinStateExposeExpectedDefaults()
+    {
+        var settings = new SerialPortSettings { PortName = "COM5" };
+        Assert.Equal(64 * 1024, settings.ReadBufferSize);
+        Assert.Equal(500, settings.ReadTimeoutMs);
+        Assert.Equal(500, settings.WriteTimeoutMs);
+        Assert.False(settings.DtrEnable);
+        Assert.False(settings.RtsEnable);
+
+        var pins = new SerialPinState(CtsHolding: true, DsrHolding: false, CarrierDetect: true);
+        Assert.True(pins.CtsHolding);
+        Assert.False(pins.DsrHolding);
+        Assert.True(pins.CarrierDetect);
+        Assert.Equal(new SerialPinState(true, false, true), pins);
     }
 }

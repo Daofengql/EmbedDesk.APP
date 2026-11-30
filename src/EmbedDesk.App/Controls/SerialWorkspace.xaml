@@ -14,6 +14,47 @@
         </Style>
         <local:SerialOptionLabelConverter x:Key="OptionLabel" />
         <Style x:Key="FieldLabel" TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource MutedBrush}" /><Setter Property="Margin" Value="0,0,0,3" /><Setter Property="FontSize" Value="12" /></Style>
+        <Style x:Key="ExpandToggleStyle" TargetType="ToggleButton">
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="3" Padding="{TemplateBinding Padding}">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ContentPresenter VerticalAlignment="Center" />
+                                <TextBlock x:Name="Chevron" Text=" &#x25BE;" Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="{StaticResource HoverBrush}" /><Setter Property="Foreground" Value="{StaticResource TextBrush}" /></Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource SelectedBrush}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+                                <Setter TargetName="Chevron" Property="Text" Value=" &#x25B4;" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="PinBadgeTextStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontFamily" Value="Consolas" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+        </Style>
+        <Style x:Key="CompactComboBox" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
         <Style x:Key="ModeButton" TargetType="RadioButton">
             <Setter Property="Padding" Value="12,6" /><Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
@@ -34,7 +75,7 @@
         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
         <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="22,8,22,6" Background="{StaticResource PanelBrush}">
             <Grid>
-                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="308" /><ColumnDefinition Width="134" /><ColumnDefinition Width="272" /><ColumnDefinition Width="206" /><ColumnDefinition Width="80" /></Grid.ColumnDefinitions>
                 <StackPanel Margin="0,0,14,0">
                     <TextBlock Text="串口设备" Style="{StaticResource FieldLabel}" />
@@ -70,11 +111,86 @@
                 <Button Grid.Column="4" VerticalAlignment="Bottom" Height="34">
                     <Button.Style><Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}"><Setter Property="Content" Value="连接" /><Setter Property="Command" Value="{Binding OpenSelectedSerialCommand}" /><Style.Triggers><DataTrigger Binding="{Binding SelectedSerialPort.IsOpen}" Value="True"><Setter Property="Content" Value="断开" /><Setter Property="Command" Value="{Binding CloseSelectedSerialCommand}" /><Setter Property="Background" Value="#A54949" /><Setter Property="BorderBrush" Value="#A54949" /></DataTrigger></Style.Triggers></Style></Button.Style>
                 </Button>
-                <TextBlock Grid.Row="1" Grid.ColumnSpan="4" Margin="0,4,16,0" TextTrimming="CharacterEllipsis" Style="{StaticResource MutedText}" FontSize="12">
-                    <Run Text="{Binding SelectedSerialPort.Description, Mode=OneWay, TargetNullValue=未发现串口设备}" /><Run Text="   ·   " /><Run Text="{Binding SelectedSerialPort.Manufacturer, Mode=OneWay}" />
-                </TextBlock>
-                <TextBlock Grid.Row="1" Grid.Column="4" Margin="0,4,0,0" TextAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}" FontSize="12" Text="{Binding StatusLabel}" Foreground="{StaticResource MutedBrush}" />
-                <Grid Grid.Row="2" Grid.ColumnSpan="5" Margin="0,6,0,0">
+                <Grid Grid.Row="1" Grid.ColumnSpan="4" Margin="0,4,14,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <TextBlock Margin="0,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Style="{StaticResource MutedText}" FontSize="12">
+                        <Run Text="{Binding SelectedSerialPort.Description, Mode=OneWay, TargetNullValue=未发现串口设备}" /><Run Text="   ·   " /><Run Text="{Binding SelectedSerialPort.Manufacturer, Mode=OneWay}" />
+                    </TextBlock>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <StackPanel x:Name="PinIndicatorsPanel" Orientation="Horizontal" VerticalAlignment="Center" ToolTip="调制解调器输入状态 (CTS / DSR / CD)；未连接或远程共享串口未提供硬件引脚信号时置灰">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Setter Property="Opacity" Value="0.45" />
+                                    <Style.Triggers><DataTrigger Binding="{Binding SupportsPinStatus}" Value="True"><Setter Property="Opacity" Value="1" /></DataTrigger></Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <Border Margin="0,0,4,0" Padding="5,1" CornerRadius="3" BorderThickness="1">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+                                        <Style.Triggers><DataTrigger Binding="{Binding CtsHolding}" Value="True"><Setter Property="Background" Value="#143B3C" /><Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" /></DataTrigger></Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock x:Name="CtsBadgeText" Text="CTS" Style="{StaticResource PinBadgeTextStyle}" />
+                            </Border>
+                            <Border Margin="0,0,4,0" Padding="5,1" CornerRadius="3" BorderThickness="1">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+                                        <Style.Triggers><DataTrigger Binding="{Binding DsrHolding}" Value="True"><Setter Property="Background" Value="#143B3C" /><Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" /></DataTrigger></Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock x:Name="DsrBadgeText" Text="DSR" Style="{StaticResource PinBadgeTextStyle}" />
+                            </Border>
+                            <Border Margin="0,0,8,0" Padding="5,1" CornerRadius="3" BorderThickness="1">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+                                        <Style.Triggers><DataTrigger Binding="{Binding CarrierDetect}" Value="True"><Setter Property="Background" Value="#143B3C" /><Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" /></DataTrigger></Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock x:Name="CdBadgeText" Text="CD" Style="{StaticResource PinBadgeTextStyle}" />
+                            </Border>
+                        </StackPanel>
+                        <ToggleButton x:Name="MoreOptionsToggle" Style="{StaticResource ExpandToggleStyle}" Content="更多参数" ToolTip="展开或收起 DTR/RTS、Break、缓冲区、超时及帧断帧设置" />
+                    </StackPanel>
+                </Grid>
+                <TextBlock Grid.Row="1" Grid.Column="4" Margin="0,4,0,0" VerticalAlignment="Center" TextAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}" FontSize="12" Text="{Binding StatusLabel}" Foreground="{StaticResource MutedBrush}" />
+                <Border x:Name="MoreOptionsPanel" Grid.Row="2" Grid.ColumnSpan="5" Margin="0,6,0,0" Padding="10,5" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="4" Visibility="{Binding IsChecked, ElementName=MoreOptionsToggle, Converter={StaticResource BooleanVisibility}}">
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <CheckBox x:Name="DtrCheckBox" Content="DTR" IsChecked="{Binding LiveDtrEnable}" IsEnabled="{Binding CanToggleDtr}" Margin="0,2,12,2" VerticalAlignment="Center" ToolTip="DTR (Data Terminal Ready) 控制线，可预设或连接后实时切换" />
+                        <CheckBox x:Name="RtsCheckBox" Content="RTS" IsChecked="{Binding LiveRtsEnable}" IsEnabled="{Binding CanToggleRts}" Margin="0,2,12,2" VerticalAlignment="Center" ToolTip="RTS (Request To Send) 控制线；启用硬件流控后由流控接管" />
+                        <Button x:Name="SendBreakButton" Content="发送 Break" Command="{Binding SendBreakCommand}" MinHeight="0" Height="26" Padding="8,2" FontSize="12" Margin="0,2,16,2" VerticalAlignment="Center" ToolTip="发送约 250ms Break 信号（远程共享串口不支持）" />
+                        <StackPanel Orientation="Horizontal" Margin="0,2,14,2" VerticalAlignment="Center">
+                            <TextBlock Text="接收缓冲" Style="{StaticResource MutedText}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <ComboBox x:Name="ReadBufferSizeBox" Style="{StaticResource CompactComboBox}" Width="92" IsEnabled="{Binding CanConfigure}" ItemsSource="{Binding Owner.ReadBufferSizeOptions}" SelectedItem="{Binding SelectedSerialPort.ReadBufferSize}" ToolTip="驱动接收缓冲区大小（连接前设置）">
+                                <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Converter={StaticResource OptionLabel}, ConverterParameter=BufferSize}" /></DataTemplate></ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,2,14,2" VerticalAlignment="Center">
+                            <TextBlock Text="读超时" Style="{StaticResource MutedText}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <ComboBox x:Name="ReadTimeoutBox" Style="{StaticResource CompactComboBox}" Width="82" IsEnabled="{Binding CanConfigure}" ItemsSource="{Binding Owner.SerialTimeoutOptions}" SelectedItem="{Binding SelectedSerialPort.ReadTimeoutMs}" ToolTip="串口读取超时（连接前设置）">
+                                <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Converter={StaticResource OptionLabel}, ConverterParameter=IoTimeout}" /></DataTemplate></ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,2,14,2" VerticalAlignment="Center">
+                            <TextBlock Text="写超时" Style="{StaticResource MutedText}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <ComboBox x:Name="WriteTimeoutBox" Style="{StaticResource CompactComboBox}" Width="82" IsEnabled="{Binding CanConfigure}" ItemsSource="{Binding Owner.SerialTimeoutOptions}" SelectedItem="{Binding SelectedSerialPort.WriteTimeoutMs}" ToolTip="串口写入超时（连接前设置）">
+                                <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Converter={StaticResource OptionLabel}, ConverterParameter=IoTimeout}" /></DataTemplate></ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,2,0,2" VerticalAlignment="Center">
+                            <TextBlock Text="帧断帧" Style="{StaticResource MutedText}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <ComboBox x:Name="FrameTimeoutBox" Style="{StaticResource CompactComboBox}" Width="84" ItemsSource="{Binding Owner.FrameTimeoutOptions}" SelectedItem="{Binding FrameTimeoutMs}" ToolTip="普通收发模式下合并指定毫秒内连续到达的分片报文">
+                                <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Converter={StaticResource OptionLabel}, ConverterParameter=FrameTimeout}" /></DataTemplate></ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+                    </WrapPanel>
+                </Border>
+                <Grid Grid.Row="3" Grid.ColumnSpan="5" Margin="0,6,0,0">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                     <TextBlock Text="{Binding ConnectionError}" ToolTip="{Binding ConnectionError}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="48" Foreground="#FFB4A5" FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0" />
                     <Button x:Name="ForceOpenButton" Grid.Column="1" Content="强制释放并连接" Command="{Binding ForceOpenSerialCommand}" Padding="10,5" Foreground="#FFB4A5" ToolTip="检查外部占用，阅读风险并确认后，尝试强制释放此串口再连接。">
@@ -108,21 +224,33 @@
                         <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <TextBlock Text="接收" FontWeight="SemiBold" VerticalAlignment="Center" />
                             <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                <CheckBox x:Name="HexDisplay" Content="HEX" Margin="0,0,16,0" Checked="DisplayOption_Changed" Unchecked="DisplayOption_Changed" />
-                                <CheckBox x:Name="ShowTime" Content="时间戳" Margin="0,0,16,0" Checked="DisplayOption_Changed" Unchecked="DisplayOption_Changed" />
-                                <CheckBox x:Name="ShowSent" Content="显示发送" Margin="0,0,16,0" Checked="DisplayOption_Changed" Unchecked="DisplayOption_Changed" />
-                                <CheckBox x:Name="AutoScroll" Content="自动滚动" IsChecked="True" Margin="0,0,8,0" Checked="DisplayOption_Changed" Unchecked="DisplayOption_Changed" />
+                                <ComboBox x:Name="EncodingSelector" Style="{StaticResource CompactComboBox}" Width="84" Margin="0,0,12,0" VerticalAlignment="Center" ItemsSource="{Binding Owner.SerialEncodingOptions}" SelectedItem="{Binding SerialTextEncoding}" SelectionChanged="EncodingSelector_SelectionChanged" ToolTip="收发文本字符编码" />
+                                <CheckBox x:Name="HexDisplay" Content="HEX" Margin="0,0,12,0" Checked="DisplayOption_Changed" Unchecked="DisplayOption_Changed" />
+                                <CheckBox x:Name="ShowTime" Content="时间戳" Margin="0,0,12,0" Checked="DisplayOption_Changed" Unchecked="DisplayOption_Changed" />
+                                <CheckBox x:Name="ShowSent" Content="显示发送" Margin="0,0,12,0" Checked="DisplayOption_Changed" Unchecked="DisplayOption_Changed" />
+                                <CheckBox x:Name="WordWrapBox" Content="自动换行" IsChecked="True" Margin="0,0,12,0" Checked="WordWrap_Changed" Unchecked="WordWrap_Changed" />
+                                <CheckBox x:Name="AutoScroll" Content="自动滚动" IsChecked="True" Margin="0,0,6,0" Checked="DisplayOption_Changed" Unchecked="DisplayOption_Changed" />
                                 <Button Style="{StaticResource IconButton}" Click="SaveReceive_Click" ToolTip="保存收发记录"><TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" /></Button>
                                 <Button Style="{StaticResource IconButton}" Command="{Binding Terminal.ClearCommand}" ToolTip="清空收发记录和计数"><TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" /></Button>
                             </StackPanel>
                         </Grid>
-                        <TextBox x:Name="ReceiveText" Grid.Row="1" MinHeight="80" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" FontFamily="Consolas" FontSize="14" Padding="12,10" />
+                        <TextBox x:Name="ReceiveText" Grid.Row="1" MinHeight="80" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" FontFamily="Consolas" FontSize="14" Padding="12,10" />
                     </Grid>
                     <Grid Grid.Row="1">
                         <Grid.RowDefinitions><RowDefinition Height="36" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                         <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <TextBlock Text="发送" FontWeight="SemiBold" VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="1" Orientation="Horizontal"><CheckBox Content="HEX" IsChecked="{Binding SerialSendAsHex}" Margin="0,0,16,0" /><CheckBox Content="追加 CRLF" IsChecked="{Binding SerialAppendCrLf}"><CheckBox.Style><Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}"><Style.Triggers><DataTrigger Binding="{Binding SerialSendAsHex}" Value="True"><Setter Property="IsEnabled" Value="False" /></DataTrigger></Style.Triggers></Style></CheckBox.Style></CheckBox></StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                <CheckBox x:Name="SendHexCheckBox" Content="HEX" IsChecked="{Binding SerialSendAsHex}" Margin="0,0,12,0" VerticalAlignment="Center" />
+                                <ComboBox x:Name="LineEndingSelector" Width="112" ItemsSource="{Binding Owner.SerialLineEndingOptions}" SelectedItem="{Binding SerialLineEnding}" ToolTip="文本发送末尾自动追加换行符（HEX 发送时禁用）">
+                                    <ComboBox.Style>
+                                        <Style TargetType="ComboBox" BasedOn="{StaticResource CompactComboBox}">
+                                            <Style.Triggers><DataTrigger Binding="{Binding SerialSendAsHex}" Value="True"><Setter Property="IsEnabled" Value="False" /></DataTrigger></Style.Triggers>
+                                        </Style>
+                                    </ComboBox.Style>
+                                    <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Converter={StaticResource OptionLabel}}" /></DataTemplate></ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
                         </Grid>
                         <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
                             <TextBox x:Name="SendEditor" MinHeight="45" Text="{Binding SerialSendText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="14" Padding="10,4" />

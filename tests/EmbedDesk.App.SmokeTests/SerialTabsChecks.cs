@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -98,8 +99,18 @@ internal static class SerialTabsChecks
             Require(first.CustomTitle.Length == 0, "Leaving the default title unchanged preserves automatic port naming");
             DoubleClick(label); nameEditor.Text = "主控日志"; PressKey(nameEditor, Key.Enter);
             first.StopSerialJobCommand.Execute(null);
+            var moreToggle = (ToggleButton)firstView.FindName("MoreOptionsToggle");
+            var morePanel = (FrameworkElement)firstView.FindName("MoreOptionsPanel");
+            Require(moreToggle.IsChecked != true && morePanel.Visibility == Visibility.Collapsed,
+                "Advanced serial parameters panel starts collapsed");
             CheckSidebarLayout(firstView);
             await FileWorkspaceChecks.CaptureAsync(window, "embeddesk-serial-tabs.png");
+            moreToggle.IsChecked = true; await Task.Delay(80); window.UpdateLayout();
+            Require(morePanel.Visibility == Visibility.Visible && morePanel.ActualHeight > 24,
+                "Expanding the advanced serial parameters toggle reveals the parameter strip");
+            await FileWorkspaceChecks.CaptureAsync(window, "embeddesk-serial-tabs-expanded.png");
+            moreToggle.IsChecked = false; await Task.Delay(60); window.UpdateLayout();
+
             var selector = (ComboBox)firstView.FindName("PortSelector");
             Require(!selector.IsEnabled, "Connected tabs lock the device selector to prevent accidental retargeting");
             var width = selector.ActualWidth;
@@ -112,6 +123,53 @@ internal static class SerialTabsChecks
                 $"Small windows keep a compact 82–88 px send area and give the receive pane the remaining height (receive {receive.ActualHeight:F1}, editor {send.ActualHeight:F1}, send area {normal.RowDefinitions[1].ActualHeight:F1})");
             CheckSidebarLayout(firstView);
             await FileWorkspaceChecks.CaptureAsync(window, "embeddesk-serial-tabs-small.png");
+
+            moreToggle.IsChecked = true; await Task.Delay(80); window.UpdateLayout();
+            CheckSidebarLayout(firstView);
+            var wrapBox = (CheckBox)firstView.FindName("WordWrapBox");
+            wrapBox.IsChecked = false;
+            Require(receive.TextWrapping == TextWrapping.NoWrap, "Unchecking word wrap disables receive wrapping");
+            wrapBox.IsChecked = true;
+            await FileWorkspaceChecks.CaptureAsync(window, "embeddesk-serial-tabs-expanded-small.png");
+            moreToggle.IsChecked = false; await Task.Delay(60); window.UpdateLayout();
+
+            first.LiveDtrEnable = true;
+            first.LiveRtsEnable = true;
+            await Until(() => com3.DtrEnable && com3.RtsEnable);
+            com3.SetPinState(new SerialPinState(true, true, false));
+            await Until(() => first.SupportsPinStatus && first.CtsHolding && first.DsrHolding && !first.CarrierDetect);
+            await first.SendBreakCommand.ExecuteAsync(null);
+            Require(com3.BreakCount == 1 && first.SupportsBreak, "Connected local serial tabs control DTR/RTS, observe modem pin updates and trigger Break");
+
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            var gbk = Encoding.GetEncoding(936);
+            first.SerialTextEncoding = "GBK";
+            first.SerialLineEnding = SerialLineEnding.Lf;
+            first.SerialSendText = "中文";
+            await first.SendSelectedSerialCommand.ExecuteAsync(null);
+            var gbkExpected = gbk.GetBytes("中文\n");
+            Require(com3.RawWrites.Last().SequenceEqual(gbkExpected) && !first.SerialAppendCrLf,
+                "Encoding and LF line ending apply to outgoing serial payloads");
+            com3.ReceiveBytes(gbk.GetBytes("测试帧"));
+            await Until(() => receive.Text.Contains("测试帧", StringComparison.Ordinal));
+            first.SerialTextEncoding = "UTF-8";
+            first.SerialLineEnding = SerialLineEnding.Cr;
+            first.SerialSendText = "cr-line";
+            await first.SendSelectedSerialCommand.ExecuteAsync(null);
+            Require(com3.Writes.Last() == "cr-line\r", "CR line ending appends carriage return only");
+            first.SerialLineEnding = SerialLineEnding.None;
+
+            first.FrameTimeoutMs = 80;
+            var entriesBefore = first.Terminal.Entries.Count;
+            com3.Receive("FRAG1-");
+            await Task.Delay(15);
+            com3.Receive("FRAG2");
+            await Until(() => first.Terminal.Entries.Count > entriesBefore);
+            await Task.Delay(120);
+            Require(first.Terminal.Entries.Count == entriesBefore + 1
+                && Encoding.UTF8.GetString(first.Terminal.Entries.Last().Data) == "FRAG1-FRAG2",
+                "Frame timeout coalesces contiguous serial chunks into a single message");
+            first.FrameTimeoutMs = 0;
 
             first.ShellMode = true; await Task.Delay(150);
             var shell = (ShellTerminal)firstView.FindName("Shell");
@@ -189,6 +247,8 @@ internal static class SerialTabsChecks
             var virtualTab = vm.AddSerialSession();
             virtualTab.SelectedSerialPort = virtualTab.SerialPorts.Single(p => p.IsRemote);
             await virtualTab.OpenSelectedSerialCommand.ExecuteAsync(null);
+            Require(!virtualTab.SupportsPinStatus && !virtualTab.SupportsBreak,
+                "Remote shared serial tabs keep modem pin indicators and Break disabled when unsupported");
             await virtualTab.SendShellInputAsync("remote-serial");
             Require(remote.Channel?.Writes.Last() == "remote-serial", "Application virtual serial ports use the same independent tab workflow");
             await remote.DisconnectAsync();
@@ -262,7 +322,7 @@ internal static class SerialTabsChecks
             var channel = new Channel(settings) { DelayOpen = DelayOpen, FailOpen = FailOpen }; Channels.Add(channel); return channel;
         }
     }
-    private sealed class Channel(SerialPortSettings settings) : ISerialPortChannel
+    private sealed class Channel(SerialPortSettings settings) : ISerialPortChannel, ISerialPortControl, ISerialPortPinStatus
     {
         public string Id { get; } = Guid.NewGuid().ToString();
         public SerialPortSettings Settings => settings;
@@ -271,8 +331,14 @@ internal static class SerialTabsChecks
         public bool OpenStarted { get; private set; }
         public bool DelayOpen { get; init; }
         public bool FailOpen { get; init; }
+        public bool DtrEnable { get; private set; } = settings.DtrEnable;
+        public bool RtsEnable { get; private set; } = settings.RtsEnable;
+        public int BreakCount { get; private set; }
+        public SerialPinState PinState { get; private set; }
         public ConcurrentQueue<string> Writes { get; } = new();
+        public ConcurrentQueue<byte[]> RawWrites { get; } = new();
         public event EventHandler<ReadOnlyMemory<byte>>? DataReceived;
+        public event EventHandler<SerialPinState>? PinStateChanged;
         public async Task OpenAsync(CancellationToken cancellationToken = default)
         {
             OpenStarted = true;
@@ -285,16 +351,57 @@ internal static class SerialTabsChecks
         {
             await Task.Delay(5, cancellationToken);
             if (!IsOpen) throw new InvalidOperationException("Test channel closed");
-            Writes.Enqueue(Encoding.UTF8.GetString(data.Span));
+            var copy = data.ToArray();
+            RawWrites.Enqueue(copy);
+            Writes.Enqueue(Encoding.UTF8.GetString(copy));
         }
-        public void Receive(string text) => DataReceived?.Invoke(this, Encoding.UTF8.GetBytes(text));
+        public Task SetControlLinesAsync(bool dtrEnable, bool rtsEnable, CancellationToken cancellationToken = default)
+        {
+            if (settings.Handshake is System.IO.Ports.Handshake.RequestToSend or System.IO.Ports.Handshake.RequestToSendXOnXOff
+                && rtsEnable != RtsEnable)
+                throw new InvalidOperationException("硬件流控下 RTS 由流控接管");
+            DtrEnable = dtrEnable;
+            RtsEnable = rtsEnable;
+            return Task.CompletedTask;
+        }
+        public Task SetBaudRateAsync(int baudRate, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SendBreakAsync(int durationMs = 250, CancellationToken cancellationToken = default)
+        {
+            if (!IsOpen) throw new InvalidOperationException("Test channel closed");
+            BreakCount++;
+            return Task.CompletedTask;
+        }
+        public void SetPinState(SerialPinState state)
+        {
+            PinState = state;
+            PinStateChanged?.Invoke(this, state);
+        }
+        public void Receive(string text) => ReceiveBytes(Encoding.UTF8.GetBytes(text));
+        public void ReceiveBytes(byte[] bytes) => DataReceived?.Invoke(this, bytes);
         public ValueTask DisposeAsync() { Disposed = true; IsOpen = false; return ValueTask.CompletedTask; }
+    }
+    private sealed class RemoteChannel(SerialPortSettings settings) : ISerialPortChannel
+    {
+        public string Id { get; } = Guid.NewGuid().ToString();
+        public SerialPortSettings Settings => settings;
+        public bool IsOpen { get; private set; }
+        public ConcurrentQueue<string> Writes { get; } = new();
+        public event EventHandler<ReadOnlyMemory<byte>>? DataReceived;
+        public Task OpenAsync(CancellationToken cancellationToken = default) { IsOpen = true; return Task.CompletedTask; }
+        public Task CloseAsync(CancellationToken cancellationToken = default) { IsOpen = false; return Task.CompletedTask; }
+        public Task SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
+        {
+            Writes.Enqueue(Encoding.UTF8.GetString(data.Span));
+            return Task.CompletedTask;
+        }
+        public void SuppressWarning() => DataReceived?.Invoke(this, ReadOnlyMemory<byte>.Empty);
+        public ValueTask DisposeAsync() { IsOpen = false; return ValueTask.CompletedTask; }
     }
     private sealed class RemotePorts : IRemoteSerialClient
     {
         public bool IsConnected { get; private set; }
         public IReadOnlyList<RemoteSerialPort> Ports => IsConnected ? [new(1, "REMOTE:1", "Mapped COM1")] : [];
-        public Channel? Channel { get; private set; }
+        public RemoteChannel? Channel { get; private set; }
         public event EventHandler? PortsChanged;
         public event EventHandler? ConnectionChanged;
         public Task ConnectAsync(string host, int port, CancellationToken cancellationToken = default)
@@ -305,7 +412,7 @@ internal static class SerialTabsChecks
         {
             IsConnected = false; PortsChanged?.Invoke(this, EventArgs.Empty); ConnectionChanged?.Invoke(this, EventArgs.Empty); return Task.CompletedTask;
         }
-        public ISerialPortChannel CreateChannel(string portName, SerialPortSettings settings) => Channel = new Channel(settings);
+        public ISerialPortChannel CreateChannel(string portName, SerialPortSettings settings) => Channel = new RemoteChannel(settings);
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }
