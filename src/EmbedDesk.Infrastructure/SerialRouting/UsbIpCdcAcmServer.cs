@@ -323,6 +323,15 @@ public sealed class UsbIpCdcAcmDevice
         if (becameClosed) PeerStateChanged?.Invoke(this, peerSnapshot);
     }
 
+    private static (byte BmRequestType, byte BRequest, ushort WValue, int MaxLen) ParseSetupHeader(
+        ReadOnlySpan<byte> setup,
+        int transferLength)
+    {
+        var wValue = BinaryPrimitives.ReadUInt16LittleEndian(setup[2..4]);
+        var wLength = BinaryPrimitives.ReadUInt16LittleEndian(setup[6..8]);
+        return (setup[0], setup[1], wValue, Math.Min(wLength, Math.Max(0, transferLength)));
+    }
+
     private async Task HandleControlAsync(
         UsbIpClientConnection connection,
         uint seqnum,
@@ -332,12 +341,7 @@ public sealed class UsbIpCdcAcmDevice
         byte[]? outData,
         CancellationToken ct)
     {
-        var setup = setupMemory.Span;
-        var bmRequestType = setup[0];
-        var bRequest = setup[1];
-        var wValue = BinaryPrimitives.ReadUInt16LittleEndian(setup[2..4]);
-        var wLength = BinaryPrimitives.ReadUInt16LittleEndian(setup[6..8]);
-        var maxLen = Math.Min(wLength, Math.Max(0, transferLength));
+        var (bmRequestType, bRequest, wValue, maxLen) = ParseSetupHeader(setupMemory.Span, transferLength);
 
         // Standard Device / Interface / Endpoint Requests
         if ((bmRequestType & 0x60) == 0x00)

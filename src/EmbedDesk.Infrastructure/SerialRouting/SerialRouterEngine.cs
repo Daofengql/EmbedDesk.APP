@@ -631,7 +631,7 @@ public sealed class SerialRouterEngine : IAsyncDisposable
     private async Task<SerialRouteConfig> MaterializeVirtualEndpointsAsync(SerialRouteConfig config, CancellationToken ct)
     {
         var updated = new List<SerialEndpointConfig>(config.Endpoints.Count);
-        foreach (var ep in config.Endpoints)
+        foreach (var ep in config.Endpoints ?? [])
         {
             if (ep.Kind != SerialEndpointKind.VirtualCom)
             {
@@ -704,7 +704,7 @@ public sealed class SerialRouterEngine : IAsyncDisposable
 
         var physicalSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var virtualIdSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var ep in config.Endpoints)
+        foreach (var ep in config.Endpoints ?? [])
         {
             if (ep.Kind == SerialEndpointKind.PhysicalCom && !string.IsNullOrWhiteSpace(ep.PhysicalPortName))
             {
