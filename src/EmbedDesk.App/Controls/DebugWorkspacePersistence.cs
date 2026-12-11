@@ -26,7 +26,14 @@ public partial class DebugAssistantWorkspace
                 CustomTitle = tab.Owner is SerialSessionViewModel serial ? serial.CustomTitle : tab.HasCustomName ? tab.Name : "",
                 Endpoint = endpoint,
                 Network = tab.Owner is NetworkSessionViewModel network ? DebugTabState.CaptureNetwork(network.Options) : null,
-                ShellMode = tab.Owner is SerialSessionViewModel { ShellMode: true }
+                ShellMode = tab.Owner is SerialSessionViewModel { ShellMode: true },
+                HttpServer = tab.Owner is HttpServerView http ? http.ExportPreferences() : null,
+                Bluetooth = tab.Owner switch
+                {
+                    BleDebugView ble => ble.ExportConfig(),
+                    BluetoothSppView spp => spp.ExportConfig(),
+                    _ => null
+                }
             });
         }
         _vm.WorkspaceState.SaveDebug(records.ToArray(), Array.IndexOf(tabs, _selectedTab));
@@ -37,6 +44,9 @@ public partial class DebugAssistantWorkspace
         SerialSessionViewModel => DebugSessionKind.Serial,
         PidDebugView => DebugSessionKind.Pid,
         CameraDebugView => DebugSessionKind.Camera,
+        HttpServerView => DebugSessionKind.HttpServer,
+        BleDebugView => DebugSessionKind.Ble,
+        BluetoothSppView => DebugSessionKind.BluetoothSpp,
         NetworkSessionViewModel network => network.Options.Protocol == TransportProtocol.Mqtt ? DebugSessionKind.Mqtt
             : network.TreatAsHttp ? network.Options.Mode == TransportMode.Server ? DebugSessionKind.HttpServer : DebugSessionKind.HttpClient
             : network.Options.Mode == TransportMode.Server ? DebugSessionKind.NetworkServer : DebugSessionKind.NetworkClient,
@@ -83,6 +93,35 @@ public partial class DebugAssistantWorkspace
                     if (tab is not null && saved.Endpoint is { } endpoint
                         && (endpoint.Transport != DebugToolTransport.Serial || !string.IsNullOrWhiteSpace(endpoint.Serial?.PortName)))
                         ToolConnection(tab)!.ApplyEndpoint(endpoint);
+                }
+                else if (saved.Kind == DebugSessionKind.HttpServer)
+                {
+                    HttpServerToolPreferences prefs;
+                    if (saved.HttpServer is { } savedHttp)
+                    {
+                        if (savedHttp.Port is < 0 or > 65535 || !System.Net.IPAddress.TryParse(savedHttp.ListenAddress, out _))
+                            throw new ArgumentException("HTTP 服务端参数无效。");
+                        prefs = savedHttp;
+                    }
+                    else if (saved.Network is { } legacyHttp && Enum.IsDefined(legacyHttp.Protocol) && Enum.IsDefined(legacyHttp.Mode))
+                    {
+                        DebugConnectionPreset.Validate(DebugConnectionPreset.FromOptions(legacyHttp));
+                        prefs = HttpServerView.BuildDefaultPreferences() with
+                        {
+                            ListenAddress = legacyHttp.LocalHost,
+                            Port = legacyHttp.LocalPort
+                        };
+                    }
+                    else continue;
+                    tab = AddHttpServerSession(prefs, select: false);
+                }
+                else if (saved.Kind == DebugSessionKind.Ble)
+                {
+                    tab = AddBleSession(saved.Bluetooth, select: false);
+                }
+                else if (saved.Kind == DebugSessionKind.BluetoothSpp)
+                {
+                    tab = AddBluetoothSppSession(saved.Bluetooth, select: false);
                 }
                 else if (saved.Network is { } network && Enum.IsDefined(network.Protocol) && Enum.IsDefined(network.Mode))
                 {

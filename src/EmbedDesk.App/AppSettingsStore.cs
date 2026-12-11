@@ -3,6 +3,7 @@ using System.IO.Ports;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using EmbedDesk.Infrastructure.Networking;
 
 namespace EmbedDesk.App;
 
@@ -351,6 +352,9 @@ internal sealed class AppSettingsStore : IDisposable
     public void SaveLanFilePreferences(LanFilePreferences preferences) => UpdateNetworkToolPreferences(
         current => current with { LanFiles = NormalizeLanFilePreferences(preferences) });
 
+    public void SaveHttpServerPreferences(HttpServerToolPreferences preferences) => UpdateNetworkToolPreferences(
+        current => current with { HttpServer = NormalizeHttpServerPreferences(preferences) });
+
     public void SaveNow() { lock (_writeSync) SaveCore(); }
     public void SaveNowOrThrow() { lock (_writeSync) SaveCore(throwOnFailure: true); }
     private void SaveCore(bool throwOnFailure = false)
@@ -567,7 +571,8 @@ internal sealed class AppSettingsStore : IDisposable
         NetworkDiscovery = NormalizeNetworkDiscoveryPreferences(preferences.NetworkDiscovery ?? new NetworkDiscoveryPreferences()),
         NatDetection = NormalizeNatDetectionPreferences(preferences.NatDetection ?? new NatDetectionPreferences()),
         UpnpDiscovery = NormalizeUpnpDiscoveryPreferences(preferences.UpnpDiscovery ?? new UpnpDiscoveryPreferences()),
-        LanFiles = NormalizeLanFilePreferences(preferences.LanFiles ?? new LanFilePreferences())
+        LanFiles = NormalizeLanFilePreferences(preferences.LanFiles ?? new LanFilePreferences()),
+        HttpServer = NormalizeHttpServerPreferences(preferences.HttpServer ?? new HttpServerToolPreferences())
     };
 
     private static CidrCalculatorPreferences NormalizeCidrCalculatorPreferences(CidrCalculatorPreferences preferences) => preferences with
@@ -662,6 +667,52 @@ internal sealed class AppSettingsStore : IDisposable
         SaveDirectory = NormalizeText(preferences.SaveDirectory, string.Empty, 32700),
         ShareRoot = NormalizeText(preferences.ShareRoot, string.Empty, 32700)
     };
+
+    private static HttpServerToolPreferences NormalizeHttpServerPreferences(HttpServerToolPreferences preferences)
+    {
+        var listenAddress = NormalizeText(preferences.ListenAddress, "0.0.0.0", 64);
+        if (!IPAddress.TryParse(listenAddress, out _)) listenAddress = "0.0.0.0";
+        var fallback = preferences.Fallback ?? new HttpMockFallbackConfig();
+        var normalizedFallback = fallback with
+        {
+            StatusCode = Math.Clamp(fallback.StatusCode, 100, 599),
+            ContentType = NormalizeText(fallback.ContentType, "application/json; charset=utf-8", 256),
+            CustomHeaders = NormalizeMultilineText(fallback.CustomHeaders, 8192),
+            ResponseBody = NormalizeMultilineText(fallback.ResponseBody, 128 * 1024),
+            DelayMs = Math.Clamp(fallback.DelayMs, 0, 60_000)
+        };
+        var normalizedRules = (preferences.Rules ?? [])
+            .Where(r => r is not null)
+            .Take(200)
+            .Select(r => r with
+            {
+                Id = NormalizeText(r.Id, Guid.NewGuid().ToString("N"), 64),
+                Name = NormalizeText(r.Name, "新路由规则", 128),
+                Method = NormalizeText(r.Method, "ANY", 16).ToUpperInvariant(),
+                PathPattern = NormalizeText(r.PathPattern, "/", 512),
+                QueryFilter = NormalizeMultilineText(r.QueryFilter, 2048),
+                HeaderFilter = NormalizeMultilineText(r.HeaderFilter, 4096),
+                Mode = Enum.IsDefined(r.Mode) ? r.Mode : HttpMockResponseMode.Template,
+                StatusCode = Math.Clamp(r.StatusCode, 100, 599),
+                ContentType = NormalizeText(r.ContentType, "application/json; charset=utf-8", 256),
+                CustomHeaders = NormalizeMultilineText(r.CustomHeaders, 8192),
+                ResponseBody = NormalizeMultilineText(r.ResponseBody, 256 * 1024),
+                FileOrDirectoryPath = NormalizeText(r.FileOrDirectoryPath, string.Empty, 32700),
+                DelayMs = Math.Clamp(r.DelayMs, 0, 60_000),
+                FaultAction = Enum.IsDefined(r.FaultAction) ? r.FaultAction : HttpMockFaultAction.None
+            })
+            .ToArray();
+        return preferences with
+        {
+            ListenAddress = listenAddress,
+            Port = Math.Clamp(preferences.Port, 0, 65535),
+            CertificateMode = Enum.IsDefined(preferences.CertificateMode) ? preferences.CertificateMode : HttpMockCertificateMode.AutoSelfSigned,
+            PfxPath = NormalizeText(preferences.PfxPath, string.Empty, 32700),
+            ManualInterceptTimeoutMs = Math.Clamp(preferences.ManualInterceptTimeoutMs, 1000, 300_000),
+            Fallback = normalizedFallback,
+            Rules = normalizedRules
+        };
+    }
 
     private static string NormalizeText(string? value, string fallback, int maximumLength)
     {

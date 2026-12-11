@@ -1,0 +1,670 @@
+<Window x:Class="EmbedDesk.App.SerialRouterWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="串口拓扑与虚拟串口 - EmbedDesk"
+        Width="1280"
+        Height="800"
+        MinWidth="1020"
+        MinHeight="640"
+        Background="{StaticResource PanelBrush}"
+        Foreground="{StaticResource TextBrush}"
+        FontSize="12"
+        WindowStartupLocation="CenterOwner">
+    <Window.Resources>
+        <Style x:Key="RailNavButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="Margin" Value="6,2" />
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style x:Key="ToolbarModeButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="Margin" Value="0,2,6,2" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style x:Key="CompactFieldBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="Padding" Value="7,3" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style x:Key="CompactFieldCombo" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style x:Key="ModeChoiceCard" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Padding" Value="10,9" />
+            <Setter Property="Margin" Value="4" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Top" />
+            <Setter Property="MinHeight" Value="78" />
+        </Style>
+        <DrawingBrush x:Key="CanvasDotGridBrush" Viewport="0,0,22,22" ViewportUnits="Absolute" TileMode="Tile">
+            <DrawingBrush.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="Transparent">
+                        <GeometryDrawing.Geometry>
+                            <RectangleGeometry Rect="0,0,22,22" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="#263442">
+                        <GeometryDrawing.Geometry>
+                            <EllipseGeometry Center="11,11" RadiusX="1.15" RadiusY="1.15" />
+                        </GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                </DrawingGroup>
+            </DrawingBrush.Drawing>
+        </DrawingBrush>
+    </Window.Resources>
+
+    <Grid>
+        <!-- Main Studio Layout -->
+        <Grid x:Name="MainStudioSurface">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="RailColumn" Width="148" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Navigation Rail -->
+            <Border Grid.Column="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,1,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel x:Name="RailBrandPanel" Margin="12,12,10,12">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE839;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="18" Margin="0,0,8,0" />
+                            <StackPanel>
+                                <TextBlock Text="串口拓扑" FontWeight="SemiBold" FontSize="14" />
+                                <TextBlock Text="虚拟 COM 与路由" Style="{StaticResource MutedText}" FontSize="10.5" />
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1" Margin="0,4">
+                        <Button x:Name="NavTopologyButton" Style="{StaticResource RailNavButton}" Click="NavPage_Click" Tag="Topology" ToolTip="可视化串口拓扑">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE839;" Style="{StaticResource Icon}" FontSize="15" Margin="0,0,10,0" Foreground="{StaticResource AccentBrush}" />
+                                <TextBlock x:Name="NavTopologyText" Text="拓扑" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="NavPortsButton" Style="{StaticResource RailNavButton}" Click="NavPage_Click" Tag="Ports" ToolTip="所有物理与虚拟端口">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8FD;" Style="{StaticResource Icon}" FontSize="15" Margin="0,0,10,0" Foreground="#88C0D0" />
+                                <TextBlock x:Name="NavPortsText" Text="端口" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="NavVirtualButton" Style="{StaticResource RailNavButton}" Click="NavPage_Click" Tag="Virtual" ToolTip="管理虚拟 COM 端口与驱动诊断">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8CE;" Style="{StaticResource Icon}" FontSize="15" Margin="0,0,10,0" Foreground="#A78BFA" />
+                                <TextBlock x:Name="NavVirtualText" Text="虚拟串口" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="2" Margin="8,8,8,10">
+                        <Button x:Name="CollapseRailButton" Style="{StaticResource RailNavButton}" Click="CollapseRail_Click" Margin="0,0,0,8" ToolTip="折叠 / 展开导航栏">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="CollapseRailIcon" Text="&#xE76B;" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,8,0" />
+                                <TextBlock x:Name="CollapseRailLabel" Text="收起" Style="{StaticResource MutedText}" FontSize="11.5" />
+                            </StackPanel>
+                        </Button>
+                        <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="4,8,4,0">
+                            <StackPanel x:Name="RailFooterStatus">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse x:Name="RunningSummaryDot" Width="7" Height="7" Fill="{StaticResource MutedBrush}" Margin="0,0,6,0" />
+                                    <TextBlock x:Name="RunningSummaryText" Text="0/0 个连接运行中" Style="{StaticResource MutedText}" FontSize="11" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <TextBlock x:Name="TotalThroughputText" Text="↑ 0 B/s  ↓ 0 B/s" Style="{StaticResource MutedText}" FontSize="10" Margin="13,3,0,0" FontFamily="Consolas" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Right Pages Host -->
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Global Status Banner (Visible across Topology / Ports / Virtual pages) -->
+                <Border x:Name="CanvasBanner" Grid.Row="0" Padding="12,7" Background="#2A1D20" BorderBrush="#E36D78" BorderThickness="0,0,0,1" Visibility="Collapsed">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="CanvasBannerText" Foreground="#FFB8BE" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button Grid.Column="1" Content="×" Margin="10,0,0,0" MinHeight="20" Padding="6,0" Background="Transparent" BorderThickness="0" Click="DismissBanner_Click" />
+                    </Grid>
+                </Border>
+
+                <!-- ==================== PAGE 1: TOPOLOGY STUDIO ==================== -->
+                <Grid x:Name="TopologyPage" Grid.Row="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="204" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="4" />
+                        <ColumnDefinition x:Name="InspectorColumn" Width="296" MinWidth="256" MaxWidth="420" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left Palette Drawer -->
+                    <Border Grid.Column="0" Background="#14191F" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,1,0">
+                        <Grid Margin="10">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Grid Margin="0,0,0,4">
+                                <TextBlock Text="端口与内置源" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center" />
+                                <Button Content="刷新" HorizontalAlignment="Right" MinHeight="22" Height="22" Padding="7,1" FontSize="11" Click="RefreshPorts_Click" />
+                            </Grid>
+                            <TextBlock Grid.Row="1" Text="左键快速新建，右键更多操作；也可直接拖入右侧画布。" Style="{StaticResource MutedText}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8" />
+                            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                                <StackPanel Margin="0,0,2,0">
+                                    <TextBlock Text="内置数据源" Style="{StaticResource MutedText}" FontSize="10.5" Margin="2,0,0,4" />
+                                    <StackPanel x:Name="BuiltinSourcesPanel" Margin="0,0,0,10" />
+                                    <TextBlock Text="虚拟串口" Style="{StaticResource MutedText}" FontSize="10.5" Margin="2,0,0,4" />
+                                    <StackPanel x:Name="PaletteVirtualPortsPanel" Margin="0,0,0,10" />
+                                    <TextBlock Text="真实物理串口" Style="{StaticResource MutedText}" FontSize="10.5" Margin="2,0,0,4" />
+                                    <StackPanel x:Name="PalettePhysicalPortsPanel" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+
+                    <!-- Center Canvas Area -->
+                    <Grid Grid.Column="1">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Top Canvas Toolbar -->
+                        <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="10,5">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="NewSplitterButton" Style="{StaticResource ToolbarModeButton}" Click="OpenNewRoute_Click" Tag="Splitter" ToolTip="新建分流（1 → N，多个程序共享同一端口）">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE839;" Style="{StaticResource Icon}" Foreground="#38BDF8" FontSize="13" Margin="0,0,6,0" />
+                                            <TextBlock Text="分流" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="NewMergerButton" Style="{StaticResource ToolbarModeButton}" Click="OpenNewRoute_Click" Tag="Merger" ToolTip="新建合并（N → 1，将多个端口汇集到单一端口）">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE8AB;" Style="{StaticResource Icon}" Foreground="#A78BFA" FontSize="13" Margin="0,0,6,0" />
+                                            <TextBlock Text="合并" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="NewBridgeButton" Style="{StaticResource ToolbarModeButton}" Click="OpenNewRoute_Click" Tag="Bridge" ToolTip="新建桥接（1 ↔ 1，如 COM ↔ COM 或 COM ↔ TCP）">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE8CB;" Style="{StaticResource Icon}" Foreground="#4CC9B0" FontSize="13" Margin="0,0,6,0" />
+                                            <TextBlock Text="桥接" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="NewBusButton" Style="{StaticResource ToolbarModeButton}" Click="OpenNewRoute_Click" Tag="Bus" ToolTip="新建总线（N ↔ N，类似 RS-485 多点广播）">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE968;" Style="{StaticResource Icon}" Foreground="#E0B15A" FontSize="13" Margin="0,0,6,0" />
+                                            <TextBlock Text="总线" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="QuickPairButton" Style="{StaticResource ToolbarModeButton}" Click="QuickCreatePair_Click" ToolTip="一键创建一对互联的虚拟 COM 端口并启动桥接">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE71B;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="13" Margin="0,0,6,0" />
+                                            <TextBlock Text="虚拟串口对" />
+                                        </StackPanel>
+                                    </Button>
+                                </WrapPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="AutoLayoutButton" Content="自动布局" Style="{StaticResource ToolbarModeButton}" Click="AutoLayout_Click" />
+                                    <Button x:Name="BackupMenuButton" Content="备份 ▾" Style="{StaticResource ToolbarModeButton}" Margin="0,2,0,2" Click="BackupMenu_Click">
+                                        <Button.ContextMenu>
+                                            <ContextMenu x:Name="BackupContextMenu">
+                                                <MenuItem Header="导出拓扑与虚拟端口配置 (JSON)..." Click="ExportBackup_Click" />
+                                                <MenuItem Header="导入拓扑配置备份 (JSON)..." Click="ImportBackup_Click" />
+                                            </ContextMenu>
+                                        </Button.ContextMenu>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Interactive Pan/Zoom Topology Canvas (WebView2 primary + WPF fallback) -->
+                        <Border x:Name="CanvasViewport" Grid.Row="1" Background="#0B0F16" ClipToBounds="True" AllowDrop="True"
+                                SizeChanged="CanvasViewport_SizeChanged"
+                                MouseLeftButtonDown="CanvasViewport_MouseLeftButtonDown"
+                                MouseMove="CanvasViewport_MouseMove"
+                                MouseLeftButtonUp="CanvasViewport_MouseLeftButtonUp"
+                                MouseWheel="CanvasViewport_MouseWheel"
+                                DragOver="CanvasViewport_DragOver"
+                                Drop="CanvasViewport_Drop">
+                            <Grid>
+                                <Rectangle Fill="{StaticResource CanvasDotGridBrush}" IsHitTestVisible="False" />
+
+                                <Canvas x:Name="TopologyCanvas">
+                                    <Canvas.RenderTransform>
+                                        <MatrixTransform x:Name="CanvasTransform" />
+                                    </Canvas.RenderTransform>
+                                    <Canvas x:Name="WireLayer" IsHitTestVisible="False" />
+                                    <Canvas x:Name="NodeLayer" />
+                                </Canvas>
+
+                                <!-- Empty Topology State (fallback before WebView2 ready) -->
+                                <StackPanel x:Name="EmptyCanvasHint" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="420" IsHitTestVisible="False">
+                                    <TextBlock Text="&#xE839;" Style="{StaticResource Icon}" FontSize="36" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" Opacity="0.7" />
+                                    <TextBlock Text="尚未创建串口路由拓扑" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,10,0,6" />
+                                    <TextBlock Text="点击上方「分流 / 合并 / 桥接 / 总线 / 虚拟串口对」，右键画布空白处新建，或将左侧数据源/端口直接拖入画布。" Style="{StaticResource MutedText}" TextWrapping="Wrap" TextAlignment="Center" />
+                                </StackPanel>
+
+                                <!-- Bottom-Left Zoom Controls (WPF fallback) -->
+                                <Border x:Name="WpfFallbackControls" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="12" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="4" Padding="2">
+                                    <StackPanel Orientation="Vertical">
+                                        <Button Content="+" Width="28" Height="26" MinHeight="26" Padding="0" BorderThickness="0" Background="Transparent" Click="ZoomIn_Click" ToolTip="放大画布" />
+                                        <Button Content="−" Width="28" Height="26" MinHeight="26" Padding="0" BorderThickness="0" Background="Transparent" Click="ZoomOut_Click" ToolTip="缩小画布" />
+                                        <Button Content="⊡" Width="28" Height="26" MinHeight="26" Padding="0" BorderThickness="0" Background="Transparent" Click="ZoomFit_Click" ToolTip="适应所有节点" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Bottom-Right Minimap (WPF fallback) -->
+                                <Border x:Name="MinimapBorder" VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="12" Width="148" Height="88" Background="#D0141A21" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+                                    <Canvas x:Name="MinimapCanvas" IsHitTestVisible="False" />
+                                </Border>
+
+                                <!-- Modern WebView2 SVG/HTML Interactive Flow Graph -->
+                                <wv2:WebView2 x:Name="FlowCanvasBrowser" Visibility="Visible" />
+                            </Grid>
+                        </Border>
+                    </Grid>
+
+                    <!-- Resizable Splitter -->
+                    <GridSplitter Grid.Column="2" Width="4" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                  Background="Transparent" ShowsPreview="False" Cursor="SizeWE" ToolTip="拖动调整右侧检视面板宽度" />
+
+                    <!-- Right Inspector & Live Traffic Monitor -->
+                    <Border x:Name="InspectorBorder" Grid.Column="3" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1,0,0,0">
+                        <Grid Margin="10">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="0.46*" MinHeight="120" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="0.54*" MinHeight="150" />
+                            </Grid.RowDefinitions>
+
+                            <!-- Inspector Header -->
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="InspectorModeBadge" Width="30" Height="30" CornerRadius="6" Background="#1B2E2B" Margin="0,0,9,0">
+                                    <TextBlock x:Name="InspectorModeIcon" Text="&#xE8CB;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock x:Name="InspectorTitleText" Text="未选择路由" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="InspectorSubtitleText" Text="点击画布中的路由节点查看实况与流量" Style="{StaticResource MutedText}" FontSize="11" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Button Grid.Column="2" Content="×" MinHeight="24" Width="24" Padding="0" Background="Transparent" BorderThickness="0" Click="ClearSelection_Click" ToolTip="取消选择" />
+                            </Grid>
+
+                            <!-- Route Controls -->
+                            <StackPanel x:Name="InspectorControlsPanel" Grid.Row="1" Margin="0,0,0,8" Visibility="Collapsed">
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="InspectorStartStopButton" Content="启动" Style="{StaticResource PrimaryButton}" MinHeight="28" Margin="0,0,6,0" Click="InspectorStartStop_Click" />
+                                    <Button x:Name="InspectorEditButton" Grid.Column="1" Content="编辑" MinHeight="28" Padding="10,3" Margin="0,0,6,0" Click="InspectorEdit_Click" ToolTip="编辑路由拓扑与端点参数" />
+                                    <Button x:Name="InspectorDeleteButton" Grid.Column="2" Content="删除" MinHeight="28" Padding="10,3" Foreground="#FFB4A5" Click="InspectorDelete_Click" />
+                                </Grid>
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="InspectorMonitorButton" Content="串口助手双向监控" MinHeight="26" Padding="8,2" Margin="0,0,6,0" Click="InspectorMonitor_Click" ToolTip="在主窗口「调试助手」中以旁路监控标签打开此路由，实时查看 A↔B 双向数据流并支持逆向注入测试（不占用任何通信串口）" />
+                                    <Button x:Name="InspectorAddMonitorButton" Grid.Column="1" Content="+ 监控分支" MinHeight="26" Padding="8,2" Click="InspectorAddMonitor_Click" ToolTip="追加一个只读监控端点（例如另一虚拟 COM 或 TCP，供外部工具旁路抓包）" />
+                                </Grid>
+                                <CheckBox x:Name="InspectorAutoStartBox" Content="打开串口拓扑时自动启动" Margin="0,2,0,4" Checked="InspectorOption_Changed" Unchecked="InspectorOption_Changed" />
+                                <CheckBox x:Name="InspectorReverseWriteBox" Content="允许下游端口反向写回源端" Margin="0,0,0,4" Checked="InspectorOption_Changed" Unchecked="InspectorOption_Changed" Visibility="Collapsed" />
+                                <StackPanel x:Name="InspectorFramingPanel" Orientation="Horizontal" Margin="0,2,0,0" Visibility="Collapsed">
+                                    <TextBlock Text="合并对齐" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <ComboBox x:Name="InspectorFramingBox" Style="{StaticResource CompactFieldCombo}" Width="140" SelectionChanged="InspectorFraming_Changed">
+                                        <ComboBoxItem Content="按行对齐 (\n)" Tag="LineDelimited" />
+                                        <ComboBoxItem Content="原始字节透传" Tag="Raw" />
+                                    </ComboBox>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <!-- Endpoints List -->
+                            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Margin="0,0,0,8">
+                                <StackPanel x:Name="InspectorEndpointsPanel" Margin="0,0,4,0" />
+                            </ScrollViewer>
+
+                            <!-- Traffic Monitor Header -->
+                            <Grid Grid.Row="3" Margin="0,0,0,5">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="流量监视" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button x:Name="TrafficAsciiButton" Content="ASCII" MinHeight="22" Height="22" Padding="7,1" FontSize="11" Margin="0,0,3,0" Click="TrafficMode_Click" Tag="ASCII" />
+                                    <Button x:Name="TrafficHexButton" Content="HEX" MinHeight="22" Height="22" Padding="7,1" FontSize="11" Margin="0,0,5,0" Click="TrafficMode_Click" Tag="HEX" />
+                                    <Button x:Name="TrafficPauseButton" Content="暂停" MinHeight="22" Height="22" Padding="6,1" FontSize="11" Margin="0,0,3,0" Click="TrafficPause_Click" />
+                                    <Button Content="清空" MinHeight="22" Height="22" Padding="6,1" FontSize="11" Click="TrafficClear_Click" />
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Traffic Monitor Text Area -->
+                            <TextBox x:Name="TrafficMonitorBox" Grid.Row="4" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                     VerticalContentAlignment="Top" Background="#0D1117" FontFamily="Consolas" FontSize="11"
+                                     Text="选择一个运行中的路由后，这里将实时展示各端点的往来帧数据。" />
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- ==================== PAGE 2: PORTS OVERVIEW ==================== -->
+                <Grid x:Name="PortsPage" Grid.Row="1" Visibility="Collapsed" Margin="18,16">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Grid Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="端口总览" FontSize="18" FontWeight="SemiBold" />
+                            <TextBlock Text="汇总当前系统的物理 COM 与 EmbedDesk 虚拟 COM（usbip-win2）端口，支持右键快捷操作。" Style="{StaticResource MutedText}" Margin="0,4,0,0" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Button Content="刷新列表" MinHeight="28" Padding="12,4" Click="RefreshPorts_Click" />
+                        </StackPanel>
+                    </Grid>
+                    <Border Grid.Row="1" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="4" Background="{StaticResource SurfaceBrush}">
+                        <DataGrid x:Name="AllPortsGrid" AutoGenerateColumns="False" IsReadOnly="True" RowHeight="28" ColumnHeaderHeight="28"
+                                  ContextMenuOpening="AllPortsGrid_ContextMenuOpening">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="端口" Binding="{Binding PortName}" Width="90" />
+                                <DataGridTextColumn Header="类型" Binding="{Binding TypeLabel}" Width="140" />
+                                <DataGridTextColumn Header="状态 / 占用" Binding="{Binding StatusLabel}" Width="190" />
+                                <DataGridTextColumn Header="描述 / 硬件标识" Binding="{Binding Detail}" Width="*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Border>
+                </Grid>
+
+                <!-- ==================== PAGE 3: VIRTUAL SERIAL PORTS ==================== -->
+                <Grid x:Name="VirtualPortsPage" Grid.Row="1" Visibility="Collapsed" Margin="18,16">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="虚拟串口" FontSize="18" FontWeight="SemiBold" />
+                            <TextBlock Text="由 Virtual USB serial (Windows usbser + usbip-win2 controller) 创建的 COM 端口，支持右键快捷操作。" Style="{StaticResource MutedText}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="DiagnosticsButton" Content="刷新状态" MinHeight="30" Padding="12,4" Margin="0,0,8,0" Click="RefreshPorts_Click" />
+                            <Button x:Name="VirtualNewPairButton" Content="新建串口对" MinHeight="30" Padding="12,4" Margin="0,0,8,0" Click="QuickCreatePair_Click" />
+                            <Button x:Name="VirtualNewPortButton" Content="+ 新建端口" Style="{StaticResource PrimaryButton}" MinHeight="30" Padding="14,4" Click="CreateStandaloneVirtualPort_Click" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Driver Status Banner -->
+                    <Border x:Name="DriverStatusBanner" Grid.Row="1" Margin="0,0,0,12" Padding="12,9" CornerRadius="5" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse x:Name="DriverStatusDot" Width="8" Height="8" Fill="{StaticResource MutedBrush}" Margin="0,0,8,0" />
+                                <TextBlock x:Name="DriverStatusText" Text="正在检测虚拟串口驱动..." TextWrapping="Wrap" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Content="驱动诊断与安装指引" MinHeight="26" Padding="10,2" Margin="12,0,0,0" Click="OpenDiagnostics_Click" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Cards Scroll -->
+                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock x:Name="EmptyVirtualPortsHint" Text="尚未创建虚拟 COM 端口。点击右上角「+ 新建端口」或「新建串口对」即可快速挂载。" Style="{StaticResource MutedText}" Margin="4,8,4,16" Visibility="Collapsed" />
+                            <WrapPanel x:Name="VirtualPortCardsPanel" Margin="-4,0,-4,16" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- ==================== OVERLAY 1: NEW ROUTE MODAL ==================== -->
+        <Grid x:Name="NewRouteModalLayer" Background="#B8090C10" Visibility="Collapsed">
+            <Border Width="660" MaxHeight="740" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20"
+                    Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="18">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock x:Name="ModalHeadingText" Text="新建连接" FontSize="16" FontWeight="SemiBold" />
+                            <TextBlock Text="选择如何把端口、文件、模拟器与网络端点编织在一起。" Style="{StaticResource MutedText}" FontSize="11.5" Margin="0,3,0,0" />
+                        </StackPanel>
+                        <Button Content="×" HorizontalAlignment="Right" VerticalAlignment="Top" MinHeight="26" Width="28" Padding="0" Background="Transparent" BorderThickness="0" Click="CloseNewRouteModal_Click" />
+                    </Grid>
+
+                    <ScrollViewer x:Name="NewRouteScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
+                        <StackPanel>
+                            <!-- 4 Topology Mode Cards -->
+                            <UniformGrid Columns="4" Margin="-4,0,-4,10">
+                                <Button x:Name="ModeCardSplitter" Style="{StaticResource ModeChoiceCard}" Tag="Splitter" Click="ModalModeCard_Click">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE839;" Style="{StaticResource Icon}" Foreground="#38BDF8" FontSize="13.5" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                            <TextBlock Text="分流" FontWeight="SemiBold" Foreground="#38BDF8" FontSize="12.5" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Text="多个应用共享同一端口，各自拥有独立输出。" Style="{StaticResource MutedText}" FontSize="10.5" TextWrapping="Wrap" Margin="0,5,0,0" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="ModeCardMerger" Style="{StaticResource ModeChoiceCard}" Tag="Merger" Click="ModalModeCard_Click">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE8AB;" Style="{StaticResource Icon}" Foreground="#A78BFA" FontSize="13.5" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                            <TextBlock Text="合并" FontWeight="SemiBold" Foreground="#A78BFA" FontSize="12.5" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Text="多个端口汇集为一个目标端口，支持按行对齐。" Style="{StaticResource MutedText}" FontSize="10.5" TextWrapping="Wrap" Margin="0,5,0,0" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="ModeCardBridge" Style="{StaticResource ModeChoiceCard}" Tag="Bridge" Click="ModalModeCard_Click">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE8CB;" Style="{StaticResource Icon}" Foreground="#4CC9B0" FontSize="13.5" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                            <TextBlock Text="桥接" FontWeight="SemiBold" Foreground="#4CC9B0" FontSize="12.5" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Text="双向直连两个端点，例如 COM ↔ TCP 或双 COM。" Style="{StaticResource MutedText}" FontSize="10.5" TextWrapping="Wrap" Margin="0,5,0,0" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="ModeCardBus" Style="{StaticResource ModeChoiceCard}" Tag="Bus" Click="ModalModeCard_Click">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE968;" Style="{StaticResource Icon}" Foreground="#E0B15A" FontSize="13.5" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                            <TextBlock Text="总线" FontWeight="SemiBold" Foreground="#E0B15A" FontSize="12.5" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Text="每个端点收到其他全部端点数据，类 RS-485 总线。" Style="{StaticResource MutedText}" FontSize="10.5" TextWrapping="Wrap" Margin="0,5,0,0" />
+                                    </StackPanel>
+                                </Button>
+                            </UniformGrid>
+
+                            <!-- Live Mini Topology Preview Diagram -->
+                            <Border Background="#0E1217" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Height="76" Margin="0,0,0,10" ClipToBounds="True">
+                                <Canvas x:Name="PreviewDiagramCanvas" />
+                            </Border>
+
+                            <!-- Route Name & Mode Options -->
+                            <StackPanel Margin="0,0,0,10">
+                                <TextBlock Text="名称" Style="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,3" />
+                                <TextBox x:Name="ModalRouteNameBox" Style="{StaticResource CompactFieldBox}" TextChanged="ModalRouteName_TextChanged" />
+                            </StackPanel>
+
+                            <!-- Dynamic Endpoint Editor Rows -->
+                            <StackPanel x:Name="ModalEndpointsPanel" />
+
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,10">
+                                <Button x:Name="ModalAddEndpointButton" Content="+ 添加输出" MinHeight="28" Margin="0,0,8,0" Padding="12,3" Click="ModalAddEndpoint_Click" />
+                                <Button x:Name="ModalAddMonitorButton" Content="+ 添加只读监控分支" MinHeight="28" Padding="12,3" Click="ModalAddMonitor_Click" ToolTip="添加一个被动只读监控端点（不向原链路回写，桥接模式也可附加监控分支）" />
+                            </StackPanel>
+
+                            <StackPanel Orientation="Horizontal" Margin="0,2,0,4">
+                                <CheckBox x:Name="ModalStartNowBox" Content="立即启动" IsChecked="True" Margin="0,0,16,0" />
+                                <CheckBox x:Name="ModalAutoStartBox" Content="打开串口拓扑时自动启动" IsChecked="False" />
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <Grid Grid.Row="2" Margin="0,12,0,0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock x:Name="ModalErrorText" Foreground="#FFB4A5" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed" />
+                        <Grid Grid.Row="1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="ModalVirtualHintText" Style="{StaticResource MutedText}" FontSize="11" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0" />
+                            <Button Grid.Column="1" Content="取消" MinWidth="78" MinHeight="30" Margin="0,0,8,0" Click="CloseNewRouteModal_Click" />
+                            <Button x:Name="ModalCreateButton" Grid.Column="2" Content="创建分流" Style="{StaticResource PrimaryButton}" MinWidth="104" MinHeight="30" Click="ModalCreate_Click" />
+                        </Grid>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- ==================== OVERLAY 2: DRIVER DIAGNOSTICS MODAL ==================== -->
+        <Grid x:Name="DiagnosticsModalLayer" Background="#B8090C10" Visibility="Collapsed">
+            <Border Width="540" MaxHeight="600" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20"
+                    Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="18">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,10">
+                            <TextBlock Text="虚拟串口驱动诊断" FontSize="16" FontWeight="SemiBold" />
+                            <Button Content="×" HorizontalAlignment="Right" MinHeight="24" Width="26" Padding="0" Background="Transparent" BorderThickness="0" Click="CloseDiagnostics_Click" />
+                        </Grid>
+                        <TextBlock x:Name="DiagSummaryText" TextWrapping="Wrap" Margin="0,0,0,10" />
+                        <Border Background="#0E1217" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="5" Padding="12" Margin="0,0,0,12">
+                            <TextBox x:Name="DiagDetailsBox" IsReadOnly="True" AcceptsReturn="True" BorderThickness="0" Background="Transparent" FontFamily="Consolas" FontSize="11.5" TextWrapping="Wrap" />
+                        </Border>
+                        <TextBlock Text="说明：EmbedDesk 精简单 EXE 不内置第三方内核驱动安装包。要使用免测试模式的单/多虚拟 COM 端口，请安装开源且具微软签名的 vadimgrn/usbip-win2（BSD-2-Clause）。首次安装或卸载 usbip2_filter 时，Windows 会短暂重启本地 USB 集线器（约 1–2 秒，期间物理 USB 键鼠/烧录器会重连一次）；安装完成后运行期无需 usbip.exe。" Style="{StaticResource MutedText}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,14" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Button Content="打开 usbip-win2 官方发布页" MinHeight="28" Padding="10,3" HorizontalAlignment="Left" Click="OpenUsbIpReleases_Click" />
+                            <Button Grid.Column="1" Content="重新检测" MinHeight="28" Padding="12,3" Margin="0,0,8,0" Click="RefreshDiagnostics_Click" />
+                            <Button Grid.Column="2" Content="关闭" Style="{StaticResource PrimaryButton}" MinWidth="76" MinHeight="28" Click="CloseDiagnostics_Click" />
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <!-- ==================== OVERLAY 3: RENAME COM PORT MODAL ==================== -->
+        <Grid x:Name="RenameModalLayer" Background="#B8090C10" Visibility="Collapsed">
+            <Border Width="390" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20"
+                    Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="18">
+                <StackPanel>
+                    <TextBlock Text="更改虚拟串口 COM 编号" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    <TextBlock x:Name="RenameCurrentText" Style="{StaticResource MutedText}" FontSize="11.5" Margin="0,0,0,10" />
+                    <TextBox x:Name="RenameTargetBox" Style="{StaticResource CompactFieldBox}" Margin="0,0,0,8" ToolTip="例如 COM35" />
+                    <TextBlock x:Name="RenameErrorText" Foreground="#FFB4A5" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,10" Visibility="Collapsed" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Content="取消" MinWidth="74" MinHeight="28" Margin="0,0,8,0" Click="CloseRenameModal_Click" />
+                        <Button x:Name="RenameConfirmButton" Content="应用更改" Style="{StaticResource PrimaryButton}" MinWidth="88" MinHeight="28" Click="ConfirmRenameModal_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- ==================== OVERLAY 4: RENAME ROUTE MODAL ==================== -->
+        <Grid x:Name="RenameRouteModalLayer" Background="#B8090C10" Visibility="Collapsed">
+            <Border Width="390" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20"
+                    Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="18">
+                <StackPanel>
+                    <TextBlock Text="重命名串口路由" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    <TextBlock x:Name="RenameRouteSubtitleText" Style="{StaticResource MutedText}" FontSize="11.5" Margin="0,0,0,10" />
+                    <TextBox x:Name="RenameRouteBox" Style="{StaticResource CompactFieldBox}" Margin="0,0,0,8" />
+                    <TextBlock x:Name="RenameRouteErrorText" Foreground="#FFB4A5" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,10" Visibility="Collapsed" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Content="取消" MinWidth="74" MinHeight="28" Margin="0,0,8,0" Click="CloseRenameRouteModal_Click" />
+                        <Button x:Name="RenameRouteConfirmButton" Content="保存名称" Style="{StaticResource PrimaryButton}" MinWidth="88" MinHeight="28" Click="ConfirmRenameRouteModal_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- ==================== OVERLAY 5: CONFLICT & CONFIRMATION MODAL ==================== -->
+        <Grid x:Name="ConflictModalLayer" Background="#C4090C10" Visibility="Collapsed">
+            <Border Width="470" MaxHeight="520" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20"
+                    Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="18">
+                <StackPanel>
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="ConflictIconBadge" Width="32" Height="32" CornerRadius="7" Background="#2F2316" Margin="0,0,10,0">
+                            <TextBlock x:Name="ConflictIconText" Text="&#xE7BA;" Style="{StaticResource Icon}" Foreground="#E0B15A" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock x:Name="ConflictTitleText" Grid.Column="1" Text="操作冲突提示" FontSize="15.5" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button Grid.Column="2" Content="×" MinHeight="24" Width="26" Padding="0" Background="Transparent" BorderThickness="0" Click="ConflictCancel_Click" />
+                    </Grid>
+                    <TextBlock x:Name="ConflictMessageText" TextWrapping="Wrap" LineHeight="20" Margin="0,0,0,10" />
+                    <Border x:Name="ConflictDetailBorder" Background="#0E1217" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="5" Padding="10,8" Margin="0,0,0,14" Visibility="Collapsed">
+                        <TextBlock x:Name="ConflictDetailText" FontSize="11.5" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" LineHeight="18" />
+                    </Border>
+                    <Grid Margin="0,2,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="ConflictSecondaryButton" HorizontalAlignment="Left" MinHeight="28" Padding="10,3" Visibility="Collapsed" Click="ConflictSecondary_Click" />
+                        <Button x:Name="ConflictCancelButton" Grid.Column="1" Content="取消" MinWidth="74" MinHeight="28" Margin="0,0,8,0" Click="ConflictCancel_Click" />
+                        <Button x:Name="ConflictPrimaryButton" Grid.Column="2" Content="确定" Style="{StaticResource PrimaryButton}" MinWidth="92" MinHeight="28" Padding="12,3" Click="ConflictPrimary_Click" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

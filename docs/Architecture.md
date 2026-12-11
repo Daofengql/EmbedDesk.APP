@@ -30,7 +30,7 @@ flowchart TB
     Node --> Direct[认证 IPv4 TCP]
     Node --> Relay[加密 WebSocket / Go 中继]
     Node --> Targets[对端已发布 TCP / UDP 目标]
-    Center --> Virtual[VirtualSerialBridge / com0com]
+    Center --> Virtual[VirtualSerialHub / usbip-win2]
     Tools --> Files[局域网文件服务]
     Tools --> Firmware[固件 / 介质 / 录制]
 ```
@@ -61,7 +61,7 @@ MCP 默认关闭，只监听 `127.0.0.1`；令牌保存在 Windows 凭据管理�
 
 映射方向固定为连接方本机回环端口到被连接方已发布的 TCP / UDP 目标，不是 VPN。重连只恢复上线，不自动恢复授权、实际 COM 或监听规则。共享服务与映射界面复用连接中心；设备身份、密码学、心跳和限流边界见 [DeviceConnections.md](DeviceConnections.md)。
 
-`VirtualSerialBridge` 对接已安装的 com0com 串口对，同步外部打开状态、格式和控制线，不自动安装驱动；实验性限制见 [VirtualSerialPorts.md](VirtualSerialPorts.md)。局域网文件服务独立维护 TCP HTTP 和 UDP 发现、断点续传与校验，不依赖中继或系统目录映射，详见 [LanFiles.md](LanFiles.md)。
+`VirtualSerialHub` 与 `VirtualSerialBridge` 统一基于独立安装的 `usbip-win2`（`usbip2_ude` + Windows 内置 `usbser.sys`）提供系统级虚拟 COM，同步外部打开状态、格式和控制线，不自动安装驱动；实现边界见 [VirtualSerialPorts.md](VirtualSerialPorts.md) 与 [SerialRouter.md](SerialRouter.md)。局域网文件服务独立维护 TCP HTTP 和 UDP 发现、断点续传与校验，不依赖中继或系统目录映射，详见 [LanFiles.md](LanFiles.md)。
 
 `HttpDownloadManager` 独立维护有界下载队列，`HttpDownloadSession` 使用 HTTP Range、版本条件和随机位置流式写入；分段不可用时清空结果后回退普通下载。下载窗口可后台保留，主窗口退出通过 `IDebugToolWindow` 等待取消和临时文件清理。只保存目录及并发设置，详见 [下载管理器](DownloadManager.md)。
 

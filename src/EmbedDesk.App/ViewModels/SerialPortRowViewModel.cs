@@ -22,18 +22,40 @@ public sealed class SerialPortRowViewModel : ObservableObject
     private int _readTimeoutMs = 500;
     private int _writeTimeoutMs = 500;
 
+    private string _displayName;
+    private string _description;
+
     public SerialPortRowViewModel(SerialPortDescriptor descriptor)
     {
         PortName = descriptor.PortName;
-        DisplayName = descriptor.DisplayName;
-        Description = descriptor.Description ?? "未提供描述";
+        _displayName = descriptor.DisplayName;
+        _description = descriptor.Description ?? "未提供描述";
         Manufacturer = descriptor.Manufacturer ?? "-";
     }
 
     public string PortName { get; }
-    public string DisplayName { get; }
-    public string Description { get; }
+    public string DisplayName => _displayName;
+    public string Description => _description;
     public string Manufacturer { get; }
+
+    internal void UpdateDescriptorMetadata(string displayName, string? description)
+    {
+        var changed = false;
+        if (!string.Equals(_displayName, displayName, StringComparison.Ordinal))
+        {
+            _displayName = displayName;
+            OnPropertyChanged(nameof(DisplayName));
+            changed = true;
+        }
+        var desc = description ?? "未提供描述";
+        if (!string.Equals(_description, desc, StringComparison.Ordinal))
+        {
+            _description = desc;
+            OnPropertyChanged(nameof(Description));
+            changed = true;
+        }
+        if (changed) OnPropertyChanged(nameof(SelectionLabel));
+    }
     public bool IsRemote { get; init; }
     public bool IsAvailable { get => _isAvailable; set { if (SetProperty(ref _isAvailable, value)) OnPropertyChanged(nameof(SelectionLabel)); } }
     public bool IsShared { get => _isShared; set { if (SetProperty(ref _isShared, value)) OnPropertyChanged(nameof(SelectionLabel)); } }

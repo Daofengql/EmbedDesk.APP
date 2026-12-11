@@ -74,6 +74,7 @@ public sealed class TransportOptions
     public int MqttProtocolVersion { get; init; } = 4;
     public string MqttCaCertificatePath { get; init; } = string.Empty;
     public string MqttClientCertificatePath { get; init; } = string.Empty;
+    [System.Text.Json.Serialization.JsonIgnore]
     public string MqttClientCertificatePassword { get; init; } = string.Empty;
     public string MqttWillTopic { get; init; } = string.Empty;
     public string MqttWillPayload { get; init; } = string.Empty;

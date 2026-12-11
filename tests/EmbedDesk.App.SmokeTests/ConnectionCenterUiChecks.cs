@@ -217,7 +217,7 @@ internal static class ConnectionCenterUiChecks
         var tcp = model.RemoteServices.Single(service => service.Service.Kind == SharedServiceKind.Tcp);
         var udp = model.RemoteServices.Single(service => service.Service.Kind == SharedServiceKind.Udp);
         var serialRule = new PortMappingRuleViewModel(new(Guid.NewGuid().ToString("N"), serial.DeviceId, serial.Service.Id, serial.Service.Name, 0,
-            SharedServiceKind.Serial, "COM101", "CNCB0", serial.TargetEndpoint));
+            SharedServiceKind.Serial, "COM101", "USBIPED000001", serial.TargetEndpoint));
         var networkRule = new PortMappingRuleViewModel(new(Guid.NewGuid().ToString("N"), tcp.DeviceId, tcp.Service.Id, tcp.Service.Name, 22022,
             RemoteEndpoint: tcp.TargetEndpoint));
         model.MappingRules.Add(serialRule); model.MappingRules.Add(networkRule);
@@ -266,7 +266,7 @@ internal static class ConnectionCenterUiChecks
 
             var secondSerial = new DeviceRemoteService("example", "ABCDEF012345", serial.Service with { Id = Guid.NewGuid().ToString("N"), Name = "第二个板卡串口", PortName = "COM12" });
             var choices = new[] { serial, secondSerial, tcp, udp };
-            var pairs = new[] { new VirtualSerialPair("COM101", "CNCB0", "CNCB0", string.Empty) };
+            var pairs = new[] { VirtualSerialPair.CreateUsbIpTarget("COM101", "ED000001") };
             var configuredSerial = new RemoteSerialUseWindow(choices, pairs, (service, pair) => model.MapVirtualSerialAsync(service, pair!), () => model.Error);
             configuredSerial.Show(); ((ComboBox)configuredSerial.FindName("ServiceBox")).SelectedItem = secondSerial;
             ((ComboBox)configuredSerial.FindName("UsageMode")).SelectedIndex = 1;

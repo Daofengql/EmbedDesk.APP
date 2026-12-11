@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.IO;
 using System.IO.Ports;
@@ -6,6 +5,7 @@ using EmbedDesk.Core.Abstractions;
 using EmbedDesk.Core.Models;
 using EmbedDesk.Infrastructure.Connections;
 using EmbedDesk.Infrastructure.Serial;
+using EmbedDesk.Infrastructure.SerialRouting;
 
 namespace EmbedDesk.App.SmokeTests;
 
@@ -15,13 +15,32 @@ internal static class VirtualSerialChecks
 
     public static async Task RunAsync()
     {
-        var snapshot = new byte[] { 0, 3, 0xb0, 0, 16, 0, 0, 0, 0, 0, 17, 7, 2, 2 };
-        BinaryPrimitives.WriteUInt32LittleEndian(snapshot.AsSpan(5), 230400);
-        var decoded = Com0ComEndpoint.DecodeSnapshot(snapshot);
-        Require(decoded == new VirtualSerialPeerState(true, 230400, 7, Parity.Even, StopBits.Two, true, true), "com0com snapshot decodes remote open, framing and control lines");
-        try { Com0ComEndpoint.DecodeSnapshot(snapshot.AsSpan(0, 13)); throw new InvalidOperationException("invalid snapshot accepted"); } catch (InvalidDataException) { }
-        snapshot[13] = 3;
-        try { Com0ComEndpoint.DecodeSnapshot(snapshot); throw new InvalidOperationException("invalid framing accepted"); } catch (InvalidDataException) { }
+        Require(VirtualSerialPortNames.IsComName("COM1") && VirtualSerialPortNames.IsComName("com256"), "valid Windows COM names are accepted");
+        Require(!VirtualSerialPortNames.IsComName("COM0") && !VirtualSerialPortNames.IsComName("../COM1") && !VirtualSerialPortNames.IsComName(""), "invalid COM names are rejected");
+        var autoTarget = VirtualSerialPair.CreateUsbIpAutoTarget();
+        var managedTarget = VirtualSerialPair.CreateUsbIpTarget("COM30", "ED000001");
+        Require(autoTarget.IsUsbIp && autoTarget.IsUsbIpAutoCreate && managedTarget.IsUsbIp && !managedTarget.IsUsbIpAutoCreate,
+            "unified usbip-win2 targets expose auto-create and managed port semantics");
+        await using (var hub = new VirtualSerialHub(new FakeVhciTransport()))
+        {
+            var targets = hub.ScanUnifiedVirtualTargets();
+            Require(targets.Any(t => t.IsUsbIpAutoCreate), "VirtualSerialHub advertises usbip-win2 auto-create target when VHCI is available");
+            var (usbEndpoint, resolved) = await hub.OpenUnifiedEndpointAsync(autoTarget, "smoke:test", "烟雾测试");
+            Require(resolved.IsUsbIp && !resolved.IsUsbIpAutoCreate && VirtualSerialPortNames.IsComName(resolved.PublicPort),
+                "OpenUnifiedEndpointAsync allocates a usbip-win2 managed COM port");
+            Require(!usbEndpoint.GetPeerState().IsOpen, "usbip-win2 endpoint starts closed until host opens COM");
+            usbEndpoint.SetReady(true);
+            usbEndpoint.Write([0x55, 0xAA]);
+            usbEndpoint.Discard();
+            await usbEndpoint.DisposeAsync();
+            Require(hub.GetManagedPorts().Count == 0, "disposing auto-created usbip-win2 endpoint detaches and cleans up the virtual port");
+            try
+            {
+                await hub.OpenUnifiedEndpointAsync(new VirtualSerialPair("COM101", "LEGACY0", string.Empty, string.Empty), "smoke:legacy", "旧规则");
+                throw new InvalidOperationException("legacy non-usbip target was accepted");
+            }
+            catch (IOException) { }
+        }
         var endpoint = new Endpoint(); var remote = new Remote();
         await using (var bridge = new VirtualSerialBridge(endpoint, settings => { remote.Settings = settings; return remote; }, () => true))
         {
@@ -64,7 +83,7 @@ internal static class VirtualSerialChecks
             connected = false; await Until(() => !bridge.IsRunning);
             Require(disconnectedEndpoint.Disposals == 1 && bridge.Error.Contains("断开", StringComparison.Ordinal), "device loss releases a virtual mapping even while the external COM is closed");
         }
-        Console.WriteLine("PASS virtual serial: native metadata codec, lazy open, binary duplex, live settings, bounded queues and cleanup (simulated driver)");
+        Console.WriteLine("PASS virtual serial: usbip-win2 CDC-ACM endpoint state, lazy open, binary duplex, live settings, bounded queues and cleanup (simulated driver)");
     }
 
     private static byte[] Pattern(int count) => Enumerable.Range(0, count).Select(i => (byte)(i * 31 + i / 8192)).ToArray();
@@ -226,5 +245,24 @@ internal static class VirtualSerialChecks
         public Action<ReadOnlyMemory<byte>> CaptureReceiver() { var receiver = DataReceived; return bytes => receiver?.Invoke(this, bytes); }
         public Task ConfigureAsync(SerialPortSettings settings, CancellationToken token = default) { Settings = settings; return Task.CompletedTask; }
         public ValueTask DisposeAsync() { _open = false; return ValueTask.CompletedTask; }
+    }
+    private sealed class FakeVhciTransport : IVhciDriverTransport
+    {
+        private int _nextPort;
+        private readonly Dictionary<string, string> _map = new(StringComparer.OrdinalIgnoreCase);
+        public VirtualDriverDiagnostics ProbeDiagnostics() =>
+            new(true, true, true, true, _map.Count, @"\\?\usbip-smoke", "Fake VHCI ready", null);
+        public int Attach(string host, int tcpPort, string busId, string? serialNumber, bool once = true)
+        {
+            var id = Interlocked.Increment(ref _nextPort);
+            if (!string.IsNullOrEmpty(serialNumber)) _map[serialNumber] = $"COM{80 + id}";
+            return id;
+        }
+        public bool Detach(int vhciPort) => true;
+        public IReadOnlyList<VhciImportedDevice> GetImportedDevices() => [];
+        public string? FindComPortByUsbSerial(string serialNumber, ushort vendorId = UsbIpCdcAcmConstants.VendorId, ushort productId = UsbIpCdcAcmConstants.ProductId) =>
+            _map.TryGetValue(serialNumber, out var com) ? com : null;
+        public bool TryRenameComPort(string serialNumber, string targetComPort, ushort vendorId, ushort productId, out string error)
+        { _map[serialNumber] = targetComPort; error = string.Empty; return true; }
     }
 }

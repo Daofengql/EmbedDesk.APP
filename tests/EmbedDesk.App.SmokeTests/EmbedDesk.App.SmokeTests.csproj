@@ -1,5 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF><StartupObject>EmbedDesk.App.SmokeTests.Program</StartupObject></PropertyGroup>
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows10.0.19041.0</TargetFramework><UseWPF>true</UseWPF><StartupObject>EmbedDesk.App.SmokeTests.Program</StartupObject></PropertyGroup>
   <ItemGroup><ProjectReference Include="..\..\src\EmbedDesk.App\EmbedDesk.App.csproj" /><ProjectReference Include="..\..\src\EmbedDesk.Harness\EmbedDesk.Harness.csproj" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="..\..\src\EmbedDesk.App\App.xaml" LogicalName="App.styles.xaml" /></ItemGroup>
+  <Target Name="ExcludeSingleFileDevelopmentArtifacts" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(PublishSingleFile)' == 'true'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb' or ('%(ResolvedFileToPublish.Extension)' == '.xml' and $([System.String]::Copy('%(ResolvedFileToPublish.Filename)').StartsWith('Microsoft.Web.WebView2')))" />
+    </ItemGroup>
+  </Target>
+  <Import Project="..\..\src\EmbedDesk.App\TrimWinRt.targets" />
 </Project>

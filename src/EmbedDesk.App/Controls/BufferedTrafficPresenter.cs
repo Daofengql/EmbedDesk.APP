@@ -8,7 +8,7 @@ using EmbedDesk.App.ViewModels;
 
 namespace EmbedDesk.App.Controls;
 
-internal readonly record struct TrafficDisplayOptions(bool Hex, bool Time, bool Sent, bool SeparateMessages = false, string EncodingName = "UTF-8");
+internal readonly record struct TrafficDisplayOptions(bool Hex, bool Time, bool Sent, bool SeparateMessages = false, string EncodingName = "UTF-8", int MonitorFlowFilter = 0);
 
 /// <summary>Append new traffic in UI batches; hidden views do no formatting or layout work.</summary>
 internal sealed class BufferedTrafficPresenter
@@ -96,9 +96,11 @@ internal sealed class BufferedTrafficPresenter
         IEnumerable<TrafficEntryViewModel> entries = replay ? _buffer?.Entries ?? Enumerable.Empty<TrafficEntryViewModel>() : _pending;
         foreach (var entry in entries)
         {
-            if (!entry.IsReceived && !_options.Sent) continue;
+            if (!entry.IsReceived && !_options.Sent && entry.MonitorFlowTag == 0) continue;
+            if (_options.MonitorFlowFilter == 1 && entry.MonitorFlowTag == 2) continue;
+            if (_options.MonitorFlowFilter == 2 && entry.MonitorFlowTag == 1) continue;
             if (_options.Time) builder.Append('[').Append(entry.DisplayTime).Append("] ");
-            if (_options.Sent) builder.Append(entry.Direction).Append("  ");
+            if (_options.Sent || entry.MonitorFlowTag != 0) builder.Append(entry.Direction).Append("  ");
             if (_options.Hex) builder.Append(entry.DisplayHex);
             else
             {
@@ -113,7 +115,7 @@ internal sealed class BufferedTrafficPresenter
                 }
                 finally { ArrayPool<char>.Shared.Return(characters); }
             }
-            if ((_options.Hex || _options.Time || _options.Sent || _options.SeparateMessages) && (builder.Length == 0 || builder[^1] != '\n')) builder.AppendLine();
+            if ((_options.Hex || _options.Time || _options.Sent || _options.SeparateMessages || entry.MonitorFlowTag != 0) && (builder.Length == 0 || builder[^1] != '\n')) builder.AppendLine();
             if (builder.Length > MaxCharacters) builder.Remove(0, builder.Length - MaxCharacters);
         }
         var offset = _text.VerticalOffset;

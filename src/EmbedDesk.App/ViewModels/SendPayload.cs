@@ -1,6 +1,17 @@
 using System.Text;
+using EmbedDesk.Infrastructure.Diagnostics;
 
 namespace EmbedDesk.App.ViewModels;
+
+public interface IProtocolHelperHost
+{
+    bool IsNetworkDefault { get; }
+    bool CanDirectSend { get; }
+    void FillSendBuffer(string text, bool asHex, bool appendCrLf = false, bool clearChecksum = true);
+    void EnqueuePayload(string text);
+    Task DirectSendRawAsync(byte[] bytes, string summary);
+    event EventHandler<byte[]>? FrameReceived;
+}
 
 public enum SerialLineEnding
 {
@@ -40,20 +51,41 @@ internal static class SerialEncodingCatalog
 
 internal static class SendPayload
 {
-    public static byte[] Encode(string text, bool asHex, bool appendCrLf) =>
-        Encode(text, asHex, appendCrLf ? SerialLineEnding.CrLf : SerialLineEnding.None, "UTF-8");
+    public static byte[] Encode(string text, bool asHex, bool appendCrLf, PayloadChecksumMode checksumMode = PayloadChecksumMode.None) =>
+        Encode(text, asHex, appendCrLf ? SerialLineEnding.CrLf : SerialLineEnding.None, "UTF-8", checksumMode);
 
-    public static byte[] Encode(string text, bool asHex, SerialLineEnding lineEnding, string? encodingName)
+    public static byte[] Encode(string text, bool asHex, SerialLineEnding lineEnding, string? encodingName, PayloadChecksumMode checksumMode = PayloadChecksumMode.None)
     {
+        byte[] raw;
         if (asHex)
-            return Convert.FromHexString(string.Concat(text.Where(character => !char.IsWhiteSpace(character))));
-        var suffix = lineEnding switch
         {
-            SerialLineEnding.CrLf => "\r\n",
-            SerialLineEnding.Lf => "\n",
-            SerialLineEnding.Cr => "\r",
-            _ => string.Empty
-        };
-        return SerialEncodingCatalog.Resolve(encodingName).GetBytes(text + suffix);
+            raw = Convert.FromHexString(string.Concat(text.Where(character => !char.IsWhiteSpace(character))));
+        }
+        else
+        {
+            var suffix = lineEnding switch
+            {
+                SerialLineEnding.CrLf => "\r\n",
+                SerialLineEnding.Lf => "\n",
+                SerialLineEnding.Cr => "\r",
+                _ => string.Empty
+            };
+            raw = SerialEncodingCatalog.Resolve(encodingName).GetBytes(text + suffix);
+        }
+        return PayloadChecksumCodec.AppendChecksum(raw, checksumMode);
+    }
+
+    public static string TryPreviewChecksum(string text, bool asHex, SerialLineEnding lineEnding, string? encodingName, PayloadChecksumMode checksumMode)
+    {
+        if (checksumMode == PayloadChecksumMode.None || string.IsNullOrWhiteSpace(text)) return string.Empty;
+        try
+        {
+            var raw = Encode(text, asHex, lineEnding, encodingName, PayloadChecksumMode.None);
+            return PayloadChecksumCodec.FormatPreview(raw, checksumMode);
+        }
+        catch
+        {
+            return "HEX 无效";
+        }
     }
 }

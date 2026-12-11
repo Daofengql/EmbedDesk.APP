@@ -17,18 +17,18 @@
                 <TextBlock Text="使用方式"/>
                 <ComboBox x:Name="UsageMode" SelectedIndex="0" SelectionChanged="Mode_Changed" Margin="0,6,0,16">
                     <ComboBoxItem Content="在本软件内使用"/>
-                    <ComboBoxItem Content="映射为系统虚拟 COM（实验性）"/>
+                    <ComboBoxItem Content="映射为系统虚拟 COM（usbip-win2）"/>
                 </ComboBox>
                 <TextBlock x:Name="AppHint" Text="在串口调试中打开一个远程串口标签，设置参数后连接。无需虚拟串口驱动。" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
                 <StackPanel x:Name="VirtualFields" Visibility="Collapsed">
-                    <TextBlock Text="本机虚拟串口对"/>
+                    <TextBlock Text="本机虚拟串口目标"/>
                     <Grid Margin="0,6,0,8">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <ComboBox x:Name="PairBox" DisplayMemberPath="DisplayName" SelectionChanged="Pair_Changed" Margin="0,0,10,0"/>
                         <Button x:Name="RefreshPairsButton" Grid.Column="1" Content="刷新" Click="Refresh_Click"/>
                     </Grid>
                     <TextBlock x:Name="DriverStatus" Foreground="#FFB4A5" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                    <TextBlock Text="左侧 COM 供其他软件打开，右侧由 EmbedDesk 占用。先在 com0com 中创建串口对，并为桥接端设置 dcd=ropen、cts=rrts、dsr=rdtr。" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                    <TextBlock Text="基于微软签名的 usbip-win2 与 Windows 内置 usbser.sys 创建系统虚拟 COM（免测试签名，与「串口拓扑与虚拟串口」共用统一虚拟串口管理层）。" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                     <TextBlock Text="外部软件打开时才打开远端设备，关闭后释放。同步串口参数和 DTR/RTS；暂不支持 Break 与远端硬件流控。" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
                 </StackPanel>
             </StackPanel>

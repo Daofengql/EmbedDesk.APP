@@ -6,7 +6,7 @@ public sealed record PortMappingRule(string Id, string DeviceId, string ServiceI
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasValidTarget => RemoteEndpoint is { Length: <= 300 } && !RemoteEndpoint.Any(char.IsControl) && (Kind == SharedServiceKind.Serial
-        ? EmbedDesk.Infrastructure.Serial.Com0ComEndpoint.IsComName(VirtualPort) && BridgePort is { Length: > 0 and <= 32 }
+        ? EmbedDesk.Infrastructure.Serial.VirtualSerialPortNames.IsComName(VirtualPort) && BridgePort is { Length: > 0 and <= 32 }
             && BridgePort.All(char.IsAsciiLetterOrDigit) && !string.Equals(VirtualPort, BridgePort, StringComparison.OrdinalIgnoreCase)
         : Kind is SharedServiceKind.Tcp or SharedServiceKind.Udp && LocalPort is >= 1 and <= 65535);
 }
@@ -24,5 +24,10 @@ public sealed class PortMappingRuleViewModel(PortMappingRule rule) : ObservableO
     {
         Rule = Rule with { ServiceName = service.Service.Name, RemoteEndpoint = service.TargetEndpoint };
         OnPropertyChanged(nameof(Rule)); OnPropertyChanged(nameof(RemoteTarget)); OnPropertyChanged(nameof(DisplayName));
+    }
+    internal void UpdateVirtualTarget(EmbedDesk.Infrastructure.Serial.VirtualSerialPair resolved)
+    {
+        Rule = Rule with { VirtualPort = resolved.PublicPort, BridgePort = resolved.BridgePort };
+        OnPropertyChanged(nameof(Rule)); OnPropertyChanged(nameof(LocalEndpoint)); OnPropertyChanged(nameof(DisplayName));
     }
 }

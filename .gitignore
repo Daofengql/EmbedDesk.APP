@@ -8,6 +8,7 @@
 *.DotSettings.user
 artifacts/
 **/TestResults/
+**/trimmed-winrt/
 **/__pycache__/
 *.py[cod]
 *.log

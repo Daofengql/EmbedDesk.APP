@@ -126,9 +126,9 @@ public sealed class McpToolCatalog
                 {
                     Add(tools, nameof(McpAutomationTools.DeviceServiceSetAsync), "device_service_set", "Create or update one local shared serial, TCP or UDP service.", destructive: true, idempotent: true);
                     Add(tools, nameof(McpAutomationTools.DeviceServiceDeleteAsync), "device_service_delete", "Stop publishing and permanently remove one local shared service.", destructive: true, idempotent: true);
-                    Add(tools, nameof(McpAutomationTools.DeviceVirtualSerialPairsAsync), "device_virtual_serial_pairs", "List com0com serial pairs usable for remote serial mappings.", readOnly: true);
+                    Add(tools, nameof(McpAutomationTools.DeviceVirtualSerialPairsAsync), "device_virtual_serial_pairs", "List usbip-win2 virtual serial targets usable for remote serial mappings.", readOnly: true);
                     Add(tools, nameof(McpAutomationTools.MappingListAsync), "mapping_list", "List saved TCP/UDP/serial mapping rules and their live state.", readOnly: true);
-                    Add(tools, nameof(McpAutomationTools.MappingSetAsync), "mapping_set", "Create or enable one TCP, UDP or com0com serial mapping, or disable a matching saved rule.", destructive: true, idempotent: true);
+                    Add(tools, nameof(McpAutomationTools.MappingSetAsync), "mapping_set", "Create or enable one TCP, UDP or usbip-win2 virtual serial mapping, or disable a matching saved rule.", destructive: true, idempotent: true);
                     Add(tools, nameof(McpAutomationTools.MappingDeleteAsync), "mapping_delete", "Stop and permanently delete one saved mapping rule.", destructive: true, idempotent: true);
                 }
                 if (_settings.AllowS3 && _settings.AllowRemoteFileWrites)
@@ -468,7 +468,7 @@ public sealed class McpAutomationTools(IMcpAutomationHost mcpHost)
     public Task<McpDeviceService> DeviceServiceDeleteAsync(string service_id, CancellationToken cancellationToken = default) =>
         mcpHost.DeleteDeviceServiceAsync(service_id, cancellationToken);
 
-    [Description("List com0com serial pairs for remote serial mappings.")]
+    [Description("List usbip-win2 virtual serial targets for remote serial mappings.")]
     public Task<IReadOnlyList<McpVirtualSerialPair>> DeviceVirtualSerialPairsAsync(
         CancellationToken cancellationToken = default) => mcpHost.ListVirtualSerialPairsAsync(cancellationToken);
 
@@ -816,7 +816,7 @@ public sealed class McpAutomationTools(IMcpAutomationHost mcpHost)
     public Task<IReadOnlyList<McpMappingRuleInfo>> MappingListAsync(CancellationToken cancellationToken = default) =>
         mcpHost.ListMappingsAsync(cancellationToken);
 
-    [Description("Create, enable or disable one TCP, UDP or com0com serial mapping.")]
+    [Description("Create, enable or disable one TCP, UDP or usbip-win2 virtual serial mapping.")]
     public Task<McpMappingRuleInfo> MappingSetAsync(string device_id, string service_id, string kind,
         int local_port = 0, string virtual_port = "", string bridge_port = "", bool enabled = true,
         CancellationToken cancellationToken = default) =>

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO.Ports;
 using System.Windows.Data;
 using EmbedDesk.App.ViewModels;
+using EmbedDesk.Infrastructure.Diagnostics;
 
 namespace EmbedDesk.App.Controls;
 
@@ -16,12 +17,14 @@ public sealed class SerialOptionLabelConverter : IValueConverter
                 ("BufferSize", int bytes) => bytes >= 1024 * 1024 ? $"{bytes / (1024 * 1024)} MiB" : $"{bytes / 1024} KiB",
                 ("FrameTimeout", int ms) => ms <= 0 ? "关闭" : $"{ms} ms",
                 ("IoTimeout", int ms) => $"{ms} ms",
+                ("ChecksumShort", PayloadChecksumMode checksum) => PayloadChecksumCodec.GetShortName(checksum),
                 _ => value
             };
         }
 
         return value switch
         {
+            PayloadChecksumMode checksum => PayloadChecksumCodec.GetDisplayName(checksum),
             Parity.None => "N · 无校验",
             Parity.Odd => "O · 奇校验",
             Parity.Even => "E · 偶校验",

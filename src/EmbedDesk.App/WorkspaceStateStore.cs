@@ -134,6 +134,8 @@ internal sealed record DebugTabState
     public DebugToolEndpoint? Endpoint { get; init; }
     public TransportOptions? Network { get; init; }
     public bool ShellMode { get; init; }
+    public HttpServerToolPreferences? HttpServer { get; init; }
+    public BluetoothSessionConfig? Bluetooth { get; init; }
     internal static TransportOptions CaptureNetwork(TransportOptions source) => new()
     {
         Protocol = source.Protocol, Mode = source.Mode, LocalHost = source.LocalHost, LocalPort = source.LocalPort,

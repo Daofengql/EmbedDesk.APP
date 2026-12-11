@@ -81,7 +81,7 @@ internal static class SerialRefreshChecks
     private static async Task VirtualPairsAsync()
     {
         var source = new ChangingSerialService();
-        var pair = new VirtualSerialPair("COM101", "CNCB0", "CNCB0", "");
+        var pair = VirtualSerialPair.CreateUsbIpTarget("COM101", "ED000001");
         IReadOnlyList<VirtualSerialPair> pairs = [pair];
         var service = new DeviceRemoteService("test", "0123456789AB", new() { Id = "serial-test", Name = "test", Kind = SharedServiceKind.Serial, PortName = "COM41", Enabled = true });
         var window = new RemoteSerialUseWindow([service], null, serialService: source, scanPairs: () => pairs);
@@ -90,7 +90,7 @@ internal static class SerialRefreshChecks
         {
             await window.ScanTask;
             ((ComboBox)window.FindName("UsageMode")).SelectedIndex = 1;
-            pairs = [pair, new("COM102", "CNCB1", "CNCB1", "")];
+            pairs = [pair, VirtualSerialPair.CreateUsbIpTarget("COM102", "ED000002")];
             source.SetPorts("COM101", "COM102");
             await UntilAsync(() => ((ComboBox)window.FindName("PairBox")).Items.Count == 2);
             Require(window.SelectedPair == pair, "System device events refresh virtual COM pairs without changing the selected mapping");

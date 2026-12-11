@@ -964,7 +964,7 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
     {
         RequireHighRisk();
         RequireDeviceControl();
-        return Task.Run<IReadOnlyList<McpVirtualSerialPair>>(() => Com0ComEndpoint.ScanPairs()
+        return Task.Run<IReadOnlyList<McpVirtualSerialPair>>(() => _model.VirtualSerialHub.ScanUnifiedVirtualTargets()
             .Select(pair => new McpVirtualSerialPair(pair.PublicPort, pair.BridgePort, pair.PhysicalBridgePort,
                 pair.Problem.Length == 0, pair.Problem))
             .ToArray(), cancellationToken);
@@ -2307,13 +2307,18 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
         var expectedKind = ParseSharedServiceKind(kind);
         if (expectedKind == SharedServiceKind.Serial)
         {
-            virtualPort = virtualPort?.Trim().ToUpperInvariant() ?? string.Empty;
+            virtualPort = virtualPort?.Trim() ?? string.Empty;
             bridgePort = bridgePort?.Trim() ?? string.Empty;
             if (localPort != 0) throw new ArgumentException("local_port must be 0 for a serial mapping.");
-            if (!Com0ComEndpoint.IsComName(virtualPort) || bridgePort is not { Length: > 0 and <= 32 }
-                || !bridgePort.All(char.IsAsciiLetterOrDigit)
-                || string.Equals(virtualPort, bridgePort, StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("serial mappings require a valid virtual_port and bridge_port from device_virtual_serial_pairs.");
+            var isAutoUsbIp = string.Equals(bridgePort, VirtualSerialPair.UsbIpAutoBridgePort, StringComparison.OrdinalIgnoreCase);
+            if (!isAutoUsbIp)
+            {
+                virtualPort = virtualPort.ToUpperInvariant();
+                if (!VirtualSerialPortNames.IsComName(virtualPort) || bridgePort is not { Length: > 0 and <= 32 }
+                    || !bridgePort.All(char.IsAsciiLetterOrDigit)
+                    || string.Equals(virtualPort, bridgePort, StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("serial mappings require a valid virtual_port and bridge_port from device_virtual_serial_pairs.");
+            }
         }
         else
         {
@@ -2349,17 +2354,27 @@ public sealed class WpfMcpAutomationHost : IMcpAutomationHost
             }
 
             if (existing?.MappingId is not null) return ToMappingInfo(existing);
+            var serialPair = expectedKind == SharedServiceKind.Serial
+                ? (string.Equals(bridgePort, VirtualSerialPair.UsbIpAutoBridgePort, StringComparison.OrdinalIgnoreCase)
+                    ? VirtualSerialPair.CreateUsbIpAutoTarget()
+                    : new VirtualSerialPair(virtualPort, bridgePort,
+                        bridgePort.StartsWith("USBIP", StringComparison.OrdinalIgnoreCase) ? VirtualSerialPair.UsbIpBridgeDriver : string.Empty,
+                        string.Empty))
+                : null;
             var mapped = expectedKind == SharedServiceKind.Serial
-                ? await center.MapVirtualSerialAsync(service, new VirtualSerialPair(virtualPort, bridgePort, string.Empty, string.Empty))
+                ? await center.MapVirtualSerialAsync(service, serialPair!)
                 : await center.MapAsync(service, localPort);
             if (!mapped)
                 throw new McpException("MAPPING_FAILED: " + (center.Error.Length == 0 ? "The mapping could not be enabled." : center.Error));
 
             var rule = expectedKind == SharedServiceKind.Serial
-                ? center.MappingRules.FirstOrDefault(item => item.Rule.DeviceId == service.DeviceId
+                ? (center.MappingRules.FirstOrDefault(item => item.Rule.DeviceId == service.DeviceId
                     && item.Rule.ServiceId == service.Service.Id && item.Rule.Kind == expectedKind
                     && string.Equals(item.Rule.VirtualPort, virtualPort, StringComparison.OrdinalIgnoreCase)
                     && string.Equals(item.Rule.BridgePort, bridgePort, StringComparison.OrdinalIgnoreCase))
+                   ?? center.MappingRules.LastOrDefault(item => item.Rule.DeviceId == service.DeviceId
+                    && item.Rule.ServiceId == service.Service.Id && item.Rule.Kind == expectedKind
+                    && item.MappingId is not null))
                 : center.MappingRules.FirstOrDefault(item => item.Rule.DeviceId == service.DeviceId
                     && item.Rule.ServiceId == service.Service.Id && item.Rule.Kind == expectedKind
                     && item.Rule.LocalPort == localPort);

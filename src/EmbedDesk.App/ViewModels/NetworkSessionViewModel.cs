@@ -8,10 +8,11 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using EmbedDesk.Core.Abstractions;
 using EmbedDesk.Core.Models;
+using EmbedDesk.Infrastructure.Diagnostics;
 
 namespace EmbedDesk.App.ViewModels;
 
-public sealed class NetworkSessionViewModel : ObservableObject, IAsyncDisposable
+public sealed class NetworkSessionViewModel : ObservableObject, IAsyncDisposable, IProtocolHelperHost
 {
     private ITransportSession _session;
     private BoundedDispatcherQueue<TransportMessage> _receiveQueue;
@@ -26,6 +27,7 @@ public sealed class NetworkSessionViewModel : ObservableObject, IAsyncDisposable
     private string _state = "未启动", _lastMessage = "就绪", _httpStartLine = string.Empty, _httpHeadersText = string.Empty;
     private string _sendText = string.Empty, _interval = "1000", _jobStatus = "未运行";
     private NetworkPeerTarget _selectedPeerTarget = NetworkPeerTarget.Broadcast;
+    private PayloadChecksumMode _checksumMode = PayloadChecksumMode.None;
     private bool _sendAsHex, _appendCrLf, _hexDisplay, _showTime = true, _showSent = true, _autoScroll = true, _queueRepeat, _isSending, _disposed;
     public NetworkSessionViewModel(ITransportSession session, Action<string, string, TransportEventKind> log,
         NetworkDisplayPreferences? displayPreferences = null,
@@ -107,9 +109,12 @@ public sealed class NetworkSessionViewModel : ObservableObject, IAsyncDisposable
     public bool CanStart => _session.State is TransportSessionState.Created or TransportSessionState.Stopped or TransportSessionState.Faulted;
     public string StartStopLabel => CanStart ? "启动" : "停止";
     public string StartStopGlyph => CanStart ? "\uE768" : "\uE71A";
-    public string SendText { get => _sendText; set { if (SetProperty(ref _sendText, value)) NotifyCommands(); } }
-    public bool SendAsHex { get => _sendAsHex; set => SetProperty(ref _sendAsHex, value); }
-    public bool AppendCrLf { get => _appendCrLf; set => SetProperty(ref _appendCrLf, value); }
+    public string SendText { get => _sendText; set { if (SetProperty(ref _sendText, value)) { NotifyCommands(); OnPropertyChanged(nameof(ChecksumPreview)); } } }
+    public bool SendAsHex { get => _sendAsHex; set { if (SetProperty(ref _sendAsHex, value)) OnPropertyChanged(nameof(ChecksumPreview)); } }
+    public bool AppendCrLf { get => _appendCrLf; set { if (SetProperty(ref _appendCrLf, value)) OnPropertyChanged(nameof(ChecksumPreview)); } }
+    public PayloadChecksumMode ChecksumMode { get => _checksumMode; set { if (SetProperty(ref _checksumMode, value)) OnPropertyChanged(nameof(ChecksumPreview)); } }
+    public IReadOnlyList<PayloadChecksumMode> ChecksumOptions => PayloadChecksumCodec.AllModes;
+    public string ChecksumPreview => SendPayload.TryPreviewChecksum(SendText, SendAsHex, AppendCrLf ? SerialLineEnding.CrLf : SerialLineEnding.None, "UTF-8", ChecksumMode);
     public bool HexDisplay { get => _hexDisplay; set { if (SetProperty(ref _hexDisplay, value)) SaveDisplayPreferences(); } }
     public bool ShowTime { get => _showTime; set { if (SetProperty(ref _showTime, value)) SaveDisplayPreferences(); } }
     public bool ShowSent { get => _showSent; set { if (SetProperty(ref _showSent, value)) SaveDisplayPreferences(); } }
@@ -165,9 +170,35 @@ public sealed class NetworkSessionViewModel : ObservableObject, IAsyncDisposable
         try { if (CanStart) { await _session.StopAsync(); await StartAsync(); } else await StopAsync(); }
         catch (Exception ex) { ReportError(ex); }
     }
+    public event EventHandler<byte[]>? FrameReceived;
+    bool IProtocolHelperHost.IsNetworkDefault => true;
+    bool IProtocolHelperHost.CanDirectSend => CanSend && !IsSending;
+
+    void IProtocolHelperHost.FillSendBuffer(string text, bool asHex, bool appendCrLf, bool clearChecksum)
+    {
+        SendAsHex = asHex;
+        AppendCrLf = appendCrLf;
+        if (clearChecksum) ChecksumMode = PayloadChecksumMode.None;
+        SendText = text;
+    }
+
+    void IProtocolHelperHost.EnqueuePayload(string text)
+    {
+        if (!string.IsNullOrWhiteSpace(text))
+            SendQueue.Add(new SerialSendQueueItem { Payload = text });
+    }
+
+    async Task IProtocolHelperHost.DirectSendRawAsync(byte[] bytes, string summary)
+    {
+        if (!CanSend || IsSending)
+            throw new InvalidOperationException("请先启动网络会话，并停止正在运行的发送任务。");
+        await SendPayloadAsync(bytes, CancellationToken.None);
+        JobStatus = summary;
+    }
+
     private async Task SendCurrentAsync(CancellationToken ct)
     {
-        try { await SendPayloadAsync(SendPayload.Encode(SendText, SendAsHex, AppendCrLf), ct); }
+        try { await SendPayloadAsync(SendPayload.Encode(SendText, SendAsHex, AppendCrLf, ChecksumMode), ct); }
         catch (Exception ex) { ReportError(ex); }
     }
     private async Task RunJobAsync(bool queue, CancellationToken ct)
@@ -179,7 +210,7 @@ public sealed class NetworkSessionViewModel : ObservableObject, IAsyncDisposable
             if (!int.TryParse(IntervalMs, out var interval) || interval is < 50 or > 86400000) throw new ArgumentException("发送间隔应为 50–86400000 毫秒。");
             var items = (queue ? SendQueue.Where(item => item.Enabled).Select(item => item.Payload) : new[] { SendText }).ToArray();
             if (items.Length == 0 || items.Any(string.IsNullOrEmpty)) throw new ArgumentException("请填写非空发送内容，或启用至少一个队列项目。");
-            var payloads = items.Select(text => SendPayload.Encode(text, SendAsHex, AppendCrLf)).ToArray();
+            var payloads = items.Select(text => SendPayload.Encode(text, SendAsHex, AppendCrLf, ChecksumMode)).ToArray();
             var count = 0;
             do
             {
@@ -298,6 +329,7 @@ public sealed class NetworkSessionViewModel : ObservableObject, IAsyncDisposable
         {
             var received = message.Kind == TransportEventKind.Received;
             Terminal.Add(message.Timestamp, received, message.Data);
+            if (received && message.Data.Length > 0) FrameReceived?.Invoke(this, message.Data.ToArray());
             LastMessage = $"{(received ? "RX" : "TX")} {message.Data.Length} B · {message.RemoteEndPoint}";
             if (received && TreatAsHttp)
             {

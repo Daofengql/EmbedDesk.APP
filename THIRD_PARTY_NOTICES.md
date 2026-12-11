@@ -20,6 +20,8 @@ The optional route map embeds [Natural Earth v5.1.2](https://www.naturalearthdat
 
 [ESPConnect](https://github.com/thelastoutpostworkshop/ESPConnect) is a separate MIT-licensed project whose information architecture inspired the ESP32 workspace grouping (device information, flashing, serial monitor, and session log). The ESP ROM transport in this repository is an independent C# implementation and does not bundle ESPConnect source, JavaScript, or assets.
 
+[SerialLoom](https://github.com/RahulP5/SerialLoom) is a separate MIT-licensed project whose visual serial topology workspace inspired EmbedDesk's serial routing studio (splitter, merger, bridge, bus, virtual USB COM view and NMEA simulation layout). All routing, USB/IP CDC-ACM emulation, NMEA simulation and WPF UI code in this repository are independent C#/.NET implementations and do not bundle SerialLoom source or binaries.
+
 ## Embedded device protocol references
 
 - Camera/PID compatibility framing is independently implemented from public protocol documentation. Only documentation was referenced; no third-party tool source, artwork, DLL or executable is included. Source links, document versions, checksum interpretation and verification limits are recorded in [debug tool implementation notes](docs/DebugTools.md).
@@ -33,7 +35,7 @@ The managed iperf3 TCP/UDP implementation adapts protocol, pacing, interval stat
 
 ## Application dependencies
 
-The optional system virtual COM adapter uses definitions and extended IOCTL layouts adapted from com0com, Copyright (c) 2008 Vyacheslav Frolov, under [GPL-2.0-or-later](docs/third-party/com0com-GPL-2.0-or-later.txt). Exact source revision, referenced files and implementation boundaries are recorded in [com0com interface notes](docs/third-party/com0com.md). The driver and its installation utilities are installed separately and are not bundled.
+The virtual USB serial (CDC-ACM) router and remote mapping adapter references VHCI IOCTL layouts and USB/IP v1.1.1 protocol definitions from [vadimgrn/usbip-win2](https://github.com/vadimgrn/usbip-win2) (commit `77a781eaedc7f6b6cb171a92d378dee408ad7408`), Copyright (c) 2021-2026 Vadym Hrynchyshyn, under [BSD 2-Clause License](docs/third-party/usbip-win2-BSD-2-Clause.txt). Exact source files and boundaries are recorded in [usbip-win2 interface notes](docs/third-party/usbip-win2.md). The kernel drivers and `usbip.exe` are installed separately and are not bundled.
 
 中继服务已拆分为独立的开源仓库 [EmbedDesk.Relay](https://github.com/Daofengql/EmbedDesk.Relay)。Go、React / Ant Design 依赖、验证码许可和嵌入式服务端许可证均在该仓库的 `licenses/`、`www/licenses/` 和 `LICENSE` 中维护；桌面仓库不再复制服务端依赖或许可证文本。
 

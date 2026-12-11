@@ -1,0 +1,96 @@
+<Project>
+  <PropertyGroup>
+    <_WinRtIllinkDll>$(PkgMicrosoft_NET_ILLink_Tasks)\tools\net8.0\illink.dll</_WinRtIllinkDll>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.ILLink.Tasks" VersionOverride="8.0.34" GeneratePathProperty="true" PrivateAssets="all" IncludeAssets="none" NoWarn="NU1009;NU1507" />
+  </ItemGroup>
+
+  <Target Name="TrimWinRtSdkForCompactSingleFile"
+          AfterTargets="ExcludeSingleFileDevelopmentArtifacts"
+          BeforeTargets="_ComputeFilesToBundle"
+          Condition="'$(Configuration)' == 'Release' and '$(PublishSingleFile)' == 'true' and '$(SelfContained)' != 'true' and Exists('$(_WinRtIllinkDll)')">
+
+    <PropertyGroup>
+      <_WinRtTrimDir>$(IntermediateOutputPath)trimmed-winrt\</_WinRtTrimDir>
+      <_WinRtTrimInputDir>$(_WinRtTrimDir)in\</_WinRtTrimInputDir>
+      <_WinRtTrimOutDir>$(_WinRtTrimDir)out\</_WinRtTrimOutDir>
+      <_WinRtTrimRsp>$(_WinRtTrimDir)illink.rsp</_WinRtTrimRsp>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <_WinRtSdkFile Include="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'Microsoft.Windows.SDK.NET.dll'" />
+      <_WinRtRuntimeFile Include="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'WinRT.Runtime.dll'" />
+      <_AppRootFiles Include="@(ResolvedFileToPublish)" Condition="'%(Filename)' == '$(AssemblyName)' or '%(Filename)' == 'EmbedDesk.App'" />
+      <_CopyPublishDlls Include="@(ResolvedFileToPublish)"
+                        Condition="'%(ResolvedFileToPublish.Extension)' == '.dll' and '%(ResolvedFileToPublish.Filename)' != 'Microsoft.Windows.SDK.NET' and '%(ResolvedFileToPublish.Filename)' != 'WinRT.Runtime' and '%(ResolvedFileToPublish.Filename)' != '$(AssemblyName)' and '%(ResolvedFileToPublish.Filename)' != 'EmbedDesk.App' and '%(ResolvedFileToPublish.AssetType)' != 'native' and !$([System.String]::Copy('%(ResolvedFileToPublish.FullPath)').Contains('\native\'))" />
+      <_FrameworkRefFiles Include="@(ReferencePath)"
+                          Condition="'%(ReferencePath.Extension)' == '.dll' and '%(ReferencePath.Filename)' != 'Microsoft.Windows.SDK.NET' and '%(ReferencePath.Filename)' != 'WinRT.Runtime' and '%(ReferencePath.AssetType)' != 'native' and !$([System.String]::Copy('%(ReferencePath.FullPath)').Contains('\native\'))" />
+    </ItemGroup>
+
+    <PropertyGroup>
+      <_ShouldTrimWinRt Condition="'@(_WinRtSdkFile)' != '' and '@(_AppRootFiles)' != ''">true</_ShouldTrimWinRt>
+    </PropertyGroup>
+
+    <RemoveDir Directories="$(_WinRtTrimDir)" Condition="'$(_ShouldTrimWinRt)' == 'true'" />
+    <MakeDir Directories="$(_WinRtTrimInputDir);$(_WinRtTrimOutDir)" Condition="'$(_ShouldTrimWinRt)' == 'true'" />
+
+    <!-- Stage runtime WinRT projection DLLs cleanly in input folder so illink picks runtime assemblies over SDK Ref packs -->
+    <Copy SourceFiles="@(_WinRtSdkFile);@(_WinRtRuntimeFile)" DestinationFolder="$(_WinRtTrimInputDir)" Condition="'$(_ShouldTrimWinRt)' == 'true'" />
+
+    <ItemGroup Condition="'$(_ShouldTrimWinRt)' == 'true'">
+      <_IllinkArgs Include="--trim-mode" />
+      <_IllinkArgs Include="copy" />
+      <_IllinkArgs Include="--action" />
+      <_IllinkArgs Include="copy" />
+      <_IllinkArgs Include="--action" />
+      <_IllinkArgs Include="link" />
+      <_IllinkArgs Include="Microsoft.Windows.SDK.NET" />
+      <_IllinkArgs Include="--skip-unresolved" />
+      <_IllinkArgs Include="true" />
+      <_IllinkArgs Include="--deterministic" />
+      <_IllinkArgs Include="-out" />
+      <_IllinkArgs Include="$(_WinRtTrimOutDir)" />
+      <_IllinkArgs Include="-d" />
+      <_IllinkArgs Include="$(_WinRtTrimInputDir)" />
+      <_IllinkArgs Include="-a" />
+      <_IllinkArgs Include="%(_AppRootFiles.FullPath)" />
+      <_IllinkArgs Include="all" />
+      <_IllinkArgs Include="%(_CopyPublishDlls.FullPath)" />
+      <!-- Map directory/reference flags cleanly via explicit formatted lines below -->
+    </ItemGroup>
+
+    <PropertyGroup Condition="'$(_ShouldTrimWinRt)' == 'true'">
+      <_IllinkRspText>
+--trim-mode copy
+--action copy
+--action link Microsoft.Windows.SDK.NET
+--skip-unresolved true
+--deterministic
+--warn 0
+-out "$(_WinRtTrimOutDir.TrimEnd('\'))"
+-d "$(_WinRtTrimInputDir.TrimEnd('\'))"
+</_IllinkRspText>
+    </PropertyGroup>
+
+    <WriteLinesToFile File="$(_WinRtTrimRsp)" Lines="$(_IllinkRspText)" Overwrite="true" Condition="'$(_ShouldTrimWinRt)' == 'true'" />
+    <WriteLinesToFile File="$(_WinRtTrimRsp)" Lines="@(_AppRootFiles->'-a &quot;%(FullPath)&quot; all')" Overwrite="false" Condition="'$(_ShouldTrimWinRt)' == 'true'" />
+    <WriteLinesToFile File="$(_WinRtTrimRsp)" Lines="@(_CopyPublishDlls->'-reference &quot;%(FullPath)&quot;')" Overwrite="false" Condition="'$(_ShouldTrimWinRt)' == 'true'" />
+    <WriteLinesToFile File="$(_WinRtTrimRsp)" Lines="@(_FrameworkRefFiles->'-reference &quot;%(FullPath)&quot;')" Overwrite="false" Condition="'$(_ShouldTrimWinRt)' == 'true'" />
+
+    <Exec Command="dotnet &quot;$(_WinRtIllinkDll)&quot; @&quot;$(_WinRtTrimRsp)&quot;" Condition="'$(_ShouldTrimWinRt)' == 'true'" />
+
+    <ItemGroup Condition="'$(_ShouldTrimWinRt)' == 'true' and Exists('$(_WinRtTrimOutDir)Microsoft.Windows.SDK.NET.dll')">
+      <ResolvedFileToPublish Remove="@(_WinRtSdkFile)" />
+      <ResolvedFileToPublish Include="$(_WinRtTrimOutDir)Microsoft.Windows.SDK.NET.dll">
+        <RelativePath>Microsoft.Windows.SDK.NET.dll</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+
+    <Message Importance="High"
+             Text="TrimWinRtSdkForCompactSingleFile: trimmed Microsoft.Windows.SDK.NET.dll into $(_WinRtTrimOutDir)"
+             Condition="'$(_ShouldTrimWinRt)' == 'true' and Exists('$(_WinRtTrimOutDir)Microsoft.Windows.SDK.NET.dll')" />
+  </Target>
+</Project>

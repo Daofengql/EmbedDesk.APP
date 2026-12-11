@@ -83,7 +83,7 @@ MCP 只接受回环 Host 和回环来源，不通过连接中心中继或局域�
 
 MCP 创建的串口和网络会话会出现在对应调试助手标签中，用户可以看到并手动关闭。用户关闭标签后，后续 MCP 调用返回会话不存在或已关闭错误。
 
-高权限工具只有在设置页的「高权限模式」独立开关启用后才会出现在 `tools/list`，服务端执行端还会再次校验。默认关闭，且不受普通「全选」控制。它适用于用户明确授权的自动化场景：`serial_force_open` 检查并释放外部 COM 句柄后打开可见串口标签；`device_service_set` / `device_service_delete` 修改本机发布服务；`mapping_set` / `mapping_delete` 修改 TCP/UDP 或 com0com 串口映射；`s3_delete` 只删除已保存 S3 配置中的单个对象；`hosts_apply` / `hosts_remove` 只修改 EmbedDesk 标记区块并先备份，`hosts_restore_backup` 只接受 EmbedDesk Hosts 备份目录内的文件且恢复前再次备份；`remote_fs_delete` / `remote_fs_rename` 只操作已连接的 SSH/SFTP 会话；`media_write_image` / `media_format_fat32` 只接受 `media_list` 返回且身份匹配的非系统可移动磁盘。高权限模式不等于绕过 Windows 权限、设备身份校验、路径校验或请求体限制，也不代表固件烧录已经自动化；ESP/STM32/C51/CH347 等烧录流程仍需单独建立可审计事务后再开放。
+高权限工具只有在设置页的「高权限模式」独立开关启用后才会出现在 `tools/list`，服务端执行端还会再次校验。默认关闭，且不受普通「全选」控制。它适用于用户明确授权的自动化场景：`serial_force_open` 检查并释放外部 COM 句柄后打开可见串口标签；`device_service_set` / `device_service_delete` 修改本机发布服务；`mapping_set` / `mapping_delete` 修改 TCP/UDP 或 `usbip-win2` 虚拟串口映射；`s3_delete` 只删除已保存 S3 配置中的单个对象；`hosts_apply` / `hosts_remove` 只修改 EmbedDesk 标记区块并先备份，`hosts_restore_backup` 只接受 EmbedDesk Hosts 备份目录内的文件且恢复前再次备份；`remote_fs_delete` / `remote_fs_rename` 只操作已连接的 SSH/SFTP 会话；`media_write_image` / `media_format_fat32` 只接受 `media_list` 返回且身份匹配的非系统可移动磁盘。高权限模式不等于绕过 Windows 权限、设备身份校验、路径校验或请求体限制，也不代表固件烧录已经自动化；ESP/STM32/C51/CH347 等烧录流程仍需单独建立可审计事务后再开放。
 
 ## S3 任务化传输
 
@@ -123,7 +123,7 @@ MCP 只承载需要操作真实设备、维持会话、访问网络资源、修�
 设备控制工具复用连接中心当前的可见状态、凭据管理、角色互斥和资源所有权，不提供独立隐藏连接。`device_start` / `device_stop` 使用已保存的中继与凭据；设备授权、拒绝和断开必须使用 `device_status` 返回的当前会话 ID。MCP 不通过工具参数接收设备密码。
 ## 高权限模式
 
-高权限工具用于用户明确授权后的危险操作自动化。开启前请在「设置」→「AI / MCP」勾选独立的高权限模式并完成二次确认；它不会随普通能力全选自动开启。共享服务、映射、Hosts、远程删除/重命名和介质操作应尽量传入 `request_id`，相同请求重放会返回 `replayed=true`。串口映射前先调用 `device_virtual_serial_pairs`，只使用 `usable=true` 的驱动态串口对。当前仍不通过 MCP 暴露固件擦写；物理磁盘操作只允许经身份匹配的可移动介质，不允许系统盘或固定盘。
+高权限工具用于用户明确授权后的危险操作自动化。开启前请在「设置」→「AI / MCP」勾选独立的高权限模式并完成二次确认；它不会随普通能力全选自动开启。共享服务、映射、Hosts、远程删除/重命名和介质操作应尽量传入 `request_id`，相同请求重放会返回 `replayed=true`。串口映射前先调用 `device_virtual_serial_pairs`，只使用 `usable=true` 的 `usbip-win2` 虚拟串口目标。当前仍不通过 MCP 暴露固件擦写；物理磁盘操作只允许经身份匹配的可移动介质，不允许系统盘或固定盘。
 
 ## VNC 桌面自动化
 

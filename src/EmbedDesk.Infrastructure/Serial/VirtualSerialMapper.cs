@@ -1,60 +1,33 @@
-using System.Diagnostics;
 using EmbedDesk.Core.Abstractions;
+using EmbedDesk.Infrastructure.SerialRouting;
 
 namespace EmbedDesk.Infrastructure.Serial;
 
-public sealed class ExternalVirtualSerialMapper : IVirtualSerialMapper
+/// <summary>
+/// Unified <see cref="IVirtualSerialMapper"/> implementation backed directly by <see cref="VirtualSerialHub"/> (usbip-win2).
+/// </summary>
+public sealed class UsbIpVirtualSerialMapper : IVirtualSerialMapper
 {
-    private readonly string _setupExecutable;
+    private readonly VirtualSerialHub _hub;
 
-    public ExternalVirtualSerialMapper(string setupExecutable = "")
+    public UsbIpVirtualSerialMapper(VirtualSerialHub hub)
     {
-        _setupExecutable = setupExecutable;
+        _hub = hub ?? throw new ArgumentNullException(nameof(hub));
     }
 
     public async Task<IReadOnlyList<string>> CreatePairAsync(string displayName, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(_setupExecutable))
-        {
-            return Array.Empty<string>();
-        }
-
-        var psi = new ProcessStartInfo
-        {
-            FileName = _setupExecutable,
-            Arguments = $"install {displayName}",
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-        using var process = Process.Start(psi) ?? throw new InvalidOperationException("Unable to start virtual serial mapper.");
-        await process.WaitForExitAsync(cancellationToken);
-        if (process.ExitCode != 0)
-        {
-            var error = await process.StandardError.ReadToEndAsync(cancellationToken);
-            throw new InvalidOperationException($"Virtual serial mapper failed: {error}");
-        }
-
-        var output = await process.StandardOutput.ReadToEndAsync(cancellationToken);
-        return output.Split(new[] { '\r', '\n', ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var (portA, portB) = await _hub.CreatePairAsync(ct: cancellationToken).ConfigureAwait(false);
+        return [portA.ComPortName, portB.ComPortName];
     }
 
     public async Task RemovePairAsync(IReadOnlyList<string> portNames, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(_setupExecutable) || portNames.Count == 0) return;
+        if (portNames is null || portNames.Count == 0) return;
         foreach (var portName in portNames)
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = _setupExecutable,
-                Arguments = $"remove {portName}",
-                UseShellExecute = false,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
-            using var process = Process.Start(psi) ?? throw new InvalidOperationException("Unable to start virtual serial mapper.");
-            await process.WaitForExitAsync(cancellationToken);
+            if (_hub.TryGetPort(portName, out var managed) && managed is not null)
+                await _hub.RemovePortAsync(managed.PortId, cancellationToken).ConfigureAwait(false);
         }
     }
 }

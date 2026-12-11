@@ -35,6 +35,9 @@ public partial class DebugAssistantWorkspace : UserControl
         NetworkSessionViewModel network => !network.CanStart,
         PidDebugView pid => pid.HasActiveWork,
         CameraDebugView camera => camera.HasActiveWork,
+        HttpServerView http => http.HasActiveWork,
+        BleDebugView ble => ble.HasActiveWork,
+        BluetoothSppView spp => spp.HasActiveWork,
         _ => false
     });
 
@@ -130,6 +133,21 @@ public partial class DebugAssistantWorkspace : UserControl
         if (owner is INotifyPropertyChanged notify) notify.PropertyChanged += handler;
         if (owner is PidDebugView pid) pid.ActivityChanged += ToolActivityChanged;
         if (owner is CameraDebugView camera) camera.ActivityChanged += ToolActivityChanged;
+        if (owner is HttpServerView http)
+        {
+            http.ActivityChanged += ToolActivityChanged;
+            http.ConfigurationChanged += HttpServerConfigurationChanged;
+        }
+        if (owner is BleDebugView ble)
+        {
+            ble.ActivityChanged += ToolActivityChanged;
+            ble.ConfigurationChanged += HttpServerConfigurationChanged;
+        }
+        if (owner is BluetoothSppView spp)
+        {
+            spp.ActivityChanged += ToolActivityChanged;
+            spp.ConfigurationChanged += HttpServerConfigurationChanged;
+        }
         OwnerChanged(tab, new(null));
         SaveWorkspaceState();
         return tab;
@@ -147,6 +165,21 @@ public partial class DebugAssistantWorkspace : UserControl
             if (!tab.HasCustomName) tab.Name = network.Endpoint;
             tab.Status = network.State;
         }
+        else if (tab.Owner is HttpServerView http)
+        {
+            if (!tab.HasCustomName) tab.Name = http.EndpointSummary;
+            tab.Status = http.ConnectionStatus;
+        }
+        else if (tab.Owner is BleDebugView ble)
+        {
+            if (!tab.HasCustomName) tab.Name = ble.EndpointSummary;
+            tab.Status = ble.ConnectionStatus;
+        }
+        else if (tab.Owner is BluetoothSppView spp)
+        {
+            if (!tab.HasCustomName) tab.Name = spp.EndpointSummary;
+            tab.Status = spp.ConnectionStatus;
+        }
         if (ReferenceEquals(_selectedTab, tab) && args.PropertyName is null or ""
             or nameof(SerialSessionViewModel.SelectedSerialPort) or nameof(SerialSessionViewModel.CanConfigure)
             or nameof(NetworkSessionViewModel.Endpoint) or nameof(NetworkSessionViewModel.State)
@@ -155,17 +188,37 @@ public partial class DebugAssistantWorkspace : UserControl
         if (args.PropertyName is nameof(SerialSessionViewModel.CustomTitle) or nameof(SerialSessionViewModel.SelectedSerialPort) or nameof(SerialSessionViewModel.ShellMode)) SaveWorkspaceState();
     }
 
+    private void HttpServerConfigurationChanged(object? sender, EventArgs e) => SaveWorkspaceState();
+
     private void ToolActivityChanged(object? sender, EventArgs e)
     {
         var tab = Tabs.FirstOrDefault(item => ReferenceEquals(item.Owner, sender));
         if (tab is not null)
         {
-            tab.Status = sender switch
+            if (sender is HttpServerView http)
             {
-                PidDebugView pid => pid.ConnectionStatus,
-                CameraDebugView camera => camera.ConnectionStatus,
-                _ => "未连接"
-            };
+                if (!tab.HasCustomName) tab.Name = http.EndpointSummary;
+                tab.Status = http.ConnectionStatus;
+            }
+            else if (sender is BleDebugView ble)
+            {
+                if (!tab.HasCustomName) tab.Name = ble.EndpointSummary;
+                tab.Status = ble.ConnectionStatus;
+            }
+            else if (sender is BluetoothSppView spp)
+            {
+                if (!tab.HasCustomName) tab.Name = spp.EndpointSummary;
+                tab.Status = spp.ConnectionStatus;
+            }
+            else
+            {
+                tab.Status = sender switch
+                {
+                    PidDebugView pid => pid.ConnectionStatus,
+                    CameraDebugView camera => camera.ConnectionStatus,
+                    _ => "未连接"
+                };
+            }
             if (ReferenceEquals(_selectedTab, tab)) RefreshConnectionActions();
         }
     }
@@ -176,6 +229,21 @@ public partial class DebugAssistantWorkspace : UserControl
         if (_subscriptions.Remove(tab, out var handler) && tab.Owner is INotifyPropertyChanged notify) notify.PropertyChanged -= handler;
         if (tab.Owner is PidDebugView pid) pid.ActivityChanged -= ToolActivityChanged;
         if (tab.Owner is CameraDebugView camera) camera.ActivityChanged -= ToolActivityChanged;
+        if (tab.Owner is HttpServerView http)
+        {
+            http.ActivityChanged -= ToolActivityChanged;
+            http.ConfigurationChanged -= HttpServerConfigurationChanged;
+        }
+        if (tab.Owner is BleDebugView ble)
+        {
+            ble.ActivityChanged -= ToolActivityChanged;
+            ble.ConfigurationChanged -= HttpServerConfigurationChanged;
+        }
+        if (tab.Owner is BluetoothSppView spp)
+        {
+            spp.ActivityChanged -= ToolActivityChanged;
+            spp.ConfigurationChanged -= HttpServerConfigurationChanged;
+        }
         if (tab.Content is SerialWorkspace serial) serial.DisposeView();
         if (tab.Content is NetworkWorkspace network) network.DisposeView();
         ContentHost.Children.Remove(tab.Content);
@@ -229,12 +297,22 @@ public partial class DebugAssistantWorkspace : UserControl
     {
         SerialSessionViewModel serial => new(DebugToolTransport.Serial, "127.0.0.1", 9000, serial.SelectedSerialPort?.ToSettings() ?? new()),
         NetworkSessionViewModel network => DebugConnectionPreset.FromOptions(network.Options),
+        HttpServerView http => CaptureHttpEndpoint(http),
+        BleDebugView or BluetoothSppView => new(DebugToolTransport.Serial, "127.0.0.1", 9000, new()),
         _ => ToolConnection(tab)!.CaptureEndpoint()
     };
+    private static DebugToolEndpoint CaptureHttpEndpoint(HttpServerView http)
+    {
+        var prefs = http.ExportPreferences();
+        return new(DebugToolTransport.TcpServer, prefs.ListenAddress, prefs.Port);
+    }
     private static bool CanApplyConnection(DebugSessionTab tab) => tab.Owner switch
     {
         SerialSessionViewModel serial => serial.CanConfigure,
         NetworkSessionViewModel network => network.CanStart && !network.IsSending,
+        HttpServerView http => !http.HasActiveWork,
+        BleDebugView ble => !ble.HasActiveWork,
+        BluetoothSppView spp => !spp.HasActiveWork,
         _ => ToolConnection(tab)?.IsActive == false
     };
     private void RefreshConnectionActions()
@@ -242,9 +320,20 @@ public partial class DebugAssistantWorkspace : UserControl
         if (_selectedTab is not { } tab) return;
         try
         {
-            var endpoint = CaptureConnection(tab);
-            EditConnectionButton.ToolTip = CanApplyConnection(tab) ? "编辑连接 · " + (endpoint.Transport == DebugToolTransport.Serial ? string.IsNullOrEmpty(endpoint.Serial?.PortName) ? "请选择串口设备" : $"{endpoint.Serial?.PortName} · {endpoint.Serial?.BaudRate} baud"
-                : $"{DebugSessionDialog.TransportNames[endpoint.Transport]} · {endpoint.Host}:{endpoint.Port}") : "请先停止当前连接与发送任务，再编辑连接。";
+            if (tab.Owner is BleDebugView ble)
+            {
+                EditConnectionButton.ToolTip = CanApplyConnection(tab) ? $"编辑连接 · {ble.EndpointSummary}" : "请先断开蓝牙连接或停止扫描/从机，再编辑连接。";
+            }
+            else if (tab.Owner is BluetoothSppView spp)
+            {
+                EditConnectionButton.ToolTip = CanApplyConnection(tab) ? $"编辑连接 · {spp.EndpointSummary}" : "请先停止 RFCOMM 连接或监听，再编辑连接。";
+            }
+            else
+            {
+                var endpoint = CaptureConnection(tab);
+                EditConnectionButton.ToolTip = CanApplyConnection(tab) ? "编辑连接 · " + (endpoint.Transport == DebugToolTransport.Serial ? string.IsNullOrEmpty(endpoint.Serial?.PortName) ? "请选择串口设备" : $"{endpoint.Serial?.PortName} · {endpoint.Serial?.BaudRate} baud"
+                    : $"{DebugSessionDialog.TransportNames[endpoint.Transport]} · {endpoint.Host}:{endpoint.Port}") : "请先停止当前连接与发送任务，再编辑连接。";
+            }
         }
         catch (Exception ex) when (ex is FormatException or OverflowException) { EditConnectionButton.ToolTip = "编辑连接参数"; }
         EditConnectionButton.IsEnabled = CanApplyConnection(tab) && !tab.IsClosing;
@@ -260,32 +349,70 @@ public partial class DebugAssistantWorkspace : UserControl
                 SerialSessionViewModel => DebugSessionKind.Serial,
                 PidDebugView => DebugSessionKind.Pid,
                 CameraDebugView => DebugSessionKind.Camera,
+                HttpServerView => DebugSessionKind.HttpServer,
+                BleDebugView => DebugSessionKind.Ble,
+                BluetoothSppView => DebugSessionKind.BluetoothSpp,
                 NetworkSessionViewModel network => network.Protocol == "MQTT" ? DebugSessionKind.Mqtt : network.TreatAsHttp
                     ? network.Options.Mode == TransportMode.Server ? DebugSessionKind.HttpServer : DebugSessionKind.HttpClient
                     : network.Options.Mode == TransportMode.Server ? DebugSessionKind.NetworkServer : DebugSessionKind.NetworkClient,
                 _ => throw new InvalidOperationException("此会话不支持连接设置。")
             };
-            OpenDialog(new DebugSessionDialog(_vm, kind, CaptureConnection(tab), (tab.Owner as NetworkSessionViewModel)?.Options), tab);
+            var btCfg = tab.Owner switch
+            {
+                BleDebugView bleView => bleView.ExportConfig(),
+                BluetoothSppView sppView => sppView.ExportConfig(),
+                _ => null
+            };
+            OpenDialog(new DebugSessionDialog(_vm, kind, CaptureConnection(tab), (tab.Owner as NetworkSessionViewModel)?.Options, (tab.Owner as HttpServerView)?.ExportPreferences(), btCfg), tab);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FormatException or OverflowException) { ShowWorkspaceError(ex.Message); }
     }
-    internal async Task ApplyConnectionAsync(DebugSessionTab tab, DebugToolEndpoint endpoint, TransportOptions? options = null)
+    internal Task ApplyConnectionAsync(DebugSessionTab tab, DebugToolEndpoint endpoint, TransportOptions? options = null)
+        => ApplyConnectionAsync(tab, endpoint, options, null, string.Empty, null);
+
+    internal async Task ApplyConnectionAsync(
+        DebugSessionTab tab,
+        DebugToolEndpoint endpoint,
+        TransportOptions? options,
+        HttpServerToolPreferences? httpPrefs,
+        string httpPfxPassword,
+        BluetoothSessionConfig? btConfig = null)
     {
         if (_vm is null || !Tabs.Contains(tab) || tab.IsClosing || _closing) throw new InvalidOperationException("标签已关闭。");
         if (!CanApplyConnection(tab)) throw new InvalidOperationException("请先停止当前连接与发送任务，再修改连接设置。");
-        DebugConnectionPreset.Validate(endpoint);
-        if (tab.Owner is SerialSessionViewModel serial)
+        if (tab.Owner is BleDebugView ble && btConfig is not null)
         {
-            if (endpoint.Transport != DebugToolTransport.Serial) throw new ArgumentException("串口标签只能使用串口连接。");
-            ApplySerialSettings(serial, endpoint.Serial!);
+            ble.ApplyConfig(btConfig);
         }
-        else if (tab.Owner is NetworkSessionViewModel network)
+        else if (tab.Owner is BluetoothSppView spp && btConfig is not null)
         {
-            if (endpoint.Transport == DebugToolTransport.Serial) throw new ArgumentException("网络标签请选择 TCP 或 UDP。");
-            await _vm.ReconfigureNetworkAsync(network, options ?? DebugConnectionPreset.ToOptions(endpoint));
-            tab.Kind = network.TreatAsHttp ? $"HTTP {network.Mode}" : $"{network.Protocol} {network.Mode}";
+            spp.ApplyConfig(btConfig);
         }
-        else ToolConnection(tab)!.ApplyEndpoint(endpoint);
+        else
+        {
+            DebugConnectionPreset.Validate(endpoint);
+            if (tab.Owner is SerialSessionViewModel serial)
+            {
+                if (endpoint.Transport != DebugToolTransport.Serial) throw new ArgumentException("串口标签只能使用串口连接。");
+                ApplySerialSettings(serial, endpoint.Serial!);
+            }
+            else if (tab.Owner is NetworkSessionViewModel network)
+            {
+                if (endpoint.Transport == DebugToolTransport.Serial) throw new ArgumentException("网络标签请选择 TCP 或 UDP。");
+                await _vm.ReconfigureNetworkAsync(network, options ?? DebugConnectionPreset.ToOptions(endpoint));
+                tab.Kind = network.TreatAsHttp ? $"HTTP {network.Mode}" : $"{network.Protocol} {network.Mode}";
+            }
+            else if (tab.Owner is HttpServerView http)
+            {
+                if (endpoint.Transport != DebugToolTransport.TcpServer) throw new ArgumentException("HTTP 服务端只能使用本地监听地址。");
+                http.ApplyEndpointSettings(httpPrefs ?? http.ExportPreferences() with
+                {
+                    ListenAddress = endpoint.Host,
+                    Port = endpoint.Port
+                }, httpPfxPassword);
+            }
+            else ToolConnection(tab)!.ApplyEndpoint(endpoint);
+        }
         SaveWorkspaceState();
     }
 
@@ -342,8 +469,21 @@ public partial class DebugAssistantWorkspace : UserControl
         dialog.SetBusy(true);
         try
         {
-            if (editingTab is not null) await ApplyConnectionAsync(editingTab, request.Endpoint, request.NetworkOptions);
+            if (editingTab is not null) await ApplyConnectionAsync(editingTab, request.Endpoint, request.NetworkOptions, request.HttpServerOptions, request.HttpPfxPassword, request.BluetoothOptions);
             else if (request.NetworkOptions is { } options) await _vm.CreateNetworkSessionAsync(options);
+            else if (request.Kind == DebugSessionKind.HttpServer)
+            {
+                var tab = AddHttpServerSession(request.HttpServerOptions, request.HttpPfxPassword);
+                if (tab?.Owner is HttpServerView http) await http.StartFromDialogAsync();
+            }
+            else if (request.Kind == DebugSessionKind.Ble)
+            {
+                AddBleSession(request.BluetoothOptions);
+            }
+            else if (request.Kind == DebugSessionKind.BluetoothSpp)
+            {
+                AddBluetoothSppSession(request.BluetoothOptions);
+            }
             else
             {
                 DebugSessionTab? tab;
@@ -419,6 +559,33 @@ public partial class DebugAssistantWorkspace : UserControl
         return tab;
     }
 
+    internal DebugSessionTab? AddHttpServerSession(HttpServerToolPreferences? preferences = null, string pfxPassword = "", bool select = true)
+    {
+        if (_vm is null) return null;
+        var view = new HttpServerView(preferences, pfxPassword);
+        var tab = AddTab("HTTP 服务端", view.EndpointSummary, view, view);
+        if (select) SelectTab(tab);
+        return tab;
+    }
+
+    internal DebugSessionTab? AddBleSession(BluetoothSessionConfig? config = null, bool select = true)
+    {
+        if (_vm is null) return null;
+        var view = new BleDebugView(_vm.Bluetooth, config);
+        var tab = AddTab("BLE", view.EndpointSummary, view, view);
+        if (select) SelectTab(tab);
+        return tab;
+    }
+
+    internal DebugSessionTab? AddBluetoothSppSession(BluetoothSessionConfig? config = null, bool select = true)
+    {
+        if (_vm is null) return null;
+        var view = new BluetoothSppView(_vm.Bluetooth, config);
+        var tab = AddTab("蓝牙 SPP", view.EndpointSummary, view, view);
+        if (select) SelectTab(tab);
+        return tab;
+    }
+
     private void SelectTab_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is DebugSessionTab tab) SelectTab(tab);
@@ -480,6 +647,9 @@ public partial class DebugAssistantWorkspace : UserControl
             NetworkSessionViewModel network => !network.CanStart,
             PidDebugView pid => pid.HasActiveWork,
             CameraDebugView camera => camera.HasActiveWork,
+            HttpServerView http => http.HasActiveWork,
+            BleDebugView ble => ble.HasActiveWork,
+            BluetoothSppView spp => spp.HasActiveWork,
             _ => false
         };
         var message = $"确定关闭“{tab.Title}”吗？" + (active ? "将断开连接并停止后台任务。" : "该标签的历史和发送配置将不再保留。");
@@ -505,6 +675,18 @@ public partial class DebugAssistantWorkspace : UserControl
                 break;
             case CameraDebugView camera:
                 await camera.ShutdownAsync();
+                RemoveTabVisual(tab);
+                break;
+            case HttpServerView http:
+                await http.ShutdownAsync();
+                RemoveTabVisual(tab);
+                break;
+            case BleDebugView ble:
+                await ble.ShutdownAsync();
+                RemoveTabVisual(tab);
+                break;
+            case BluetoothSppView spp:
+                await spp.ShutdownAsync();
                 RemoveTabVisual(tab);
                 break;
             default:
@@ -569,6 +751,9 @@ public partial class DebugAssistantWorkspace : UserControl
             {
                 case PidDebugView pid: await pid.ShutdownAsync(); break;
                 case CameraDebugView camera: await camera.ShutdownAsync(); break;
+                case HttpServerView http: await http.ShutdownAsync(); break;
+                case BleDebugView ble: await ble.ShutdownAsync(); break;
+                case BluetoothSppView spp: await spp.ShutdownAsync(); break;
                 case NetworkSessionViewModel network: await network.StopAsync(); break;
                 case SerialSessionViewModel serial: await serial.CloseAsync("已关闭"); break;
             }

@@ -7,43 +7,48 @@
         <local:SerialOptionLabelConverter x:Key="SerialOptionLabel" />
         <DataTemplate x:Key="SerialOptionTemplate"><TextBlock Text="{Binding Converter={StaticResource SerialOptionLabel}}" /></DataTemplate>
         <Style x:Key="SessionCard" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Height" Value="68" /><Setter Property="FontSize" Value="12" />
+            <Setter Property="Height" Value="56" /><Setter Property="FontSize" Value="12" />
             <Setter Property="Margin" Value="4" />
-            <Setter Property="Padding" Value="10,10" />
+            <Setter Property="Padding" Value="10,7" />
             <Setter Property="HorizontalContentAlignment" Value="Left" />
         </Style>
     </UserControl.Resources>
-    <Grid Margin="22">
+    <Grid Margin="20,18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <Grid Margin="0,0,0,18">
+        <Grid Margin="0,0,0,12">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
             <StackPanel>
                 <TextBlock x:Name="Heading" Text="新建调试会话" FontSize="19" FontWeight="SemiBold" />
-                <TextBlock x:Name="Description" Text="选择会话类型，每个会话独立连接与收发。" Style="{StaticResource MutedText}" Margin="0,6,0,0" TextWrapping="Wrap" />
+                <TextBlock x:Name="Description" Text="选择会话类型，每个会话独立连接与收发。" Style="{StaticResource MutedText}" Margin="0,4,0,0" TextWrapping="Wrap" />
             </StackPanel>
             <Button x:Name="CloseButton" Grid.Column="1" Style="{StaticResource IconButton}" Click="Cancel_Click" ToolTip="关闭" VerticalAlignment="Top" Margin="12,0,0,0"><TextBlock Text="×" FontSize="20" /></Button>
         </Grid>
         <ScrollViewer x:Name="DialogScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <Grid>
                 <StackPanel x:Name="TypePicker">
-                    <TextBlock Text="基础通信" Style="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,6" />
-                    <UniformGrid Columns="3" Margin="-4,0,-4,12">
-                        <Button x:Name="SerialTypeButton" Style="{StaticResource SessionCard}" Tag="Serial" Click="Type_Click"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE958;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="18" Margin="0,0,8,0" /><TextBlock Text="串口调试" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel></Button>
-                        <Button Style="{StaticResource SessionCard}" Tag="NetworkClient" Click="Type_Click"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE968;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="18" Margin="0,0,8,0" /><TextBlock Text="TCP/UDP 客户端" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel></Button>
-                        <Button Style="{StaticResource SessionCard}" Tag="NetworkServer" Click="Type_Click"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE968;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="18" Margin="0,0,8,0" /><TextBlock Text="TCP/UDP 服务端" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel></Button>
+                    <TextBlock Text="基础通信" Style="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,4" />
+                    <UniformGrid Columns="3" Margin="-4,0,-4,2">
+                        <Button x:Name="SerialTypeButton" Style="{StaticResource SessionCard}" Height="46" Tag="Serial" Click="Type_Click"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE958;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="17" Margin="0,0,8,0" /><TextBlock Text="串口调试" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel></Button>
+                        <Button Style="{StaticResource SessionCard}" Height="46" Tag="NetworkClient" Click="Type_Click"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE968;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="17" Margin="0,0,8,0" /><TextBlock Text="TCP/UDP 客户端" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel></Button>
+                        <Button Style="{StaticResource SessionCard}" Height="46" Tag="NetworkServer" Click="Type_Click"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE968;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="17" Margin="0,0,8,0" /><TextBlock Text="TCP/UDP 服务端" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel></Button>
                     </UniformGrid>
-                    <TextBlock Text="设备调试" Style="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,6" />
-                    <UniformGrid Columns="2" Margin="-4,0,-4,12">
-                        <Button Style="{StaticResource SessionCard}" Tag="Pid" Click="Type_Click"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D9;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="21" Margin="0,0,12,0" /><StackPanel><TextBlock Text="PID 调试" FontWeight="SemiBold" /><TextBlock Text="参数 / 曲线 / 滤波" Style="{StaticResource MutedText}" FontSize="11" Margin="0,4,0,0" /></StackPanel></StackPanel></Button>
-                        <Button Style="{StaticResource SessionCard}" Tag="Camera" Click="Type_Click"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE714;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="21" Margin="0,0,12,0" /><StackPanel><TextBlock Text="摄像头调试" FontWeight="SemiBold" /><TextBlock Text="接收开发板图像" Style="{StaticResource MutedText}" FontSize="11" Margin="0,4,0,0" /></StackPanel></StackPanel></Button>
+                    <UniformGrid Columns="2" Margin="-4,0,-4,8">
+                        <Button x:Name="BleTypeButton" Style="{StaticResource SessionCard}" Height="50" Tag="Ble" Click="Type_Click"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE702;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="17" Margin="0,0,10,0" /><StackPanel VerticalAlignment="Center"><TextBlock Text="BLE 蓝牙调试" FontWeight="SemiBold" /><TextBlock Text="扫描 / GATT / 透传 / 从机" Style="{StaticResource MutedText}" FontSize="11" Margin="0,1,0,0" /></StackPanel></StackPanel></Button>
+                        <Button x:Name="BluetoothSppTypeButton" Style="{StaticResource SessionCard}" Height="50" Tag="BluetoothSpp" Click="Type_Click"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE702;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="17" Margin="0,0,10,0" /><StackPanel VerticalAlignment="Center"><TextBlock Text="经典蓝牙 SPP" FontWeight="SemiBold" /><TextBlock Text="RFCOMM 串口客户端 / 监听" Style="{StaticResource MutedText}" FontSize="11" Margin="0,1,0,0" /></StackPanel></StackPanel></Button>
                     </UniformGrid>
-                    <TextBlock Text="应用协议" Style="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,6" />
-                    <UniformGrid Columns="1" Margin="-4,0,-4,0">
-                        <Button Style="{StaticResource SessionCard}" Tag="Mqtt" Click="Type_Click"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE753;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="18" Margin="0,0,8,0" /><TextBlock Text="MQTT 客户端" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel></Button>
+                    <TextBlock Text="设备调试" Style="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,4" />
+                    <UniformGrid Columns="2" Margin="-4,0,-4,8">
+                        <Button Style="{StaticResource SessionCard}" Tag="Pid" Click="Type_Click"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D9;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="20" Margin="0,0,12,0" /><StackPanel VerticalAlignment="Center"><TextBlock Text="PID 调试" FontWeight="SemiBold" /><TextBlock Text="参数 / 曲线 / 滤波" Style="{StaticResource MutedText}" FontSize="11" Margin="0,2,0,0" /></StackPanel></StackPanel></Button>
+                        <Button Style="{StaticResource SessionCard}" Tag="Camera" Click="Type_Click"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE714;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="20" Margin="0,0,12,0" /><StackPanel VerticalAlignment="Center"><TextBlock Text="摄像头调试" FontWeight="SemiBold" /><TextBlock Text="接收开发板图像" Style="{StaticResource MutedText}" FontSize="11" Margin="0,2,0,0" /></StackPanel></StackPanel></Button>
+                    </UniformGrid>
+                    <TextBlock Text="应用协议" Style="{StaticResource MutedText}" FontSize="11" Margin="0,0,0,4" />
+                    <UniformGrid Columns="2" Margin="-4,0,-4,0">
+                        <Button Style="{StaticResource SessionCard}" Tag="Mqtt" Click="Type_Click"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE753;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="20" Margin="0,0,12,0" /><StackPanel VerticalAlignment="Center"><TextBlock Text="MQTT 客户端" FontWeight="SemiBold" /><TextBlock Text="主题订阅 / 发布 / TLS" Style="{StaticResource MutedText}" FontSize="11" Margin="0,2,0,0" /></StackPanel></StackPanel></Button>
+                        <Button Style="{StaticResource SessionCard}" Tag="HttpServer" Click="Type_Click"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE774;" Style="{StaticResource Icon}" Foreground="{StaticResource AccentBrush}" FontSize="20" Margin="0,0,12,0" /><StackPanel VerticalAlignment="Center"><TextBlock Text="HTTP 服务端" FontWeight="SemiBold" /><TextBlock Text="Mock / Webhook / OTA" Style="{StaticResource MutedText}" FontSize="11" Margin="0,2,0,0" /></StackPanel></StackPanel></Button>
                     </UniformGrid>
                 </StackPanel>
                 <StackPanel x:Name="ConnectionFields" Visibility="Collapsed">
@@ -69,6 +74,70 @@
                         <TextBlock Text="订阅 / 发布主题" Style="{StaticResource MutedText}" Margin="0,0,0,6" /><TextBox x:Name="MqttTopicBox" Text="embeddesk" />
                         <Grid Margin="0,12,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="14" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions><StackPanel><TextBlock Text="用户名（可选）" Style="{StaticResource MutedText}" Margin="0,0,0,6" /><TextBox x:Name="MqttUsernameBox" /></StackPanel><StackPanel Grid.Column="2"><TextBlock Text="密码（可选）" Style="{StaticResource MutedText}" Margin="0,0,0,6" /><PasswordBox x:Name="MqttPasswordBox" /></StackPanel></Grid>
                         <CheckBox x:Name="MqttTlsBox" Content="使用 TLS" Margin="0,12,0,0" />
+                    </StackPanel>
+                    <StackPanel x:Name="HttpServerFields" Visibility="Collapsed">
+                        <CheckBox x:Name="HttpCorsBox" Content="自动启用 CORS (Allow-Origin: * 及 OPTIONS 预检)" IsChecked="True" Margin="0,0,0,10" />
+                        <CheckBox x:Name="HttpHttpsBox" Content="启用 HTTPS (基于 SslStream 的 TLS 监听)" Checked="HttpHttps_Changed" Unchecked="HttpHttps_Changed" Margin="0,0,0,10" />
+                        <Grid x:Name="HttpCertModeGrid" Margin="0,0,0,10" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="100" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <TextBlock Text="TLS 证书来源" VerticalAlignment="Center" />
+                            <ComboBox x:Name="HttpCertModeBox" Grid.Column="1" SelectionChanged="HttpCertMode_Changed">
+                                <ComboBoxItem Content="自动生成自签名测试证书" Tag="AutoSelfSigned" />
+                                <ComboBoxItem Content="导入 PFX / PKCS#12 证书" Tag="PfxFile" />
+                            </ComboBox>
+                        </Grid>
+                        <StackPanel x:Name="HttpPfxPanel" Visibility="Collapsed" Margin="0,0,0,4">
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="100" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <TextBlock Text="PFX 证书" VerticalAlignment="Center" />
+                                <TextBox x:Name="HttpPfxPathBox" Grid.Column="1" />
+                                <Button Grid.Column="2" Content="浏览" Click="BrowseHttpPfx_Click" Margin="8,0,0,0" />
+                            </Grid>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="100" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <TextBlock Text="证书密码" VerticalAlignment="Center" />
+                                <PasswordBox x:Name="HttpPfxPasswordBox" Grid.Column="1" ToolTip="仅保存在内存，不写入磁盘" />
+                            </Grid>
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel x:Name="BluetoothFields" Visibility="Collapsed">
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="100" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <TextBlock Text="蓝牙模式" VerticalAlignment="Center" />
+                            <ComboBox x:Name="BtRoleBox" Grid.Column="1" DisplayMemberPath="Value" SelectedValuePath="Key" SelectionChanged="BtRole_Changed" />
+                        </Grid>
+                        <Grid x:Name="BtAddressRow" Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="100" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <TextBlock Text="目标 MAC" VerticalAlignment="Center" />
+                            <TextBox x:Name="BtAddressBox" Grid.Column="1" ToolTip="可选；留空则在会话内扫描选择设备" />
+                        </Grid>
+                        <StackPanel x:Name="BtBleOptionsPanel">
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="100" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <TextBlock Text="透传模板" VerticalAlignment="Center" />
+                                <ComboBox x:Name="BtUartPresetBox" Grid.Column="1" DisplayMemberPath="Name" />
+                            </Grid>
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="100" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <TextBlock Text="默认视图" VerticalAlignment="Center" />
+                                <ComboBox x:Name="BtBleViewBox" Grid.Column="1">
+                                    <ComboBoxItem Content="广播扫描 &amp; GATT 浏览器" Tag="Gatt" IsSelected="True" />
+                                    <ComboBoxItem Content="BLE 透传串口收发视图" Tag="Uart" />
+                                </ComboBox>
+                            </Grid>
+                        </StackPanel>
+                        <StackPanel x:Name="BtSppOptionsPanel" Visibility="Collapsed">
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="100" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <TextBlock Text="RFCOMM UUID" VerticalAlignment="Center" />
+                                <TextBox x:Name="BtRfcommUuidBox" Grid.Column="1" Text="00001101-0000-1000-8000-00805F9B34FB" />
+                            </Grid>
+                            <Grid x:Name="BtSppServerNameRow" Margin="0,0,0,12" Visibility="Collapsed">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="100" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <TextBlock Text="本地服务名" VerticalAlignment="Center" />
+                                <TextBox x:Name="BtRfcommNameBox" Grid.Column="1" Text="EmbedDesk SPP" />
+                            </Grid>
+                        </StackPanel>
                     </StackPanel>
                     <CheckBox x:Name="ReconnectBox" Content="连接中断后自动重连" Margin="0,2,0,0" />
                     <TextBlock x:Name="ModeHint" Style="{StaticResource MutedText}" FontSize="11" TextWrapping="Wrap" Margin="0,12,0,0" />

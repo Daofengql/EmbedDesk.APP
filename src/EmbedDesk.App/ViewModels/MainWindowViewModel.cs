@@ -10,6 +10,7 @@ using EmbedDesk.Core.Models;
 using EmbedDesk.Infrastructure.Connections;
 using EmbedDesk.Infrastructure.Networking;
 using EmbedDesk.Infrastructure.Serial;
+using EmbedDesk.Infrastructure.SerialRouting;
 
 namespace EmbedDesk.App.ViewModels;
 
@@ -48,18 +49,22 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
         IRemoteDebugService? remoteDebugService = null,
         string? remoteSettingsDirectory = null,
         LocalShellStartupOptions? startup = null,
-        ISerialPortAccessRecovery? serialPortAccessRecovery = null)
+        ISerialPortAccessRecovery? serialPortAccessRecovery = null,
+        IBluetoothService? bluetoothService = null)
     {
         _transportService = transportService;
         _ownsSerialPortService = serialPortService is not ISerialPortSharing;
         _serialPortService = _ownsSerialPortService ? new SharedSerialPortService(serialPortService) : serialPortService;
         DebugSerialPortService = new WorkspaceSerialPortService(this);
         SerialPortAccessRecovery = serialPortAccessRecovery ?? new WindowsSerialPortAccessRecovery();
+        Bluetooth = bluetoothService ?? new Services.WindowsBluetoothService();
         _serialBridgeService = serialBridgeService;
         _remoteSerialClient = remoteSerialClient;
         _appSettings = new AppSettingsStore(remoteSettingsDirectory);
         DownloadManager = new HttpDownloadManager(_appSettings.GetNetworkToolPreferences().Downloads.Concurrency);
         LanFileService = new LanFileService();
+        VirtualSerialHub = new VirtualSerialHub();
+        SerialRouter = new SerialRouterEngine(_serialPortService, remoteSettingsDirectory ?? AppDataPaths.SettingsDirectory, sharedVirtualHub: VirtualSerialHub);
         WorkspaceState = new WorkspaceStateStore(remoteSettingsDirectory);
         Logs = new ObservableCollection<LogEntryViewModel>();
         RemoteDebug = remoteDebugService is null ? null : new RemoteDebugWorkspaceViewModel(remoteDebugService, remoteSettingsDirectory, _appSettings, startup, WorkspaceState, this);
@@ -96,9 +101,11 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
         ClearLogsCommand = new RelayCommand(() => Logs.Clear());
         AddSerialSessionCommand = new RelayCommand(() => AddSerialSession());
         SerialPorts.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasSerialPorts));
-        Connections = new ConnectionCenterViewModel(new DeviceNode(_serialPortService), _appSettings);
+        Connections = new ConnectionCenterViewModel(new DeviceNode(_serialPortService), _appSettings, virtualHub: VirtualSerialHub);
         Connections.PropertyChanged += ConnectionLogChanged;
         Connections.Node.Changed += OnDeviceConnectionsChanged;
+        SerialRouter.StateChanged += OnSerialRouterStateChanged;
+        SyncSerialRouterMonitorPortsCore();
     }
 
     public ObservableCollection<string> ProtocolOptions { get; }
@@ -113,6 +120,9 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
     public ConnectionCenterViewModel Connections { get; }
     public HttpDownloadManager DownloadManager { get; }
     public LanFileService LanFileService { get; }
+    public VirtualSerialHub VirtualSerialHub { get; }
+    public SerialRouterEngine SerialRouter { get; }
+    public IBluetoothService Bluetooth { get; }
     internal DebugAssistantWorkspace? DebugAssistant { get; set; }
     internal AppSettingsStore AppSettings => _appSettings;
     internal EmbedDesk.Mcp.McpServerSettings McpSettings
@@ -162,11 +172,14 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
             await owner.ScanSerialPortsAsync(cancellationToken);
             return owner.SerialPorts.Select(row => new SerialPortDescriptor(row.PortName, row.DisplayName, row.Description, row.Manufacturer)).ToArray();
         }
-        public ISerialPortChannel CreateChannel(SerialPortSettings settings) => settings.PortName.StartsWith("NODE:", StringComparison.Ordinal)
-            ? owner.Connections.Node.CreateSerialChannel(settings.PortName, settings)
-            : settings.PortName.StartsWith("REMOTE:", StringComparison.Ordinal)
-                ? owner._remoteSerialClient.CreateChannel(settings.PortName, settings)
-                : owner._serialPortService.CreateChannel(settings);
+        public ISerialPortChannel CreateChannel(SerialPortSettings settings) =>
+            SerialRouterEngine.IsTapPort(settings.PortName)
+                ? owner.SerialRouter.CreateMonitorChannel(settings.PortName, settings)
+                : settings.PortName.StartsWith("NODE:", StringComparison.Ordinal)
+                    ? owner.Connections.Node.CreateSerialChannel(settings.PortName, settings)
+                    : settings.PortName.StartsWith("REMOTE:", StringComparison.Ordinal)
+                        ? owner._remoteSerialClient.CreateChannel(settings.PortName, settings)
+                        : owner._serialPortService.CreateChannel(settings);
     }
     internal Task ReconfigureNetworkAsync(NetworkSessionViewModel session, TransportOptions options) =>
         session.ReconfigureAsync(_transportService.CreateSession(options));
@@ -245,9 +258,14 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
         foreach (var row in SerialPorts) row.IsOpen = _serialOwners.ContainsKey(row.PortName);
         StartBridgeCommand.NotifyCanExecuteChanged();
     }
-    internal ISerialPortChannel CreateSerialChannel(SerialPortRowViewModel port) => port.PortName.StartsWith("NODE:", StringComparison.Ordinal)
-        ? Connections.Node.CreateSerialChannel(port.PortName, port.ToSettings()) : port.IsRemote
-        ? _remoteSerialClient.CreateChannel(port.PortName, port.ToSettings()) : _serialPortService.CreateChannel(port.ToSettings());
+    internal ISerialPortChannel CreateSerialChannel(SerialPortRowViewModel port) =>
+        SerialRouterEngine.IsTapPort(port.PortName)
+            ? SerialRouter.CreateMonitorChannel(port.PortName, port.ToSettings())
+            : port.PortName.StartsWith("NODE:", StringComparison.Ordinal)
+                ? Connections.Node.CreateSerialChannel(port.PortName, port.ToSettings())
+                : port.IsRemote
+                    ? _remoteSerialClient.CreateChannel(port.PortName, port.ToSettings())
+                    : _serialPortService.CreateChannel(port.ToSettings());
     internal void AddSerialLog(string message, TransportEventKind kind) => AddLog("串口", message, kind);
     private void RefreshSerialSessions()
     {
@@ -324,6 +342,7 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
         _serialPortAutoRefresh.Dispose();
         Connections.PropertyChanged -= ConnectionLogChanged;
         Connections.Node.Changed -= OnDeviceConnectionsChanged;
+        SerialRouter.StateChanged -= OnSerialRouterStateChanged;
         await IgnoreDisposeErrorAsync(() => Connections.DisposeAsync().AsTask());
         foreach (var session in SerialSessions.ToArray()) await IgnoreDisposeErrorAsync(() => session.DisposeAsync().AsTask());
         _remoteSerialClient.PortsChanged -= OnRemotePortsChanged;
@@ -331,6 +350,8 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
         await IgnoreDisposeErrorAsync(() => _remoteSerialClient.DisconnectAsync());
         foreach (var session in Sessions.ToArray()) await IgnoreDisposeErrorAsync(() => session.DisposeAsync().AsTask());
         if (_bridgeId is not null) await IgnoreDisposeErrorAsync(() => _serialBridgeService.StopAsync(_bridgeId));
+        await IgnoreDisposeErrorAsync(() => SerialRouter.DisposeAsync().AsTask());
+        await IgnoreDisposeErrorAsync(() => VirtualSerialHub.DisposeAsync().AsTask());
         if (RemoteDebug is not null) await IgnoreDisposeErrorAsync(() => RemoteDebug.DisposeAsync().AsTask());
         if (_ownsSerialPortService && _serialPortService is IDisposable serialPorts) serialPorts.Dispose();
         await IgnoreDisposeErrorAsync(() => DownloadManager.DisposeAsync().AsTask());
@@ -461,6 +482,7 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
             Connections.UpdateLocalSerialDevices(ports);
             RefreshSerialSessions();
             OnDeviceConnectionsChanged(this, EventArgs.Empty);
+            SyncSerialRouterMonitorPortsCore();
             StartBridgeCommand.NotifyCanExecuteChanged();
             AddLog("串口", $"扫描到 {ports.Count} 个本地串口", TransportEventKind.Info);
         }
@@ -594,7 +616,7 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
     {
         if (_disposed) return;
         var remotePorts = _remoteSerialClient.Ports;
-        foreach (var row in SerialPorts.Where(row => row.IsRemote && !row.PortName.StartsWith("NODE:", StringComparison.Ordinal) && remotePorts.All(port => port.PortName != row.PortName)).ToArray())
+        foreach (var row in SerialPorts.Where(row => row.IsRemote && !row.PortName.StartsWith("NODE:", StringComparison.Ordinal) && !SerialRouterEngine.IsTapPort(row.PortName) && remotePorts.All(port => port.PortName != row.PortName)).ToArray())
         {
             row.IsOpen = false;
             row.PropertyChanged -= OnSerialPortChanged;
@@ -609,4 +631,66 @@ public sealed class MainWindowViewModel : ObservableObject, IAsyncDisposable, IA
         RefreshSerialSessions();
         NotifyBridgeState();
     });
+
+    internal void SyncSerialRouterMonitorPorts() => RunOnUi(SyncSerialRouterMonitorPortsCore);
+
+    private void OnSerialRouterStateChanged(object? sender, EventArgs e) => SyncSerialRouterMonitorPorts();
+
+    internal void SyncSerialRouterMonitorPortsCore()
+    {
+        if (_disposed) return;
+        var taps = SerialRouter.GetTapDescriptors();
+        var byPort = taps.ToDictionary(t => t.PortName, StringComparer.OrdinalIgnoreCase);
+        var changed = false;
+
+        foreach (var removed in SerialPorts.Where(r => SerialRouterEngine.IsTapPort(r.PortName) && !byPort.ContainsKey(r.PortName)).ToArray())
+        {
+            removed.PropertyChanged -= OnSerialPortChanged;
+            SerialPorts.Remove(removed);
+            changed = true;
+        }
+
+        foreach (var tap in taps)
+        {
+            var displayName = $"{tap.DisplayName} ({tap.SideALabel} ↔ {tap.SideBLabel})";
+            var description = $"串口拓扑旁路监控 · {(tap.IsRunning ? "运行中" : "已停止")}";
+            var existing = SerialPorts.FirstOrDefault(r => string.Equals(r.PortName, tap.PortName, StringComparison.OrdinalIgnoreCase));
+            if (existing is null)
+            {
+                var row = CreateSerialPortRow(new SerialPortDescriptor(tap.PortName, displayName, description, "SerialRouter"), isRemote: true);
+                row.PropertyChanged += OnSerialPortChanged;
+                SerialPorts.Add(row);
+                changed = true;
+            }
+            else
+            {
+                existing.UpdateDescriptorMetadata(displayName, description);
+            }
+        }
+
+        if (changed) RefreshSerialSessions();
+        else
+        {
+            var available = SerialPorts.ToArray();
+            foreach (var session in SerialSessions) session.RefreshPorts(available);
+        }
+    }
+
+    internal SerialSessionViewModel PrepareBridgeMonitorSession(string routeId)
+    {
+        SyncSerialRouterMonitorPortsCore();
+        var portName = SerialRouterEngine.TapPortPrefix + routeId;
+        var existing = SerialSessions.FirstOrDefault(s => string.Equals(s.SelectedSerialPort?.PortName, portName, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            SelectedSerialSession = existing;
+            return existing;
+        }
+
+        var session = AddSerialSession();
+        var targetPort = session.SerialPorts.FirstOrDefault(p => string.Equals(p.PortName, portName, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException("未找到该拓扑路由的监控端口。");
+        session.SelectedSerialPort = targetPort;
+        return session;
+    }
 }

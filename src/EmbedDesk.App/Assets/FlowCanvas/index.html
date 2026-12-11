@@ -1,0 +1,1332 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>EmbedDesk Serial Flow</title>
+<style>
+  :root {
+    --bg: #0b0f16;
+    --grid-dot: #233042;
+    --card-bg: rgba(17, 23, 34, 0.95);
+    --card-border: #243044;
+    --card-border-hover: #3b4f6e;
+    --text: #e6edf3;
+    --muted: #8b99ab;
+    --splitter: #38bdf8;
+    --merger: #a78bfa;
+    --bridge: #4cc9b0;
+    --bus: #f59e0b;
+    --running: #4cc9b0;
+    --stopped: #64748b;
+    --danger: #f87171;
+    --mono: "Cascadia Mono", "Consolas", monospace;
+    --sans: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: var(--bg); color: var(--text);
+    font-family: var(--sans); font-size: 12px;
+  }
+  #viewport {
+    position: relative; width: 100%; height: 100%;
+    overflow: hidden; cursor: grab; outline: none;
+    background: radial-gradient(circle at 50% 40%, #101826 0%, #0b0f16 70%);
+  }
+  #viewport.panning { cursor: grabbing; }
+  #bg-svg {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none;
+  }
+  #world {
+    position: absolute; left: 0; top: 0;
+    transform-origin: 0 0;
+    will-change: transform;
+  }
+  #edges-svg {
+    position: absolute; left: 0; top: 0;
+    overflow: visible; pointer-events: none;
+  }
+  #nodes-layer {
+    position: absolute; left: 0; top: 0;
+  }
+
+  /* Edge styles */
+  .edge-hit {
+    fill: none; stroke: transparent; stroke-width: 15; stroke-linecap: round;
+    pointer-events: stroke; cursor: pointer;
+  }
+  .edge-glow {
+    fill: none; stroke-width: 7; stroke-linecap: round;
+    opacity: 0; transition: opacity 0.25s ease; pointer-events: none;
+  }
+  .edge-group.running .edge-glow { opacity: 0.14; }
+  .edge-group.selected.running .edge-glow,
+  .edge-group:hover.running .edge-glow { opacity: 0.28; }
+  .edge-base {
+    fill: none; stroke: #2c3a4f; stroke-width: 1.8; stroke-linecap: round;
+    transition: stroke 0.2s ease, stroke-width 0.2s ease; pointer-events: none;
+  }
+  .edge-group.monitor .edge-base {
+    stroke-dasharray: 5 4;
+  }
+  .edge-group.running .edge-base { stroke-width: 2; opacity: 0.85; }
+  .edge-group.selected .edge-base,
+  .edge-group:hover .edge-base { stroke-width: 2.5; }
+  .edge-flow {
+    fill: none; stroke-width: 2.2; stroke-linecap: round;
+    stroke-dasharray: 6 16; opacity: 0; pointer-events: none;
+  }
+  .edge-group.running .edge-flow {
+    opacity: 0.55;
+    animation: flow-forward 1.8s linear infinite;
+  }
+  .edge-group.running.reverse .edge-flow {
+    animation: flow-reverse 1.8s linear infinite;
+  }
+  .edge-group.running.busy .edge-flow {
+    opacity: 0.95;
+    stroke-width: 2.6;
+    animation-duration: 0.65s;
+  }
+  @keyframes flow-forward {
+    from { stroke-dashoffset: 22; }
+    to { stroke-dashoffset: 0; }
+  }
+  @keyframes flow-reverse {
+    from { stroke-dashoffset: 0; }
+    to { stroke-dashoffset: 22; }
+  }
+
+  /* Drag wire preview */
+  #drag-wire {
+    fill: none; stroke: #38bdf8; stroke-width: 2;
+    stroke-dasharray: 5 5; stroke-linecap: round; opacity: 0.9; pointer-events: none;
+  }
+
+  /* Node cards - Fixed height ensures handles (top: 50%) align pixel-perfectly with SVG curve endpoints */
+  .node-card {
+    position: absolute;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 11px;
+    padding: 10px 12px;
+    cursor: grab;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    transition: border-color 0.18s ease, box-shadow 0.22s ease;
+    backdrop-filter: blur(8px);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .node-card:hover {
+    border-color: var(--card-border-hover);
+  }
+  .node-card.dragging {
+    cursor: grabbing;
+    z-index: 40;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  }
+  .node-card.hub {
+    width: 232px; height: 86px;
+    background: linear-gradient(180deg, rgba(22, 31, 46, 0.97) 0%, rgba(14, 20, 31, 0.97) 100%);
+  }
+  .node-card.endpoint {
+    width: 222px; height: 82px;
+  }
+  .node-card.hub.running {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent),
+                0 0 28px color-mix(in srgb, var(--accent) 22%, transparent),
+                0 8px 24px rgba(0, 0, 0, 0.45);
+  }
+  .node-card.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent),
+                0 0 24px color-mix(in srgb, var(--accent) 26%, transparent),
+                0 8px 24px rgba(0, 0, 0, 0.48);
+  }
+
+  .card-top {
+    display: flex; align-items: center; gap: 9px;
+  }
+  .icon-box {
+    width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+    color: var(--accent);
+  }
+  .icon-box svg { width: 16px; height: 16px; }
+  .card-titles { flex: 1; min-width: 0; }
+  .title-row { display: flex; align-items: center; gap: 5px; }
+  .card-title {
+    font-weight: 600; font-size: 12.5px; color: var(--text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .pill {
+    font-size: 9.5px; font-weight: 600; padding: 1px 5px; border-radius: 4px;
+    background: rgba(148, 163, 184, 0.14); color: #cbd5e1; flex-shrink: 0;
+  }
+  .pill.primary {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    color: var(--accent);
+  }
+  .pill.monitor {
+    background: rgba(242, 180, 99, 0.16);
+    color: #f2b463;
+    border: 1px solid rgba(242, 180, 99, 0.35);
+  }
+  .card-sub {
+    margin-top: 2px; font-size: 10.5px; color: var(--muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .card-sub.accent { color: var(--accent); opacity: 0.92; }
+
+  .status-dot {
+    width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+    background: var(--stopped);
+    transition: background 0.2s ease, box-shadow 0.2s ease;
+  }
+  .status-dot.active {
+    background: var(--running);
+    box-shadow: 0 0 8px rgba(76, 201, 176, 0.85);
+  }
+
+  .toggle-btn {
+    width: 26px; height: 26px; border-radius: 7px; flex-shrink: 0;
+    border: 1px solid #2b384e; background: rgba(15, 23, 36, 0.85);
+    color: var(--running); cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  }
+  .toggle-btn:hover { background: #1e293b; border-color: #475569; }
+  .toggle-btn:active { transform: scale(0.94); }
+  .toggle-btn.running { color: var(--danger); border-color: rgba(248, 113, 113, 0.35); }
+  .toggle-btn svg { width: 11px; height: 11px; }
+
+  .card-footer {
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-family: var(--mono); font-size: 10.5px; color: var(--muted);
+  }
+  .run-pill {
+    display: flex; align-items: center; gap: 5px;
+    font-family: var(--sans); font-size: 10.5px; color: var(--muted);
+  }
+  .run-pill.running { color: var(--running); }
+  .rate-up { color: #93c5fd; }
+  .rate-down { color: #6ee7b7; }
+  .rate-idle { color: #64748b; }
+
+  /* Connection Handles - -6px offsets 1px border so dot center sits squarely on card outer left/right edge */
+  .handle {
+    position: absolute; top: 50%; width: 10px; height: 10px;
+    margin-top: -5px; border-radius: 50%;
+    background: #131c2b; border: 2px solid #475569;
+    transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+    cursor: crosshair; z-index: 5;
+  }
+  .handle.left { left: -6px; }
+  .handle.right { right: -6px; }
+  .node-card.running .handle,
+  .node-card.selected .handle {
+    border-color: var(--accent);
+    background: var(--accent);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 60%, transparent);
+  }
+  .handle:hover {
+    transform: scale(1.35);
+    border-color: #fff;
+    background: var(--accent);
+  }
+
+  /* Empty state */
+  #empty-state {
+    position: absolute; inset: 0;
+    display: none; flex-direction: column;
+    align-items: center; justify-content: center;
+    text-align: center; padding: 32px; pointer-events: none;
+  }
+  #empty-state.visible { display: flex; }
+  .empty-icon {
+    width: 56px; height: 56px; border-radius: 16px;
+    background: rgba(76, 201, 176, 0.1); border: 1px solid rgba(76, 201, 176, 0.28);
+    display: flex; align-items: center; justify-content: center; color: #4cc9b0;
+    margin-bottom: 14px;
+  }
+  .empty-title { font-size: 16px; font-weight: 600; color: var(--text); margin-bottom: 6px; }
+  .empty-desc { max-width: 400px; font-size: 12px; color: var(--muted); line-height: 1.6; }
+
+  /* Floating Zoom Controls (bottom-left) */
+  #controls {
+    position: absolute; left: 12px; bottom: 12px; z-index: 50;
+    display: flex; flex-direction: column; gap: 2px;
+    padding: 4px; border-radius: 9px;
+    background: rgba(15, 21, 32, 0.88);
+    border: 1px solid #243044;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  }
+  .ctrl-btn {
+    width: 28px; height: 28px; border-radius: 6px; border: 0;
+    background: transparent; color: #cbd5e1; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 14px; transition: background 0.15s ease, color 0.15s ease;
+  }
+  .ctrl-btn:hover { background: rgba(148, 163, 184, 0.16); color: #fff; }
+  .ctrl-btn svg { width: 14px; height: 14px; }
+
+  /* Floating Minimap (bottom-right) */
+  #minimap {
+    position: absolute; right: 12px; bottom: 12px; z-index: 50;
+    width: 168px; height: 96px; border-radius: 9px;
+    background: rgba(12, 17, 26, 0.9);
+    border: 1px solid #243044;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+    overflow: hidden; cursor: pointer;
+  }
+  @media (max-width: 460px) {
+    #minimap { width: 128px; height: 74px; }
+  }
+  #minimap-svg { width: 100%; height: 100%; display: block; }
+  .mm-viewport {
+    fill: rgba(56, 189, 248, 0.1);
+    stroke: rgba(125, 211, 252, 0.72);
+    stroke-width: 1.2;
+  }
+
+  /* Custom Dark Context Menu */
+  #ctx-menu {
+    position: absolute; z-index: 200; min-width: 196px; max-width: 260px;
+    padding: 5px; border-radius: 9px; display: none;
+    background: rgba(18, 25, 36, 0.97);
+    border: 1px solid #2d3b52;
+    backdrop-filter: blur(12px);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.03);
+    font-size: 12px;
+  }
+  #ctx-menu.visible { display: block; }
+  .ctx-header {
+    padding: 4px 9px 5px; font-size: 10.5px; color: var(--muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .ctx-sep {
+    height: 1px; background: rgba(255, 255, 255, 0.08); margin: 4px 5px;
+  }
+  .ctx-item {
+    width: 100%; border: 0; background: transparent; color: var(--text);
+    text-align: left; padding: 6px 9px; border-radius: 6px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    cursor: pointer; font-family: var(--sans); font-size: 12px;
+    transition: background 0.12s ease, color 0.12s ease;
+  }
+  .ctx-item:hover { background: rgba(56, 189, 248, 0.14); color: #fff; }
+  .ctx-item.danger { color: #fca5a5; }
+  .ctx-item.danger:hover { background: rgba(248, 113, 113, 0.18); color: #fecaca; }
+  .ctx-item.disabled { opacity: 0.45; cursor: default; }
+  .ctx-item.disabled:hover { background: transparent; color: var(--text); }
+  .ctx-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .ctx-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ctx-hint { font-size: 10px; color: var(--muted); font-family: var(--mono); flex-shrink: 0; }
+</style>
+</head>
+<body>
+<div id="viewport" tabindex="0">
+  <svg id="bg-svg" aria-hidden="true">
+    <defs>
+      <pattern id="dot-pattern" width="24" height="24" patternUnits="userSpaceOnUse">
+        <circle cx="12" cy="12" r="1.15" fill="#233042" />
+      </pattern>
+    </defs>
+    <rect width="100%" height="100%" fill="url(#dot-pattern)" />
+  </svg>
+
+  <div id="world">
+    <svg id="edges-svg">
+      <g id="edges-group"></g>
+      <path id="drag-wire" style="display:none" />
+    </svg>
+    <div id="nodes-layer"></div>
+  </div>
+
+  <div id="empty-state" class="visible">
+    <div class="empty-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="28" height="28">
+        <circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/>
+        <path d="M8.5 12h3c1.5 0 2-6 4-6M11.5 12c1.5 0 2 6 4 6"/>
+      </svg>
+    </div>
+    <div class="empty-title">尚未创建串口路由拓扑</div>
+    <div class="empty-desc">点击上方「分流 / 合并 / 桥接 / 总线 / 虚拟串口对」，右键画布空白处新建，或从左侧拖入串口与模拟器。</div>
+  </div>
+
+  <div id="controls">
+    <button class="ctrl-btn" id="btn-zoom-in" title="放大画布">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <button class="ctrl-btn" id="btn-zoom-out" title="缩小画布">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg>
+    </button>
+    <button class="ctrl-btn" id="btn-fit" title="自适应全部节点 (F)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>
+      </svg>
+    </button>
+    <button class="ctrl-btn" id="btn-layout" title="自动整理布局">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <rect x="3" y="4" width="6" height="6" rx="1.5"/><rect x="15" y="4" width="6" height="6" rx="1.5"/>
+        <rect x="15" y="14" width="6" height="6" rx="1.5"/><path d="M9 7h6M12 7v10h3"/>
+      </svg>
+    </button>
+  </div>
+
+  <div id="minimap" title="点击或拖动缩略图快速定位视口">
+    <svg id="minimap-svg"></svg>
+  </div>
+
+  <div id="ctx-menu" role="menu"></div>
+</div>
+
+<script>
+(() => {
+  const HUB_W = 232, HUB_H = 86, EP_W = 222, EP_H = 82;
+  const LEFT_X = 36, HUB_X = 312, RIGHT_X = 598, V_GAP = 104, ROW_GAP = 72;
+
+  const MODE_COLORS = {
+    Splitter: '#38bdf8',
+    Merger: '#a78bfa',
+    Bridge: '#4cc9b0',
+    Bus: '#f59e0b'
+  };
+  const MODE_LABELS = {
+    Splitter: '分流',
+    Merger: '合并',
+    Bridge: '桥接',
+    Bus: '总线'
+  };
+
+  const viewport = document.getElementById('viewport');
+  const world = document.getElementById('world');
+  const dotPattern = document.getElementById('dot-pattern');
+  const edgesGroup = document.getElementById('edges-group');
+  const dragWire = document.getElementById('drag-wire');
+  const nodesLayer = document.getElementById('nodes-layer');
+  const emptyState = document.getElementById('empty-state');
+  const minimapEl = document.getElementById('minimap');
+  const minimapSvg = document.getElementById('minimap-svg');
+  const ctxMenu = document.getElementById('ctx-menu');
+
+  let graph = { routes: [], selectedRouteId: null };
+  let transform = { x: 0, y: 0, scale: 1 };
+  let userMovedViewport = false;
+  let nodeEls = new Map();
+  let nodePos = new Map();
+  let edgeRefs = new Map();
+  let dragState = null;
+  let wireDrag = null;
+  let panState = null;
+  let minimapDrag = null;
+  let minimapTransform = null;
+
+  function postHost(msg) {
+    try {
+      if (window.chrome && window.chrome.webview) {
+        window.chrome.webview.postMessage(JSON.stringify(msg));
+      }
+    } catch (_) {}
+  }
+
+  function cardBox(key, isHub) {
+    const el = nodeEls.get(key);
+    const fw = isHub ? HUB_W : EP_W;
+    const fh = isHub ? HUB_H : EP_H;
+    if (!el) return { w: fw, h: fh };
+    return { w: el.offsetWidth || fw, h: el.offsetHeight || fh };
+  }
+
+  function formatRate(bps) {
+    if (!bps || bps < 1) return '0 B/s';
+    if (bps < 1024) return `${Math.round(bps)} B/s`;
+    if (bps < 1024 * 1024) return `${(bps / 1024).toFixed(1)} KB/s`;
+    return `${(bps / (1024 * 1024)).toFixed(2)} MB/s`;
+  }
+
+  function modeSvg(mode) {
+    if (mode === 'Splitter') return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12h6c2 0 3-5 6-5h4M10 12c2 0 3 5 6 5h4"/><path d="M17 4l3 3-3 3M17 14l3 3-3 3"/></svg>';
+    if (mode === 'Merger') return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h4c3 0 4 5 6 5h6M4 17h4c3 0 4-5 6-5"/><path d="M17 9l3 3-3 3"/></svg>';
+    if (mode === 'Bus') return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="2.5"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.5 5.5a9 9 0 0 0 0 13M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 9h14l-3.5-3.5M19 15H5l3.5 3.5"/></svg>';
+  }
+
+  function endpointSvg(kind) {
+    switch (kind) {
+      case 'VirtualCom': return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h2M11 10h2M15 10h2M8 14h8"/></svg>';
+      case 'PhysicalCom': return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 7h14l-1.5 10h-11z"/><circle cx="9" cy="11" r="0.8" fill="currentColor"/><circle cx="12" cy="11" r="0.8" fill="currentColor"/><circle cx="15" cy="11" r="0.8" fill="currentColor"/></svg>';
+      case 'FileSource': return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>';
+      case 'Nmea0183Simulator': return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>';
+      case 'Nmea2000Simulator': return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="4" y="4" width="16" height="6" rx="1.5"/><rect x="4" y="14" width="16" height="6" rx="1.5"/><path d="M12 10v4"/></svg>';
+      default: return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg>';
+    }
+  }
+
+  function endpointAccent(kind) {
+    switch (kind) {
+      case 'VirtualCom': return '#a78bfa';
+      case 'PhysicalCom': return '#4cc9b0';
+      case 'FileSource': return '#94a3b8';
+      case 'Nmea0183Simulator': return '#38bdf8';
+      case 'Nmea2000Simulator': return '#c084fc';
+      default: return '#2dd4bf';
+    }
+  }
+
+  function applyTransform() {
+    world.style.transform = `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`;
+    const step = 24 * transform.scale;
+    dotPattern.setAttribute('width', step);
+    dotPattern.setAttribute('height', step);
+    dotPattern.setAttribute('x', ((transform.x % step) + step) % step);
+    dotPattern.setAttribute('y', ((transform.y % step) + step) % step);
+    const dot = dotPattern.querySelector('circle');
+    dot.setAttribute('cx', step / 2);
+    dot.setAttribute('cy', step / 2);
+    dot.setAttribute('r', Math.max(0.85, Math.min(1.6, 1.15 * transform.scale)));
+    renderMinimap();
+  }
+
+  function computeLayout(routes) {
+    // Pass 1: place manual routes and track lowest occupied Y so unpositioned new routes never overlap
+    let manualMaxY = 0;
+    for (const r of routes) {
+      const hasManual = Number.isFinite(r.hubX) && Number.isFinite(r.hubY)
+        && r.endpoints.every(e => Number.isFinite(e.x) && Number.isFinite(e.y));
+      if (!hasManual) continue;
+      nodePos.set(`H:${r.id}`, { x: r.hubX, y: r.hubY });
+      manualMaxY = Math.max(manualMaxY, r.hubY + HUB_H);
+      for (const ep of r.endpoints) {
+        nodePos.set(`E:${r.id}:${ep.id}`, { x: ep.x, y: ep.y });
+        manualMaxY = Math.max(manualMaxY, ep.y + EP_H);
+      }
+    }
+
+    let rowY = manualMaxY > 0 ? manualMaxY + ROW_GAP : 70;
+    for (const r of routes) {
+      if (nodePos.has(`H:${r.id}`)) continue;
+
+      const leftEps = [], rightEps = [];
+      const activeEps = r.endpoints.filter(e => e.role !== 'Monitor');
+      const monitorEps = r.endpoints.filter(e => e.role === 'Monitor');
+      if (r.mode === 'Splitter') {
+        for (const e of activeEps) (e.role === 'Primary' ? leftEps : rightEps).push(e);
+      } else if (r.mode === 'Merger') {
+        for (const e of activeEps) (e.role === 'Primary' ? rightEps : leftEps).push(e);
+      } else if (r.mode === 'Bridge' && activeEps.length >= 2) {
+        leftEps.push(activeEps[0]);
+        rightEps.push(activeEps[1]);
+      } else {
+        const half = Math.ceil(activeEps.length / 2);
+        activeEps.forEach((e, i) => (i < half ? leftEps : rightEps).push(e));
+      }
+      for (const m of monitorEps) rightEps.push(m);
+
+      const maxCol = Math.max(1, leftEps.length, rightEps.length);
+      const blockH = Math.max(HUB_H, (maxCol - 1) * V_GAP + EP_H);
+      const midY = rowY + blockH / 2;
+
+      nodePos.set(`H:${r.id}`, { x: HUB_X, y: Math.round(midY - HUB_H / 2) });
+      placeCol(r.id, leftEps, LEFT_X, midY, V_GAP);
+      placeCol(r.id, rightEps, RIGHT_X, midY, V_GAP);
+      rowY += blockH + ROW_GAP;
+    }
+  }
+
+  function placeCol(routeId, list, x, midY, vGap) {
+    if (list.length === 0) return;
+    const span = (list.length - 1) * vGap;
+    const y0 = midY - span / 2 - EP_H / 2;
+    list.forEach((e, i) => nodePos.set(`E:${routeId}:${e.id}`, { x, y: Math.round(y0 + i * vGap) }));
+  }
+
+  function renderGraph() {
+    closeContextMenu();
+    dragState = null;
+    if (wireDrag) {
+      wireDrag = null;
+      dragWire.style.display = 'none';
+    }
+    nodesLayer.innerHTML = '';
+    edgesGroup.innerHTML = '';
+    nodeEls.clear();
+    nodePos.clear();
+    edgeRefs.clear();
+
+    const routes = graph.routes || [];
+    emptyState.classList.toggle('visible', routes.length === 0);
+    if (routes.length === 0) {
+      userMovedViewport = false;
+      fitView(false);
+      return;
+    }
+
+    computeLayout(routes);
+
+    for (const r of routes) {
+      const color = MODE_COLORS[r.mode] || '#4cc9b0';
+      const selected = r.id === graph.selectedRouteId;
+      const hubKey = `H:${r.id}`;
+      const hp = nodePos.get(hubKey);
+
+      const hubEl = document.createElement('div');
+      hubEl.className = `node-card hub${r.isRunning ? ' running' : ''}${selected ? ' selected' : ''}`;
+      hubEl.style.setProperty('--accent', color);
+      hubEl.style.left = `${hp.x}px`;
+      hubEl.style.top = `${hp.y}px`;
+      hubEl.dataset.key = hubKey;
+      hubEl.innerHTML = `
+        <div class="handle left" data-handle="left" data-route="${r.id}" title="拖拽或点击添加端点"></div>
+        <div class="handle right" data-handle="right" data-route="${r.id}" title="拖拽或点击添加端点"></div>
+        <div class="card-top">
+          <div class="icon-box">${modeSvg(r.mode)}</div>
+          <div class="card-titles">
+            <div class="title-row"><span class="card-title"></span></div>
+            <div class="card-sub accent"></div>
+          </div>
+          <button class="toggle-btn${r.isRunning ? ' running' : ''}" title="${r.isRunning ? '停止路由' : '启动路由'}">
+            ${r.isRunning
+              ? '<svg viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="2"/></svg>'
+              : '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.8v10.4L13 8z"/></svg>'}
+          </button>
+        </div>
+        <div class="card-footer">
+          <div class="run-pill${r.isRunning ? ' running' : ''}">
+            <span class="status-dot${r.isRunning ? ' active' : ''}"></span>
+            <span class="run-text">${r.isRunning ? '运行中' : '已停止'}</span>
+          </div>
+          <span class="hub-rate">${formatRate(r.totalBps)}</span>
+        </div>
+      `;
+      hubEl.querySelector('.card-title').textContent = r.name;
+      hubEl.querySelector('.card-sub').textContent = `${MODE_LABELS[r.mode] || r.mode} · ${r.endpoints.length} 个端点`;
+
+      hubEl.querySelector('.toggle-btn').addEventListener('pointerdown', e => e.stopPropagation());
+      hubEl.querySelector('.toggle-btn').addEventListener('click', e => {
+        e.stopPropagation();
+        closeContextMenu();
+        postHost({ type: 'toggleRoute', routeId: r.id });
+      });
+      hubEl.addEventListener('dblclick', e => {
+        if (e.target.closest('.toggle-btn') || e.target.closest('.handle')) return;
+        e.stopPropagation();
+        postHost({ type: 'editRoute', routeId: r.id });
+      });
+
+      bindNodeDrag(hubEl, hubKey, r.id, 'hub', null);
+      bindHandleInteractions(hubEl, r.id);
+      nodesLayer.appendChild(hubEl);
+      nodeEls.set(hubKey, hubEl);
+
+      for (const ep of r.endpoints) {
+        const epKey = `E:${r.id}:${ep.id}`;
+        const pp = nodePos.get(epKey);
+        const isMonitor = ep.role === 'Monitor';
+        const epAccent = isMonitor ? '#f2b463' : endpointAccent(ep.kind);
+        const onLeft = (pp.x + EP_W / 2) < (hp.x + HUB_W / 2);
+
+        const epEl = document.createElement('div');
+        epEl.className = `node-card endpoint${ep.isActive ? ' running' : ''}${selected ? ' selected' : ''}`;
+        epEl.style.setProperty('--accent', epAccent);
+        epEl.style.left = `${pp.x}px`;
+        epEl.style.top = `${pp.y}px`;
+        epEl.dataset.key = epKey;
+        epEl.innerHTML = `
+          <div class="handle ${onLeft ? 'right' : 'left'}"></div>
+          <div class="card-top">
+            <div class="icon-box">${endpointSvg(ep.kind)}</div>
+            <div class="card-titles">
+              <div class="title-row">
+                <span class="card-title"></span>
+                ${ep.role === 'Primary' && r.mode !== 'Bus' ? '<span class="pill primary">主</span>' : ''}
+                ${isMonitor ? '<span class="pill monitor">监控</span>' : ''}
+              </div>
+              <div class="card-sub"></div>
+            </div>
+            <span class="status-dot${ep.isActive ? ' active' : ''}"></span>
+          </div>
+          <div class="card-footer">
+            <span class="ep-tx ${ep.txBps > 0 ? 'rate-up' : 'rate-idle'}">▲ ${formatRate(ep.txBps)}</span>
+            <span class="ep-rx ${ep.rxBps > 0 ? 'rate-down' : 'rate-idle'}">▼ ${formatRate(ep.rxBps)}</span>
+          </div>
+        `;
+        epEl.querySelector('.card-title').textContent = ep.name;
+        epEl.querySelector('.card-sub').textContent = `${ep.subtitle} · ${ep.format}`;
+
+        epEl.addEventListener('dblclick', e => {
+          e.stopPropagation();
+          if (ep.kind === 'VirtualCom') {
+            postHost({ type: 'renameVirtualPortFromEndpoint', routeId: r.id, endpointId: ep.id });
+          } else {
+            postHost({ type: 'editRoute', routeId: r.id });
+          }
+        });
+
+        bindNodeDrag(epEl, epKey, r.id, 'endpoint', ep.id);
+        nodesLayer.appendChild(epEl);
+        nodeEls.set(epKey, epEl);
+      }
+    }
+
+    redrawAllEdges();
+    if (!userMovedViewport) fitView(false);
+    else renderMinimap();
+  }
+
+  function isEdgeReverseFlow(route, ep, onLeft) {
+    if (ep.role === 'Monitor') {
+      return onLeft;
+    }
+    if (route.mode === 'Splitter') {
+      // Primary pushes into hub (left->right normal); Peers receive from hub (left->right normal)
+      return ep.role === 'Primary' ? !onLeft : onLeft;
+    }
+    if (route.mode === 'Merger') {
+      // Peers push into hub (left->right normal); Primary receives merged output from hub (left->right normal)
+      return ep.role === 'Primary' ? onLeft : !onLeft;
+    }
+    return false;
+  }
+
+  function redrawAllEdges() {
+    edgesGroup.innerHTML = '';
+    edgeRefs.clear();
+
+    for (const r of (graph.routes || [])) {
+      const color = MODE_COLORS[r.mode] || '#4cc9b0';
+      const selected = r.id === graph.selectedRouteId;
+      const hubKey = `H:${r.id}`;
+      const hp = nodePos.get(hubKey);
+      if (!hp) continue;
+      const hb = cardBox(hubKey, true);
+      const hubCenterX = hp.x + hb.w / 2;
+      const hubCenterY = hp.y + hb.h / 2;
+
+      for (const ep of r.endpoints) {
+        const epKey = `E:${r.id}:${ep.id}`;
+        const pp = nodePos.get(epKey);
+        if (!pp) continue;
+        const eb = cardBox(epKey, false);
+        const epCenterX = pp.x + eb.w / 2;
+        const epCenterY = pp.y + eb.h / 2;
+        const onLeft = epCenterX < hubCenterX;
+
+        const x1 = onLeft ? pp.x + eb.w : hp.x + hb.w;
+        const y1 = onLeft ? epCenterY : hubCenterY;
+        const x2 = onLeft ? hp.x : pp.x;
+        const y2 = onLeft ? hubCenterY : epCenterY;
+
+        let c1x, c1y, c2x, c2y;
+        const gapX = x2 - x1;
+        if (gapX >= 12) {
+          const dx = Math.max(44, gapX * 0.48);
+          c1x = x1 + dx; c1y = y1;
+          c2x = x2 - dx; c2y = y2;
+        } else {
+          // Smooth S-bend without knot when cards are horizontally close or overlapping
+          const dySpan = Math.abs(y2 - y1);
+          const loopOut = Math.max(36, Math.min(84, dySpan * 0.38));
+          c1x = x1 + loopOut; c1y = y1;
+          c2x = x2 - loopOut; c2y = y2;
+        }
+        const d = `M ${x1} ${y1} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${x2} ${y2}`;
+
+        const epEl = nodeEls.get(epKey);
+        if (epEl) {
+          const h = epEl.querySelector('.handle');
+          if (h) { h.classList.toggle('right', onLeft); h.classList.toggle('left', !onLeft); }
+        }
+
+        const isMonitor = ep.role === 'Monitor';
+        const edgeColor = isMonitor ? '#f2b463' : color;
+        const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        const busy = (ep.rxBps + ep.txBps) > 0;
+        const reverse = isEdgeReverseFlow(r, ep, onLeft);
+        g.setAttribute('class', `edge-group${r.isRunning ? ' running' : ''}${selected ? ' selected' : ''}${busy ? ' busy' : ''}${reverse ? ' reverse' : ''}${isMonitor ? ' monitor' : ''}`);
+        g.dataset.routeId = r.id;
+        g.dataset.endpointId = ep.id;
+
+        const hit = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        hit.setAttribute('class', 'edge-hit');
+        hit.setAttribute('d', d);
+        hit.dataset.routeId = r.id;
+        hit.dataset.endpointId = ep.id;
+        hit.addEventListener('pointerdown', ev => {
+          if (ev.button === 0) {
+            ev.stopPropagation();
+            closeContextMenu();
+            selectRouteFromCanvas(r.id);
+          }
+        });
+
+        const glow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        glow.setAttribute('class', 'edge-glow');
+        glow.setAttribute('stroke', edgeColor);
+        glow.setAttribute('d', d);
+
+        const base = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        base.setAttribute('class', 'edge-base');
+        base.setAttribute('stroke', r.isRunning ? edgeColor : '#2c3a4f');
+        base.setAttribute('d', d);
+
+        const flow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        flow.setAttribute('class', 'edge-flow');
+        flow.setAttribute('stroke', edgeColor);
+        flow.setAttribute('d', d);
+
+        g.appendChild(glow);
+        g.appendChild(base);
+        g.appendChild(flow);
+        g.appendChild(hit);
+        edgesGroup.appendChild(g);
+        edgeRefs.set(`${r.id}:${ep.id}`, { g, glow, base, flow, color: edgeColor });
+      }
+    }
+  }
+
+  function updateMetrics(metrics) {
+    for (const r of (metrics.routes || [])) {
+      const hubEl = nodeEls.get(`H:${r.id}`);
+      if (hubEl) {
+        hubEl.classList.toggle('running', r.isRunning);
+        const pill = hubEl.querySelector('.run-pill');
+        if (pill) pill.classList.toggle('running', r.isRunning);
+        const dot = hubEl.querySelector('.status-dot');
+        if (dot) dot.classList.toggle('active', r.isRunning);
+        const txt = hubEl.querySelector('.run-text');
+        if (txt) txt.textContent = r.isRunning ? '运行中' : '已停止';
+        const rate = hubEl.querySelector('.hub-rate');
+        if (rate) rate.textContent = formatRate(r.totalBps);
+        const btn = hubEl.querySelector('.toggle-btn');
+        if (btn) {
+          btn.classList.toggle('running', r.isRunning);
+          btn.title = r.isRunning ? '停止路由' : '启动路由';
+          btn.innerHTML = r.isRunning
+            ? '<svg viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="2"/></svg>'
+            : '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.8v10.4L13 8z"/></svg>';
+        }
+      }
+      for (const ep of (r.endpoints || [])) {
+        const epEl = nodeEls.get(`E:${r.id}:${ep.id}`);
+        if (epEl) {
+          epEl.classList.toggle('running', ep.isActive);
+          const dot = epEl.querySelector('.status-dot');
+          if (dot) dot.classList.toggle('active', ep.isActive);
+          const sub = epEl.querySelector('.card-sub');
+          if (sub) sub.textContent = `${ep.subtitle} · ${ep.format}`;
+          const tx = epEl.querySelector('.ep-tx');
+          if (tx) {
+            tx.textContent = `▲ ${formatRate(ep.txBps)}`;
+            tx.className = `ep-tx ${ep.txBps > 0 ? 'rate-up' : 'rate-idle'}`;
+          }
+          const rx = epEl.querySelector('.ep-rx');
+          if (rx) {
+            rx.textContent = `▼ ${formatRate(ep.rxBps)}`;
+            rx.className = `ep-rx ${ep.rxBps > 0 ? 'rate-down' : 'rate-idle'}`;
+          }
+        }
+        const edge = edgeRefs.get(`${r.id}:${ep.id}`);
+        if (edge) {
+          edge.g.classList.toggle('running', r.isRunning);
+          edge.g.classList.toggle('busy', r.isRunning && (ep.rxBps + ep.txBps) > 0);
+          edge.base.setAttribute('stroke', r.isRunning ? edge.color : '#2c3a4f');
+        }
+      }
+    }
+  }
+
+  function selectRouteFromCanvas(routeId) {
+    if (graph.selectedRouteId !== routeId) {
+      graph.selectedRouteId = routeId;
+      highlightSelection();
+      postHost({ type: 'selectRoute', routeId });
+    }
+  }
+
+  function bindNodeDrag(el, key, routeId, kind, endpointId) {
+    el.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || e.target.closest('.toggle-btn') || e.target.closest('.handle')) return;
+      e.stopPropagation();
+      closeContextMenu();
+      el.setPointerCapture(e.pointerId);
+      const pos = nodePos.get(key);
+      dragState = {
+        el, key, routeId, kind, endpointId,
+        startClientX: e.clientX, startClientY: e.clientY,
+        originX: pos.x, originY: pos.y, moved: false
+      };
+      el.classList.add('dragging');
+      selectRouteFromCanvas(routeId);
+    });
+
+    el.addEventListener('pointermove', e => {
+      if (!dragState || dragState.key !== key) return;
+      const dx = (e.clientX - dragState.startClientX) / transform.scale;
+      const dy = (e.clientY - dragState.startClientY) / transform.scale;
+      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) dragState.moved = true;
+      const nx = Math.round(dragState.originX + dx);
+      const ny = Math.round(dragState.originY + dy);
+      nodePos.set(key, { x: nx, y: ny });
+      el.style.left = `${nx}px`;
+      el.style.top = `${ny}px`;
+      redrawAllEdges();
+      renderMinimap();
+    });
+
+    el.addEventListener('pointerup', e => {
+      if (!dragState || dragState.key !== key) return;
+      el.classList.remove('dragging');
+      try { el.releasePointerCapture(e.pointerId); } catch (_) {}
+      if (dragState.moved) {
+        const pos = nodePos.get(key);
+        postHost({ type: 'nodeMoved', routeId, kind, endpointId, x: pos.x, y: pos.y });
+      }
+      dragState = null;
+    });
+  }
+
+  function bindHandleInteractions(hubEl, routeId) {
+    hubEl.querySelectorAll('.handle').forEach(h => {
+      h.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        e.stopPropagation();
+        closeContextMenu();
+        const hp = nodePos.get(`H:${routeId}`);
+        const hb = cardBox(`H:${routeId}`, true);
+        const isRight = h.dataset.handle === 'right';
+        const sx = isRight ? hp.x + hb.w : hp.x;
+        const sy = hp.y + hb.h / 2;
+        wireDrag = { routeId, sx, sy, moved: false };
+        dragWire.style.display = 'block';
+        dragWire.setAttribute('d', `M ${sx} ${sy} L ${sx} ${sy}`);
+      });
+    });
+  }
+
+  function highlightSelection() {
+    for (const r of (graph.routes || [])) {
+      const sel = r.id === graph.selectedRouteId;
+      const hEl = nodeEls.get(`H:${r.id}`);
+      if (hEl) hEl.classList.toggle('selected', sel);
+      for (const ep of r.endpoints) {
+        const eEl = nodeEls.get(`E:${r.id}:${ep.id}`);
+        if (eEl) eEl.classList.toggle('selected', sel);
+        const edge = edgeRefs.get(`${r.id}:${ep.id}`);
+        if (edge) edge.g.classList.toggle('selected', sel);
+      }
+    }
+  }
+
+  function fitView(resetUserFlag = true) {
+    if (resetUserFlag) userMovedViewport = false;
+    const vw = viewport.clientWidth || 700;
+    const vh = viewport.clientHeight || 500;
+    if (nodePos.size === 0) {
+      transform = { x: 0, y: 0, scale: 1 };
+      applyTransform();
+      return;
+    }
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [key, p] of nodePos.entries()) {
+      const box = cardBox(key, key.startsWith('H:'));
+      minX = Math.min(minX, p.x);
+      minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x + box.w);
+      maxY = Math.max(maxY, p.y + box.h);
+    }
+    const padX = Math.min(76, Math.max(36, vw * 0.1));
+    const padY = Math.min(80, Math.max(40, vh * 0.1));
+    const contentW = Math.max(1, maxX - minX);
+    const contentH = Math.max(1, maxY - minY);
+    const scale = Math.max(0.32, Math.min(1.08, Math.min((vw - padX) / contentW, (vh - padY) / contentH)));
+    transform = {
+      scale,
+      x: (vw - contentW * scale) / 2 - minX * scale,
+      y: (vh - contentH * scale) / 2 - minY * scale
+    };
+    applyTransform();
+  }
+
+  function zoomBy(factor, cx, cy) {
+    userMovedViewport = true;
+    const nextScale = Math.max(0.32, Math.min(2.0, transform.scale * factor));
+    const ratio = nextScale / transform.scale;
+    transform.x = cx - (cx - transform.x) * ratio;
+    transform.y = cy - (cy - transform.y) * ratio;
+    transform.scale = nextScale;
+    applyTransform();
+  }
+
+  function renderMinimap() {
+    minimapSvg.innerHTML = '';
+    minimapTransform = null;
+    if (nodePos.size === 0) return;
+
+    const mmW = minimapEl.clientWidth || 168;
+    const mmH = minimapEl.clientHeight || 96;
+    const vw = viewport.clientWidth || 700;
+    const vh = viewport.clientHeight || 500;
+
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [k, p] of nodePos.entries()) {
+      const box = cardBox(k, k.startsWith('H:'));
+      minX = Math.min(minX, p.x);
+      minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x + box.w);
+      maxY = Math.max(maxY, p.y + box.h);
+    }
+    minX -= 64; minY -= 64; maxX += 64; maxY += 64;
+
+    const scale = Math.min((mmW - 14) / Math.max(1, maxX - minX), (mmH - 14) / Math.max(1, maxY - minY));
+    const ox = (mmW - (maxX - minX) * scale) / 2 - minX * scale;
+    const oy = (mmH - (maxY - minY) * scale) / 2 - minY * scale;
+    minimapTransform = { scale, ox, oy };
+
+    // Edges in minimap
+    for (const r of (graph.routes || [])) {
+      const hp = nodePos.get(`H:${r.id}`);
+      if (!hp) continue;
+      const hb = cardBox(`H:${r.id}`, true);
+      const hx = (hp.x + hb.w / 2) * scale + ox;
+      const hy = (hp.y + hb.h / 2) * scale + oy;
+      for (const ep of r.endpoints) {
+        const pp = nodePos.get(`E:${r.id}:${ep.id}`);
+        if (!pp) continue;
+        const eb = cardBox(`E:${r.id}:${ep.id}`, false);
+        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        line.setAttribute('x1', hx);
+        line.setAttribute('y1', hy);
+        line.setAttribute('x2', (pp.x + eb.w / 2) * scale + ox);
+        line.setAttribute('y2', (pp.y + eb.h / 2) * scale + oy);
+        line.setAttribute('stroke', r.isRunning ? (MODE_COLORS[r.mode] || '#4cc9b0') : '#334155');
+        line.setAttribute('stroke-width', '1');
+        line.setAttribute('stroke-opacity', '0.55');
+        minimapSvg.appendChild(line);
+      }
+    }
+
+    // Nodes in minimap
+    for (const r of (graph.routes || [])) {
+      const color = MODE_COLORS[r.mode] || '#4cc9b0';
+      const hp = nodePos.get(`H:${r.id}`);
+      if (hp) {
+        const hb = cardBox(`H:${r.id}`, true);
+        const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rect.setAttribute('x', hp.x * scale + ox);
+        rect.setAttribute('y', hp.y * scale + oy);
+        rect.setAttribute('width', Math.max(7, hb.w * scale));
+        rect.setAttribute('height', Math.max(4, hb.h * scale));
+        rect.setAttribute('rx', 2);
+        rect.setAttribute('fill', r.isRunning ? color : '#475569');
+        minimapSvg.appendChild(rect);
+      }
+      for (const ep of r.endpoints) {
+        const pp = nodePos.get(`E:${r.id}:${ep.id}`);
+        if (!pp) continue;
+        const eb = cardBox(`E:${r.id}:${ep.id}`, false);
+        const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rect.setAttribute('x', pp.x * scale + ox);
+        rect.setAttribute('y', pp.y * scale + oy);
+        rect.setAttribute('width', Math.max(5, eb.w * scale));
+        rect.setAttribute('height', Math.max(3.5, eb.h * scale));
+        rect.setAttribute('rx', 1.5);
+        rect.setAttribute('fill', '#52657c');
+        minimapSvg.appendChild(rect);
+      }
+    }
+
+    // Clamped viewport rectangle so user always sees the viewport outline clearly inside minimap
+    const rawVx = (-transform.x / transform.scale) * scale + ox;
+    const rawVy = (-transform.y / transform.scale) * scale + oy;
+    const rawVw = (vw / transform.scale) * scale;
+    const rawVh = (vh / transform.scale) * scale;
+    const x1 = Math.max(2, rawVx);
+    const y1 = Math.max(2, rawVy);
+    const x2 = Math.min(mmW - 2, rawVx + rawVw);
+    const y2 = Math.min(mmH - 2, rawVy + rawVh);
+
+    const vpRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    vpRect.setAttribute('class', 'mm-viewport');
+    vpRect.setAttribute('x', Math.min(x1, mmW - 10));
+    vpRect.setAttribute('y', Math.min(y1, mmH - 10));
+    vpRect.setAttribute('width', Math.max(8, x2 - Math.min(x1, mmW - 10)));
+    vpRect.setAttribute('height', Math.max(8, y2 - Math.min(y1, mmH - 10)));
+    vpRect.setAttribute('rx', 2.5);
+    minimapSvg.appendChild(vpRect);
+  }
+
+  function panToMinimapClientPoint(clientX, clientY) {
+    if (!minimapTransform) return;
+    const rect = minimapEl.getBoundingClientRect();
+    const mx = clientX - rect.left;
+    const my = clientY - rect.top;
+    const worldX = (mx - minimapTransform.ox) / minimapTransform.scale;
+    const worldY = (my - minimapTransform.oy) / minimapTransform.scale;
+    const vw = viewport.clientWidth || 700;
+    const vh = viewport.clientHeight || 500;
+    userMovedViewport = true;
+    transform.x = vw / 2 - worldX * transform.scale;
+    transform.y = vh / 2 - worldY * transform.scale;
+    applyTransform();
+  }
+
+  minimapEl.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !minimapTransform) return;
+    e.stopPropagation();
+    closeContextMenu();
+    minimapEl.setPointerCapture(e.pointerId);
+    minimapDrag = true;
+    panToMinimapClientPoint(e.clientX, e.clientY);
+  });
+  minimapEl.addEventListener('pointermove', e => {
+    if (minimapDrag) panToMinimapClientPoint(e.clientX, e.clientY);
+  });
+  minimapEl.addEventListener('pointerup', e => {
+    if (!minimapDrag) return;
+    minimapDrag = false;
+    try { minimapEl.releasePointerCapture(e.pointerId); } catch (_) {}
+  });
+
+  // ==================== Context Menu ====================
+
+  function closeContextMenu() {
+    ctxMenu.classList.remove('visible');
+    ctxMenu.innerHTML = '';
+  }
+
+  function showContextMenu(clientX, clientY, headerText, items) {
+    ctxMenu.innerHTML = '';
+    if (headerText) {
+      const hdr = document.createElement('div');
+      hdr.className = 'ctx-header';
+      hdr.textContent = headerText;
+      ctxMenu.appendChild(hdr);
+    }
+
+    for (const item of items) {
+      if (item.sep) {
+        const sep = document.createElement('div');
+        sep.className = 'ctx-sep';
+        ctxMenu.appendChild(sep);
+        continue;
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `ctx-item${item.danger ? ' danger' : ''}${item.disabled ? ' disabled' : ''}`;
+      btn.innerHTML = `
+        <span class="ctx-left">
+          <span class="ctx-label"></span>
+        </span>
+        ${item.hint ? `<span class="ctx-hint"></span>` : ''}
+      `;
+      btn.querySelector('.ctx-label').textContent = item.label;
+      if (item.hint) btn.querySelector('.ctx-hint').textContent = item.hint;
+      btn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        if (item.disabled) return;
+        closeContextMenu();
+        item.action();
+      });
+      ctxMenu.appendChild(btn);
+    }
+
+    const rect = viewport.getBoundingClientRect();
+    let left = clientX - rect.left;
+    let top = clientY - rect.top;
+    ctxMenu.classList.add('visible');
+    ctxMenu.style.left = '0px';
+    ctxMenu.style.top = '0px';
+
+    const mw = ctxMenu.offsetWidth || 200;
+    const mh = ctxMenu.offsetHeight || 180;
+    if (left + mw > rect.width - 8) left = Math.max(8, left - mw);
+    if (top + mh > rect.height - 8) top = Math.max(8, top - mh);
+    ctxMenu.style.left = `${left}px`;
+    ctxMenu.style.top = `${top}px`;
+  }
+
+  viewport.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const hubCard = e.target.closest('.node-card.hub');
+    if (hubCard) {
+      const routeId = hubCard.dataset.key.slice(2);
+      const r = (graph.routes || []).find(x => x.id === routeId);
+      if (!r) return;
+      selectRouteFromCanvas(routeId);
+      showContextMenu(e.clientX, e.clientY, `${r.name} (${MODE_LABELS[r.mode] || r.mode})`, [
+        { label: r.isRunning ? '■ 停止路由' : '▶ 启动路由', action: () => postHost({ type: 'toggleRoute', routeId: r.id }) },
+        { label: '在串口助手中双向监控', action: () => postHost({ type: 'openBridgeMonitor', routeId: r.id }) },
+        { label: '+ 添加只读监控分支...', action: () => postHost({ type: 'quickAddMonitor', routeId: r.id }) },
+        { sep: true },
+        { label: '编辑拓扑与参数...', action: () => postHost({ type: 'editRoute', routeId: r.id }) },
+        { label: '重命名路由...', action: () => postHost({ type: 'renameRoute', routeId: r.id }) },
+        { label: r.mode === 'Bridge' ? '转为总线并添加端点...' : '+ 添加端点...', action: () => postHost({ type: 'quickAddEndpoint', routeId: r.id }) },
+        { label: '复制路由副本...', action: () => postHost({ type: 'duplicateRoute', routeId: r.id }) },
+        { label: '随串口拓扑自动启动', hint: r.autoStart ? '已开' : '已关', action: () => postHost({ type: 'toggleAutoStart', routeId: r.id }) },
+        { sep: true },
+        { label: '删除路由...', danger: true, hint: 'Del', action: () => postHost({ type: 'deleteRoute', routeId: r.id }) }
+      ]);
+      return;
+    }
+
+    const epCard = e.target.closest('.node-card.endpoint');
+    const edgeEl = e.target.closest('.edge-group, .edge-hit');
+    if (epCard || edgeEl) {
+      let routeId, epId;
+      if (epCard) {
+        const parts = epCard.dataset.key.split(':');
+        routeId = parts[1];
+        epId = parts.slice(2).join(':');
+      } else {
+        routeId = edgeEl.dataset.routeId;
+        epId = edgeEl.dataset.endpointId;
+      }
+      const r = (graph.routes || []).find(x => x.id === routeId);
+      const ep = r && r.endpoints.find(x => x.id === epId);
+      if (!r || !ep) return;
+      selectRouteFromCanvas(routeId);
+      const items = [
+        { label: r.isRunning ? '■ 停止所属路由' : '▶ 启动所属路由', action: () => postHost({ type: 'toggleRoute', routeId: r.id }) },
+        { label: '编辑所属路由与参数...', action: () => postHost({ type: 'editRoute', routeId: r.id }) }
+      ];
+      if (ep.kind === 'VirtualCom') {
+        items.push({ label: '# 更改虚拟 COM 编号...', action: () => postHost({ type: 'renameVirtualPortFromEndpoint', routeId: r.id, endpointId: ep.id }) });
+      }
+      items.push({ label: `复制标识 (${ep.name})`, action: () => postHost({ type: 'copyText', text: ep.name }) });
+      items.push({ sep: true });
+      items.push({
+        label: '从路由中移除此端点...',
+        danger: true,
+        action: () => postHost({ type: 'removeEndpoint', routeId: r.id, endpointId: ep.id })
+      });
+      showContextMenu(e.clientX, e.clientY, `${ep.name} · ${r.name}`, items);
+      return;
+    }
+
+    if (e.target.closest('#controls') || e.target.closest('#minimap')) return;
+
+    showContextMenu(e.clientX, e.clientY, '拓扑画布操作', [
+      { label: '新建分流 (1 → N)...', action: () => postHost({ type: 'newRoute', mode: 'Splitter' }) },
+      { label: '新建合并 (N → 1)...', action: () => postHost({ type: 'newRoute', mode: 'Merger' }) },
+      { label: '新建桥接 (1 ↔ 1)...', action: () => postHost({ type: 'newRoute', mode: 'Bridge' }) },
+      { label: '新建总线 (N ↔ N)...', action: () => postHost({ type: 'newRoute', mode: 'Bus' }) },
+      { label: '一键新建虚拟串口对', action: () => postHost({ type: 'quickPair' }) },
+      { sep: true },
+      { label: '自动整理布局', action: () => postHost({ type: 'autoLayout' }) },
+      { label: '自适应居中视口', hint: 'F', action: () => fitView(true) },
+      { sep: true },
+      { label: '导出拓扑配置备份...', action: () => postHost({ type: 'exportBackup' }) },
+      { label: '导入拓扑配置备份...', action: () => postHost({ type: 'importBackup' }) }
+    ]);
+  });
+
+  // Pan & zoom on viewport
+  viewport.addEventListener('pointerdown', e => {
+    if (e.target.closest('#ctx-menu')) return;
+    closeContextMenu();
+    viewport.focus({ preventScroll: true });
+    if (e.button !== 0 || e.target.closest('.node-card') || e.target.closest('#controls') || e.target.closest('#minimap') || e.target.closest('.edge-hit')) return;
+    panState = { sx: e.clientX, sy: e.clientY, ox: transform.x, oy: transform.y };
+    userMovedViewport = true;
+    viewport.classList.add('panning');
+  });
+
+  window.addEventListener('pointermove', e => {
+    if (panState) {
+      transform.x = panState.ox + (e.clientX - panState.sx);
+      transform.y = panState.oy + (e.clientY - panState.sy);
+      applyTransform();
+    } else if (wireDrag) {
+      wireDrag.moved = true;
+      const rect = viewport.getBoundingClientRect();
+      const tx = (e.clientX - rect.left - transform.x) / transform.scale;
+      const ty = (e.clientY - rect.top - transform.y) / transform.scale;
+      const dx = Math.max(40, Math.abs(tx - wireDrag.sx) * 0.45);
+      const dir = tx >= wireDrag.sx ? 1 : -1;
+      dragWire.setAttribute('d', `M ${wireDrag.sx} ${wireDrag.sy} C ${wireDrag.sx + dx * dir} ${wireDrag.sy}, ${tx - dx * dir} ${ty}, ${tx} ${ty}`);
+    }
+  });
+
+  window.addEventListener('pointerup', () => {
+    if (panState) {
+      panState = null;
+      viewport.classList.remove('panning');
+    }
+    if (wireDrag) {
+      const routeId = wireDrag.routeId;
+      wireDrag = null;
+      dragWire.style.display = 'none';
+      postHost({ type: 'quickAddEndpoint', routeId });
+    }
+  });
+
+  viewport.addEventListener('wheel', e => {
+    e.preventDefault();
+    closeContextMenu();
+    const rect = viewport.getBoundingClientRect();
+    zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX - rect.left, e.clientY - rect.top);
+  }, { passive: false });
+
+  viewport.addEventListener('dblclick', e => {
+    if (!e.target.closest('.node-card') && !e.target.closest('#controls') && !e.target.closest('#minimap') && !e.target.closest('#ctx-menu')) {
+      fitView(true);
+    }
+  });
+
+  viewport.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      closeContextMenu();
+    } else if (e.key === 'Delete' && graph.selectedRouteId) {
+      postHost({ type: 'deleteRoute', routeId: graph.selectedRouteId });
+    } else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey) {
+      fitView(true);
+    }
+  });
+
+  document.getElementById('btn-zoom-in').addEventListener('click', () => zoomBy(1.18, viewport.clientWidth / 2, viewport.clientHeight / 2));
+  document.getElementById('btn-zoom-out').addEventListener('click', () => zoomBy(1 / 1.18, viewport.clientWidth / 2, viewport.clientHeight / 2));
+  document.getElementById('btn-fit').addEventListener('click', () => fitView(true));
+  document.getElementById('btn-layout').addEventListener('click', () => postHost({ type: 'autoLayout' }));
+
+  window.addEventListener('resize', () => {
+    closeContextMenu();
+    if (!userMovedViewport && nodePos.size > 0) fitView(false);
+    else renderMinimap();
+  });
+
+  // Receive messages from WPF host
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.addEventListener('message', ev => {
+      const msg = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
+      if (!msg || !msg.type) return;
+      if (msg.type === 'setGraph') {
+        graph = msg.payload || { routes: [], selectedRouteId: null };
+        renderGraph();
+      } else if (msg.type === 'updateMetrics') {
+        updateMetrics(msg.payload || { routes: [] });
+      } else if (msg.type === 'fitView') {
+        fitView(true);
+      } else if (msg.type === 'closeMenus') {
+        closeContextMenu();
+      }
+    });
+  }
+
+  postHost({ type: 'ready' });
+})();
+</script>
+</body>
+</html>

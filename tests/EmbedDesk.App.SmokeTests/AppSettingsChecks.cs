@@ -222,6 +222,19 @@ internal static class AppSettingsChecks
                 store.SaveNetworkDiscoveryPreferences(new NetworkDiscoveryPreferences { LocalAddress = "127.0.0.1", Concurrency = 48 });
                 store.SaveNatDetectionPreferences(new NatDetectionPreferences { Servers = "stun.example.test:3478", ShowServerSettings = true });
                 store.SaveUpnpDiscoveryPreferences(new UpnpDiscoveryPreferences { SearchTypeIndex = 2 });
+                store.SaveHttpServerPreferences(new HttpServerToolPreferences
+                {
+                    ListenAddress = "127.0.0.1",
+                    Port = 18080,
+                    UseHttps = true,
+                    EnableCors = false,
+                    InitializedRules = true,
+                    Fallback = new HttpMockFallbackConfig { StatusCode = 404, ResponseBody = "{\"missing\":true}" },
+                    Rules =
+                    [
+                        new HttpMockRouteRule { Name = "Ping", Method = "GET", PathPattern = "/api/ping", StatusCode = 200, ResponseBody = "pong" }
+                    ]
+                });
                 store.SaveNow();
             }
 
@@ -341,6 +354,10 @@ internal static class AppSettingsChecks
             Require(networkTools.NatDetection is { Servers: "stun.example.test:3478", ShowServerSettings: true }
                 && networkTools.UpnpDiscovery.SearchTypeIndex == 2,
                 "NAT and UPnP query options round-trip without discovery results");
+            Require(networkTools.HttpServer is { ListenAddress: "127.0.0.1", Port: 18080, UseHttps: true, EnableCors: false, InitializedRules: true }
+                && networkTools.HttpServer.Fallback.StatusCode == 404
+                && networkTools.HttpServer.Rules.Single() is { Name: "Ping", Method: "GET", PathPattern: "/api/ping", ResponseBody: "pong" },
+                "HTTP server configuration and route rules round-trip without request history or certificates");
             NetworkToolPreferencesChecks.Run();
             var migration = Path.Combine(directory, "schema-one"); Directory.CreateDirectory(migration);
             await File.WriteAllTextAsync(Path.Combine(migration, "app-settings.json"), "{\"SchemaVersion\":1,\"LastWorkspaceIndex\":1,\"WindowWidth\":1200}");
@@ -378,7 +395,7 @@ internal static class AppSettingsChecks
                 restored.Update(s =>
                 {
                     s.PortMappingRules.Add(new(virtualId, "ABCDEF012345", Guid.NewGuid().ToString("N"), "remote serial", 0,
-                        EmbedDesk.Infrastructure.Connections.SharedServiceKind.Serial, "COM101", "CNCB0"));
+                        EmbedDesk.Infrastructure.Connections.SharedServiceKind.Serial, "COM101", "USBIPED000001"));
                     s.PortMappingRules.Add(new(Guid.NewGuid().ToString("N"), "ABCDEF012345", Guid.NewGuid().ToString("N"), "invalid serial", 0,
                         EmbedDesk.Infrastructure.Connections.SharedServiceKind.Serial, "COM101", "../device"));
                 });
@@ -386,8 +403,8 @@ internal static class AppSettingsChecks
                 using (var virtualReload = new AppSettingsStore(Path.GetDirectoryName(newOptions.FilePath)))
                 {
                     Require(virtualReload.Snapshot().PortMappingRules.Count == 3
-                        && virtualReload.Snapshot().PortMappingRules.Single(r => r.Id == virtualId) is { VirtualPort: "COM101", BridgePort: "CNCB0" },
-                        "virtual COM rules retain their pair across restart, reject invalid names and stay inactive");
+                        && virtualReload.Snapshot().PortMappingRules.Single(r => r.Id == virtualId) is { VirtualPort: "COM101", BridgePort: "USBIPED000001" },
+                        "virtual COM rules retain their usbip-win2 target across restart, reject invalid names and stay inactive");
                 }
                 var fallback = new RelayServerProfile { Name = "备用中继", Url = "http://127.0.0.1:7081" };
                 restored.Update(s => s.ConnectionPreferences = s.ConnectionPreferences with

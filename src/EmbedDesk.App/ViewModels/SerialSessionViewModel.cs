@@ -9,17 +9,23 @@ using CommunityToolkit.Mvvm.Input;
 using EmbedDesk.Core.Abstractions;
 using EmbedDesk.Core.Models;
 using EmbedDesk.Infrastructure.Diagnostics;
+using EmbedDesk.Infrastructure.SerialRouting;
 
 namespace EmbedDesk.App.ViewModels;
 
 /// <summary>A tab owns its connection, traffic and send jobs for its entire lifetime.</summary>
-public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
+public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable, IProtocolHelperHost
 {
     private const int MaxCoalescedFrameBytes = 64 * 1024;
     private readonly SemaphoreSlim _sendGate = new(1, 1);
     private readonly MemoryStream _frameBuffer = new();
     private ISerialPortChannel? _channel;
-    private BoundedDispatcherQueue<(DateTimeOffset Timestamp, byte[] Data)>? _receiveQueue;
+    private BoundedDispatcherQueue<(DateTimeOffset Timestamp, byte[] Data, bool IsForward, string? DirectionTag)>? _receiveQueue;
+    private SerialRouteTapDescriptor? _tapDescriptor;
+    private int _bridgeDirectionFilter;
+    private BridgeMonitorInjectionTarget _bridgeInjectionTarget = BridgeMonitorInjectionTarget.ReadOnly;
+    private long _bridgeForwardBytes;
+    private long _bridgeReverseBytes;
     private DispatcherTimer? _frameTimer;
     private DateTimeOffset _frameTimestamp;
     private CancellationTokenSource? _connecting, _jobCancellation;
@@ -30,6 +36,7 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
     private SerialPortRowViewModel? _accessDeniedPort;
     private SerialPinState _pinState;
     private SerialLineEnding _lineEnding;
+    private PayloadChecksumMode _checksumMode = PayloadChecksumMode.None;
     private bool _busy, _disposed, _shellMode, _serialLoopEnabled, _serialSending;
     private bool _sendHex, _queueRepeat, _supportsPinStatus, _supportsBreak;
     private int _frameTimeoutMs;
@@ -43,12 +50,15 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         OpenSelectedSerialCommand = new AsyncRelayCommand(OpenAsync, () => CanConfigure && SelectedSerialPort is { IsAvailable: true });
         ForceOpenSerialCommand = new AsyncRelayCommand(token => ConnectAsync(true, token), () => CanForceOpenSerial);
         CloseSelectedSerialCommand = new AsyncRelayCommand(() => CloseAsync(), () => IsOpen && !IsBusy);
-        SendSelectedSerialCommand = new AsyncRelayCommand(SendCurrentAsync, () => IsOpen && !IsBusy && !_serialSending && !string.IsNullOrWhiteSpace(SerialSendText));
+        SendSelectedSerialCommand = new AsyncRelayCommand(SendCurrentAsync, () => CanDirectSend && !string.IsNullOrWhiteSpace(SerialSendText));
         SendBreakCommand = new AsyncRelayCommand(SendBreakSignalAsync, () => IsOpen && !IsBusy && SupportsBreak);
         AddQueueItemCommand = new RelayCommand(() => SerialSendQueue.Add(new SerialSendQueueItem { Payload = SerialSendText }));
         RemoveQueueItemCommand = new RelayCommand(() => { if (SelectedQueueItem is not null) SerialSendQueue.Remove(SelectedQueueItem); });
-        RunQueueCommand = new AsyncRelayCommand(RunQueueAsync, () => IsOpen && !IsBusy && !_serialSending);
+        RunQueueCommand = new AsyncRelayCommand(RunQueueAsync, () => CanDirectSend);
         StopSerialJobCommand = new RelayCommand(StopJob);
+        ToggleBridgeRouteCommand = new AsyncRelayCommand(ToggleBridgeRouteAsync, () => IsBridgeMonitor && BridgeMonitorRouteId is not null);
+        Owner.SerialRouter.StateChanged += OnRouterStateChanged;
+        Terminal.PropertyChanged += OnTerminalCountersChanged;
     }
 
     public string AutomationId { get; } = Guid.NewGuid().ToString("N");
@@ -64,8 +74,63 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
             OnPropertyChanged(nameof(Title)); OnPropertyChanged(nameof(Detail));
         }
     }
-    public string Title => string.IsNullOrEmpty(CustomTitle) ? SelectedSerialPort?.PortName ?? $"串口 {Number}" : CustomTitle;
-    public string Detail => $"{Title} · {Status}\n{SelectedSerialPort?.SelectionLabel ?? "未选择串口"}\n双击标签名称可重命名";
+    public string Title => string.IsNullOrEmpty(CustomTitle)
+        ? (IsBridgeMonitor && !string.IsNullOrWhiteSpace(BridgeRouteName) ? $"监控·{BridgeRouteName}" : SelectedSerialPort?.PortName ?? $"串口 {Number}")
+        : CustomTitle;
+    public string Detail => IsBridgeMonitor
+        ? $"{Title} · {Status}\n{BridgeRouteSummary} · {BridgeRouteStateLabel}\n双击标签名称可重命名"
+        : $"{Title} · {Status}\n{SelectedSerialPort?.SelectionLabel ?? "未选择串口"}\n双击标签名称可重命名";
+    public bool IsBridgeMonitor => SelectedSerialPort?.PortName is { } p && SerialRouterEngine.IsTapPort(p);
+    public string? BridgeMonitorRouteId => IsBridgeMonitor ? SelectedSerialPort!.PortName[SerialRouterEngine.TapPortPrefix.Length..] : null;
+    public string BridgeRouteName => _tapDescriptor?.RouteName ?? string.Empty;
+    public string BridgeSideALabel => _tapDescriptor?.SideALabel ?? "A 端";
+    public string BridgeSideBLabel => _tapDescriptor?.SideBLabel ?? "B 端";
+    public string BridgeRouteSummary => _tapDescriptor is null ? "未关联路由" : $"{_tapDescriptor.SideALabel} ↔ {_tapDescriptor.SideBLabel}";
+    public bool BridgeRouteIsRunning => _tapDescriptor?.IsRunning == true;
+    public string BridgeRouteStateLabel => BridgeRouteIsRunning ? "运行中" : "已停止";
+    public string BridgeRouteActionText => BridgeRouteIsRunning ? "■ 停止桥接" : "▶ 启动桥接";
+    public bool BridgeCanInjectSideA => _tapDescriptor?.SideAWritable == true;
+    public bool BridgeCanInjectSideB => _tapDescriptor?.SideBWritable == true;
+    public string InjectSideAText => $"注入 {BridgeSideALabel}";
+    public string InjectSideBText => $"注入 {BridgeSideBLabel}";
+    public string FilterForwardTooltip => $"仅显示 {BridgeSideALabel} → {BridgeSideBLabel}";
+    public string FilterReverseTooltip => $"仅显示 {BridgeSideBLabel} → {BridgeSideALabel}";
+    public long BridgeForwardBytes { get => _bridgeForwardBytes; private set => SetProperty(ref _bridgeForwardBytes, value); }
+    public long BridgeReverseBytes { get => _bridgeReverseBytes; private set => SetProperty(ref _bridgeReverseBytes, value); }
+    public int BridgeMonitorDirectionFilter
+    {
+        get => _bridgeDirectionFilter;
+        set
+        {
+            var clamped = Math.Clamp(value, 0, 2);
+            if (!SetProperty(ref _bridgeDirectionFilter, clamped)) return;
+            OnPropertyChanged(nameof(IsFilterAll));
+            OnPropertyChanged(nameof(IsFilterForwardOnly));
+            OnPropertyChanged(nameof(IsFilterReverseOnly));
+        }
+    }
+    public bool IsFilterAll { get => BridgeMonitorDirectionFilter == 0; set { if (value) BridgeMonitorDirectionFilter = 0; } }
+    public bool IsFilterForwardOnly { get => BridgeMonitorDirectionFilter == 1; set { if (value) BridgeMonitorDirectionFilter = 1; } }
+    public bool IsFilterReverseOnly { get => BridgeMonitorDirectionFilter == 2; set { if (value) BridgeMonitorDirectionFilter = 2; } }
+    public BridgeMonitorInjectionTarget BridgeInjectionTarget
+    {
+        get => _bridgeInjectionTarget;
+        set
+        {
+            if (!SetProperty(ref _bridgeInjectionTarget, value)) return;
+            if (_channel is SerialRouteMonitorChannel mon) mon.InjectionTarget = value;
+            OnPropertyChanged(nameof(IsInjectReadOnly));
+            OnPropertyChanged(nameof(IsInjectToSideA));
+            OnPropertyChanged(nameof(IsInjectToSideB));
+            OnPropertyChanged(nameof(CanDirectSend));
+            NotifyState();
+        }
+    }
+    public bool IsInjectReadOnly { get => BridgeInjectionTarget == BridgeMonitorInjectionTarget.ReadOnly; set { if (value) BridgeInjectionTarget = BridgeMonitorInjectionTarget.ReadOnly; } }
+    public bool IsInjectToSideA { get => BridgeInjectionTarget == BridgeMonitorInjectionTarget.ToSideA; set { if (value) BridgeInjectionTarget = BridgeMonitorInjectionTarget.ToSideA; } }
+    public bool IsInjectToSideB { get => BridgeInjectionTarget == BridgeMonitorInjectionTarget.ToSideB; set { if (value) BridgeInjectionTarget = BridgeMonitorInjectionTarget.ToSideB; } }
+    public bool CanDirectSend => IsOpen && !IsBusy && !_serialSending && (!IsBridgeMonitor || BridgeInjectionTarget != BridgeMonitorInjectionTarget.ReadOnly);
+    public IAsyncRelayCommand ToggleBridgeRouteCommand { get; }
     public ObservableCollection<SerialPortRowViewModel> SerialPorts { get; } = [];
     public TerminalBufferViewModel Terminal { get; } = new();
     public ObservableCollection<SerialSendQueueItem> SerialSendQueue { get; } = [];
@@ -79,12 +144,15 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
     public string StatusLabel => Status.StartsWith("连接失败", StringComparison.Ordinal) ? "连接失败" : Status.StartsWith("连接中断", StringComparison.Ordinal) ? "连接中断" : Status;
     public string ConnectionError => StatusLabel is "连接失败" or "连接中断" ? Status : _controlError;
     public string SerialJobStatus { get => _jobStatus; private set => SetProperty(ref _jobStatus, value); }
-    public string SerialSendText { get => _sendText; set { if (SetProperty(ref _sendText, value)) SendSelectedSerialCommand.NotifyCanExecuteChanged(); } }
-    public bool SerialSendAsHex { get => _sendHex; set => SetProperty(ref _sendHex, value); }
+    public string SerialSendText { get => _sendText; set { if (SetProperty(ref _sendText, value)) { SendSelectedSerialCommand.NotifyCanExecuteChanged(); OnPropertyChanged(nameof(ChecksumPreview)); } } }
+    public bool SerialSendAsHex { get => _sendHex; set { if (SetProperty(ref _sendHex, value)) OnPropertyChanged(nameof(ChecksumPreview)); } }
+    public PayloadChecksumMode ChecksumMode { get => _checksumMode; set { if (SetProperty(ref _checksumMode, value)) OnPropertyChanged(nameof(ChecksumPreview)); } }
+    public IReadOnlyList<PayloadChecksumMode> ChecksumOptions => PayloadChecksumCodec.AllModes;
+    public string ChecksumPreview => SendPayload.TryPreviewChecksum(SerialSendText, SerialSendAsHex, SerialLineEnding, SerialTextEncoding, ChecksumMode);
     public string SerialTextEncoding
     {
         get => _textEncoding;
-        set => SetProperty(ref _textEncoding, SerialEncodingCatalog.Normalize(value));
+        set { if (SetProperty(ref _textEncoding, SerialEncodingCatalog.Normalize(value))) OnPropertyChanged(nameof(ChecksumPreview)); }
     }
     public SerialLineEnding SerialLineEnding
     {
@@ -93,6 +161,7 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         {
             if (!SetProperty(ref _lineEnding, value)) return;
             OnPropertyChanged(nameof(SerialAppendCrLf));
+            OnPropertyChanged(nameof(ChecksumPreview));
         }
     }
     public bool SerialAppendCrLf
@@ -187,6 +256,7 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
             _controlError = "";
             OnPropertyChanged(nameof(ConnectionError));
             Status = "未连接";
+            RefreshBridgeMonitorMetadata();
             OnPropertyChanged(nameof(Title)); OnPropertyChanged(nameof(Detail)); NotifyState();
         }
     }
@@ -212,8 +282,11 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         foreach (var port in available)
             if (!SerialPorts.Any(p => string.Equals(p.PortName, port.PortName, StringComparison.OrdinalIgnoreCase)))
                 SerialPorts.Add(Owner.CreateSerialPortRow(new SerialPortDescriptor(port.PortName, port.DisplayName, port.Description, port.Manufacturer), port.IsRemote));
+            else if (SerialPorts.FirstOrDefault(p => string.Equals(p.PortName, port.PortName, StringComparison.OrdinalIgnoreCase)) is { } existing)
+                existing.UpdateDescriptorMetadata(port.DisplayName, port.Description);
         if (SelectedSerialPort is null) SelectedSerialPort = SerialPorts.FirstOrDefault();
         if (SelectedSerialPort is { IsAvailable: false } && (IsOpen || IsBusy)) _ = CloseAsync("设备已离线");
+        RefreshBridgeMonitorMetadata();
         NotifyState();
     }
 
@@ -269,9 +342,17 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
             var channel = Owner.CreateSerialChannel(port);
             _channel = channel;
             _receiveQueue = new(Application.Current?.Dispatcher,
-                item => HandleReceivedChunk(channel, item.Timestamp, item.Data),
+                item => HandleReceivedChunk(channel, item.Timestamp, item.Data, item.IsForward, item.DirectionTag),
                 () => { if (ReferenceEquals(channel, _channel)) _ = CloseAsync("连接中断：接收处理速度不足，请降低发送速率。"); });
-            channel.DataReceived += OnDataReceived;
+            if (channel is SerialRouteMonitorChannel mon)
+            {
+                mon.InjectionTarget = BridgeInjectionTarget;
+                mon.TapFrameReceived += OnMonitorTapReceived;
+            }
+            else
+            {
+                channel.DataReceived += OnDataReceived;
+            }
             if (channel is ISerialPortFaultNotifier notifier) notifier.Faulted += OnChannelFaulted;
             if (channel is ISerialPortPinStatus pinStatus) pinStatus.PinStateChanged += OnPinStateChanged;
             await Task.Run(() => channel.OpenAsync(cancellation.Token), cancellation.Token);
@@ -343,6 +424,7 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         {
             if (channel is not null)
             {
+                if (channel is SerialRouteMonitorChannel mon) mon.TapFrameReceived -= OnMonitorTapReceived;
                 channel.DataReceived -= OnDataReceived;
                 if (channel is ISerialPortFaultNotifier notifier) notifier.Faulted -= OnChannelFaulted;
                 if (channel is ISerialPortPinStatus pinStatus) pinStatus.PinStateChanged -= OnPinStateChanged;
@@ -362,13 +444,23 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    private void HandleReceivedChunk(ISerialPortChannel channel, DateTimeOffset timestamp, byte[] data)
+    private void HandleReceivedChunk(ISerialPortChannel channel, DateTimeOffset timestamp, byte[] data, bool isForward, string? directionTag)
     {
         if (_disposed || !ReferenceEquals(channel, _channel) || data.Length == 0) return;
+        if (directionTag is not null)
+        {
+            FlushFrameBuffer();
+            if (isForward) BridgeForwardBytes += data.Length;
+            else BridgeReverseBytes += data.Length;
+            Terminal.Add(timestamp, isReceived: !isForward, data, directionLabel: directionTag, monitorFlowTag: isForward ? (byte)1 : (byte)2);
+            FrameReceived?.Invoke(this, data);
+            return;
+        }
         if (FrameTimeoutMs <= 0 || ShellMode)
         {
             FlushFrameBuffer();
             Terminal.Add(timestamp, true, data);
+            FrameReceived?.Invoke(this, data);
             return;
         }
         if (_frameBuffer.Length == 0) _frameTimestamp = timestamp;
@@ -412,7 +504,11 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         if (_frameBuffer.Length == 0) return;
         var payload = _frameBuffer.ToArray();
         _frameBuffer.SetLength(0);
-        if (!_disposed) Terminal.Add(_frameTimestamp, true, payload);
+        if (!_disposed)
+        {
+            Terminal.Add(_frameTimestamp, true, payload);
+            FrameReceived?.Invoke(this, payload);
+        }
     }
 
     private void OnDataReceived(object? sender, ReadOnlyMemory<byte> data)
@@ -420,7 +516,14 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         if (_disposed || !ReferenceEquals(sender, _channel)) return;
         var queue = _receiveQueue;
         var timestamp = DateTimeOffset.Now;
-        queue?.Post(() => (timestamp, data.ToArray()), data.Length);
+        queue?.Post(() => (timestamp, data.ToArray(), false, (string?)null), data.Length);
+    }
+
+    private void OnMonitorTapReceived(object? sender, SerialRouteTapFrame frame)
+    {
+        if (_disposed || !ReferenceEquals(sender, _channel)) return;
+        var queue = _receiveQueue;
+        queue?.Post(() => (frame.Timestamp, frame.Data, frame.IsForwardDirection, frame.DirectionTag), frame.Data.Length);
     }
     private void OnPinStateChanged(object? sender, SerialPinState state)
     {
@@ -448,7 +551,19 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         {
             if (_disposed || IsBusy || !ReferenceEquals(channel, _channel)) throw new OperationCanceledException();
             await Task.Run(() => channel.SendAsync(bytes, token), token);
-            Terminal.Add(DateTimeOffset.Now, false, bytes);
+            if (channel is SerialRouteMonitorChannel mon)
+            {
+                var toSideA = mon.InjectionTarget == BridgeMonitorInjectionTarget.ToSideA;
+                var label = toSideA ? $"注入→{BridgeSideALabel}" : $"注入→{BridgeSideBLabel}";
+                var flowTag = toSideA ? (byte)2 : (byte)1;
+                if (toSideA) BridgeReverseBytes += bytes.Length;
+                else BridgeForwardBytes += bytes.Length;
+                Terminal.Add(DateTimeOffset.Now, isReceived: toSideA, bytes, directionLabel: label, monitorFlowTag: flowTag);
+            }
+            else
+            {
+                Terminal.Add(DateTimeOffset.Now, false, bytes);
+            }
         }
         finally { _sendGate.Release(); }
     }
@@ -536,11 +651,37 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    public event EventHandler<byte[]>? FrameReceived;
+    bool IProtocolHelperHost.IsNetworkDefault => false;
+    bool IProtocolHelperHost.CanDirectSend => CanDirectSend;
+
+    void IProtocolHelperHost.FillSendBuffer(string text, bool asHex, bool appendCrLf, bool clearChecksum)
+    {
+        SerialSendAsHex = asHex;
+        SerialLineEnding = appendCrLf ? SerialLineEnding.CrLf : SerialLineEnding.None;
+        if (clearChecksum) ChecksumMode = PayloadChecksumMode.None;
+        SerialSendText = text;
+    }
+
+    void IProtocolHelperHost.EnqueuePayload(string text)
+    {
+        if (!string.IsNullOrWhiteSpace(text))
+            SerialSendQueue.Add(new SerialSendQueueItem { Payload = text });
+    }
+
+    async Task IProtocolHelperHost.DirectSendRawAsync(byte[] bytes, string summary)
+    {
+        if (!IsOpen || IsBusy || _serialSending)
+            throw new InvalidOperationException("请先连接串口，并停止正在运行的循环或队列发送。");
+        await SendBytesAsync(bytes, CancellationToken.None);
+        SerialJobStatus = summary;
+    }
+
     internal SerialPortRowViewModel? FindPort(string portName) => SerialPorts.FirstOrDefault(item => string.Equals(item.PortName, portName, StringComparison.OrdinalIgnoreCase));
     private async Task SendCurrentAsync(CancellationToken token)
     {
-        if (!IsOpen || _serialSending || string.IsNullOrEmpty(SerialSendText)) return;
-        try { await SendBytesAsync(SendPayload.Encode(SerialSendText, SerialSendAsHex, SerialLineEnding, SerialTextEncoding), token); }
+        if (!CanDirectSend || string.IsNullOrEmpty(SerialSendText)) return;
+        try { await SendBytesAsync(SendPayload.Encode(SerialSendText, SerialSendAsHex, SerialLineEnding, SerialTextEncoding, ChecksumMode), token); }
         catch (OperationCanceledException) { }
         catch (Exception ex) { ReportSendFailure(ex); }
     }
@@ -555,7 +696,7 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
 
     private Task RunQueueAsync(CancellationToken token)
     {
-        if (_serialSending || !IsOpen || IsBusy) return Task.CompletedTask;
+        if (!CanDirectSend) return Task.CompletedTask;
         return _jobTask = RunJobAsync(loop: false, token);
     }
 
@@ -604,7 +745,7 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
                 {
                     cancellation.Token.ThrowIfCancellationRequested();
                     SerialJobStatus = loop ? "循环发送中" : $"队列发送 {index + 1}/{items.Length}";
-                    await SendBytesAsync(SendPayload.Encode(payloads[index], SerialSendAsHex, SerialLineEnding, SerialTextEncoding), cancellation.Token);
+                    await SendBytesAsync(SendPayload.Encode(payloads[index], SerialSendAsHex, SerialLineEnding, SerialTextEncoding, ChecksumMode), cancellation.Token);
                     await Task.Delay(Math.Max(50, int.TryParse(SerialIntervalMs, out var ms) ? ms : 1000), cancellation.Token);
                 }
             } while (loop || QueueRepeat);
@@ -646,17 +787,90 @@ public sealed class SerialSessionViewModel : ObservableObject, IAsyncDisposable
     private void NotifyState()
     {
         OnPropertyChanged(nameof(IsOpen)); OnPropertyChanged(nameof(CanConfigure));
+        OnPropertyChanged(nameof(CanDirectSend));
         OnPropertyChanged(nameof(CanToggleDtr)); OnPropertyChanged(nameof(CanToggleRts));
         OnPropertyChanged(nameof(LiveDtrEnable)); OnPropertyChanged(nameof(LiveRtsEnable));
         OnPropertyChanged(nameof(CanForceOpenSerial)); ForceOpenSerialCommand.NotifyCanExecuteChanged();
         OpenSelectedSerialCommand.NotifyCanExecuteChanged(); CloseSelectedSerialCommand.NotifyCanExecuteChanged();
         SendSelectedSerialCommand.NotifyCanExecuteChanged(); RunQueueCommand.NotifyCanExecuteChanged();
         SendBreakCommand.NotifyCanExecuteChanged();
+        ToggleBridgeRouteCommand.NotifyCanExecuteChanged();
     }
+
+    private void OnRouterStateChanged(object? sender, EventArgs e)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess()) RefreshBridgeMonitorMetadata();
+        else dispatcher.BeginInvoke(new Action(RefreshBridgeMonitorMetadata));
+    }
+
+    private void OnTerminalCountersChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (Terminal.ReceivedBytes == 0 && Terminal.SentBytes == 0)
+        {
+            BridgeForwardBytes = 0;
+            BridgeReverseBytes = 0;
+        }
+    }
+
+    private void RefreshBridgeMonitorMetadata()
+    {
+        var routeId = BridgeMonitorRouteId;
+        var next = routeId is null ? null : Owner.SerialRouter.GetTapDescriptor(routeId);
+        if (Equals(_tapDescriptor, next) && (routeId is null || _tapDescriptor is not null))
+        {
+            OnPropertyChanged(nameof(IsBridgeMonitor));
+            return;
+        }
+        _tapDescriptor = next;
+        OnPropertyChanged(nameof(IsBridgeMonitor));
+        OnPropertyChanged(nameof(BridgeMonitorRouteId));
+        OnPropertyChanged(nameof(BridgeRouteName));
+        OnPropertyChanged(nameof(BridgeSideALabel));
+        OnPropertyChanged(nameof(BridgeSideBLabel));
+        OnPropertyChanged(nameof(BridgeRouteSummary));
+        OnPropertyChanged(nameof(BridgeRouteIsRunning));
+        OnPropertyChanged(nameof(BridgeRouteStateLabel));
+        OnPropertyChanged(nameof(BridgeRouteActionText));
+        OnPropertyChanged(nameof(BridgeCanInjectSideA));
+        OnPropertyChanged(nameof(BridgeCanInjectSideB));
+        OnPropertyChanged(nameof(InjectSideAText));
+        OnPropertyChanged(nameof(InjectSideBText));
+        OnPropertyChanged(nameof(FilterForwardTooltip));
+        OnPropertyChanged(nameof(FilterReverseTooltip));
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(Detail));
+        if (!IsBridgeMonitor)
+        {
+            BridgeInjectionTarget = BridgeMonitorInjectionTarget.ReadOnly;
+            BridgeMonitorDirectionFilter = 0;
+        }
+        ToggleBridgeRouteCommand.NotifyCanExecuteChanged();
+    }
+
+    private async Task ToggleBridgeRouteAsync()
+    {
+        var routeId = BridgeMonitorRouteId;
+        if (string.IsNullOrEmpty(routeId)) return;
+        try
+        {
+            if (BridgeRouteIsRunning)
+                await Owner.SerialRouter.StopRouteAsync(routeId);
+            else
+                await Owner.SerialRouter.StartRouteAsync(routeId);
+        }
+        catch (Exception ex)
+        {
+            Owner.AddSerialLog($"{Title} 启停桥接路由失败: {ex.Message}", TransportEventKind.Error);
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
         _disposed = true;
+        Owner.SerialRouter.StateChanged -= OnRouterStateChanged;
+        Terminal.PropertyChanged -= OnTerminalCountersChanged;
         await CloseAsync();
         _frameTimer?.Stop();
         _frameBuffer.Dispose();

@@ -24,7 +24,7 @@ export default defineConfig({
     siteTitle: 'EmbedDesk 文档',
     nav: [
       { text: '使用指南', link: '/guide/', activeMatch: '/guide/' },
-      { text: '技术参考', link: '/reference/', activeMatch: '/(reference/|Architecture|DebugAssistantDesign|DebugTools|DeviceConnections|LanFiles|VirtualSerialPorts|ch347-spi-support|security-crypto|performance|SerialBridgeProtocol|third-party/)' },
+      { text: '技术参考', link: '/reference/', activeMatch: '/(reference/|Architecture|DebugAssistantDesign|DebugTools|DeviceConnections|LanFiles|VirtualSerialPorts|SerialRouter|ch347-spi-support|security-crypto|performance|SerialBridgeProtocol|third-party/)' },
       { text: '开发与贡献', link: '/development/', activeMatch: '/(development/|ProductRoadmap)' },
       { text: '下载', link: `${repository}/releases` }
     ],
@@ -66,12 +66,13 @@ export default defineConfig({
           { text: 'PID / 图像协议与二进制编辑', link: '/DebugTools' },
           { text: '设备连接与安全边界', link: '/DeviceConnections' },
           { text: '局域网文件协议', link: '/LanFiles' },
-          { text: '系统虚拟串口（实验性）', link: '/VirtualSerialPorts' },
+          { text: '系统虚拟串口', link: '/VirtualSerialPorts' },
+          { text: '串口拓扑与虚拟串口', link: '/SerialRouter' },
           { text: 'CH347T 芯片支持', link: '/ch347-spi-support' },
           { text: '证书与密码算法', link: '/security-crypto' },
           { text: '资源与历史性能记录', link: '/performance' },
           { text: 'iperf3 协议与历史实测', link: '/third-party/iperf3-protocol' },
-          { text: 'com0com 来源与许可', link: '/third-party/com0com' },
+          { text: 'usbip-win2 来源与许可', link: '/third-party/usbip-win2' },
           { text: '旧 EDBG 协议（兼容）', link: '/SerialBridgeProtocol' },
           { text: '许可证与第三方声明', link: '/reference/licenses' }
         ]

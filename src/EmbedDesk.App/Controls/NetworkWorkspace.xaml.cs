@@ -93,6 +93,13 @@ public partial class NetworkWorkspace : UserControl
         _presenter.Bind(_session?.Terminal);
         if (_session is not null) _presenter.Configure(new(_session.HexDisplay, _session.ShowTime, _session.ShowSent, _session.IsDatagram && _session.SeparateMessages), _session.AutoScroll);
     }
+    private void NetSidebarTab_Changed(object sender, RoutedEventArgs e)
+    {
+        if (NetSendToolPane is null || NetModbusDtuPane is null) return;
+        var modbus = NetModbusDtuTab.IsChecked == true;
+        NetSendToolPane.Visibility = modbus ? Visibility.Collapsed : Visibility.Visible;
+        NetModbusDtuPane.Visibility = modbus ? Visibility.Visible : Visibility.Collapsed;
+    }
     private async void NewSession_Click(object sender, RoutedEventArgs e)
     {
         if (_singleSessionMode || _vm is null) return;

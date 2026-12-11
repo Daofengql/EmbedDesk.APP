@@ -9,6 +9,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using EmbedDesk.Core.Models;
 using EmbedDesk.Infrastructure.Connections;
 using EmbedDesk.Infrastructure.Serial;
+using EmbedDesk.Infrastructure.SerialRouting;
 
 namespace EmbedDesk.App.ViewModels;
 
@@ -30,14 +31,20 @@ public sealed class ConnectionCenterViewModel : ObservableObject, IAsyncDisposab
     private Task _operationTask = Task.CompletedTask;
     private readonly System.Windows.Threading.DispatcherTimer _statistics;
     private readonly Dictionary<string, VirtualSerialBridge> _virtualMappings = new();
-    private readonly Func<VirtualSerialPair, IVirtualSerialEndpoint> _openVirtualEndpoint;
-    internal ConnectionCenterViewModel(DeviceNode node, AppSettingsStore settings, Func<VirtualSerialPair, IVirtualSerialEndpoint>? openVirtualEndpoint = null)
+    private readonly VirtualSerialHub? _virtualHub;
+    private readonly Func<VirtualSerialPair, IVirtualSerialEndpoint>? _openVirtualEndpoint;
+    internal ConnectionCenterViewModel(
+        DeviceNode node,
+        AppSettingsStore settings,
+        Func<VirtualSerialPair, IVirtualSerialEndpoint>? openVirtualEndpoint = null,
+        VirtualSerialHub? virtualHub = null)
     {
         Node = node; _settings = settings;
+        _virtualHub = virtualHub;
         _relayLatency.PropertyChanged += (_, _) => { OnPropertyChanged(nameof(RelayLatencyText)); OnPropertyChanged(nameof(RelayLatencyColor)); OnPropertyChanged(nameof(RelayLatencyHint)); };
         SerialMappingRules = new ListCollectionView(MappingRules) { Filter = item => item is PortMappingRuleViewModel { Rule.Kind: SharedServiceKind.Serial } };
         NetworkMappingRules = new ListCollectionView(MappingRules) { Filter = item => item is PortMappingRuleViewModel { Rule.Kind: SharedServiceKind.Tcp or SharedServiceKind.Udp } };
-        _openVirtualEndpoint = openVirtualEndpoint ?? Com0ComEndpoint.Open;
+        _openVirtualEndpoint = openVirtualEndpoint;
         _statistics = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) }; _statistics.Tick += (_, _) => RefreshMappingStates(); _statistics.Start();
         _credentialPrefix = "EmbedDesk/device/" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(settings.FilePath))).Substring(0, 24);
         RebuildLocalServiceViews(settings.Snapshot().SharedServices);
@@ -255,21 +262,38 @@ public sealed class ConnectionCenterViewModel : ObservableObject, IAsyncDisposab
         }
         await EnableRuleCoreAsync(rule);
     });
+    public IReadOnlyList<VirtualSerialPair> ScanVirtualSerialTargets() =>
+        _virtualHub is not null ? _virtualHub.ScanUnifiedVirtualTargets() : [];
+
     public Task MapVirtualSerialAsync(VirtualSerialPair pair) => SelectedRemoteService is { } service ? MapVirtualSerialAsync(service, pair) : RunAsync(() => throw new ArgumentException("请选择远端串口。"));
     public Task<bool> MapVirtualSerialAsync(DeviceRemoteService service, VirtualSerialPair pair) => RunMappingAsync(async () =>
     {
         service = ResolveRemoteService(service);
         if (service.Service.Kind != SharedServiceKind.Serial) throw new ArgumentException("请选择远端串口。");
-        var rule = MappingRules.FirstOrDefault(r => r.Rule.DeviceId == service.DeviceId && r.Rule.ServiceId == service.Service.Id
-            && r.Rule.Kind == SharedServiceKind.Serial && string.Equals(r.Rule.VirtualPort, pair.PublicPort, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(r.Rule.BridgePort, pair.BridgePort, StringComparison.OrdinalIgnoreCase));
+        var rule = pair.IsUsbIpAutoCreate
+            ? null
+            : MappingRules.FirstOrDefault(r => r.Rule.DeviceId == service.DeviceId && r.Rule.ServiceId == service.Service.Id
+                && r.Rule.Kind == SharedServiceKind.Serial && string.Equals(r.Rule.VirtualPort, pair.PublicPort, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(r.Rule.BridgePort, pair.BridgePort, StringComparison.OrdinalIgnoreCase));
+        var createdNew = false;
         if (rule is null)
         {
             if (MappingRules.Count >= 128) throw new InvalidOperationException("映射规则已达到 128 条上限。");
             rule = new(new(Guid.NewGuid().ToString("N"), service.DeviceId, service.Service.Id, service.Service.Name, 0, SharedServiceKind.Serial, pair.PublicPort, pair.BridgePort, service.TargetEndpoint));
-            MappingRules.Add(rule); SaveRules();
+            MappingRules.Add(rule);
+            createdNew = true;
+            if (!pair.IsUsbIpAutoCreate) SaveRules();
         }
-        await EnableRuleCoreAsync(rule);
+        try
+        {
+            await EnableRuleCoreAsync(rule);
+            if (createdNew) SaveRules();
+        }
+        catch
+        {
+            if (createdNew && pair.IsUsbIpAutoCreate) MappingRules.Remove(rule);
+            throw;
+        }
     });
     private async Task<bool> RunMappingAsync(Func<Task> operation)
     {
@@ -295,16 +319,38 @@ public sealed class ConnectionCenterViewModel : ObservableObject, IAsyncDisposab
                         || string.Equals(r.Rule.VirtualPort, rule.Rule.BridgePort, StringComparison.OrdinalIgnoreCase)
                         || string.Equals(r.Rule.BridgePort, rule.Rule.VirtualPort, StringComparison.OrdinalIgnoreCase)
                         || r.Rule.DeviceId == rule.Rule.DeviceId && r.Rule.ServiceId == rule.Rule.ServiceId)))
-                    throw new InvalidOperationException("此串口对或远端串口已用于其他映射。");
-                if (Node.IsShared(rule.Rule.VirtualPort) || Node.IsShared(rule.Rule.BridgePort)) throw new InvalidOperationException("此串口对已向外共享，请先取消共享。");
-                var pair = new VirtualSerialPair(rule.Rule.VirtualPort, rule.Rule.BridgePort, string.Empty, string.Empty);
-                var endpoint = await Task.Run(() => _openVirtualEndpoint(pair));
+                    throw new InvalidOperationException("此虚拟串口或远端串口已用于其他映射。");
+                if (Node.IsShared(rule.Rule.VirtualPort) || Node.IsShared(rule.Rule.BridgePort)) throw new InvalidOperationException("此虚拟串口已向外共享，请先取消共享。");
+                var pair = new VirtualSerialPair(rule.Rule.VirtualPort, rule.Rule.BridgePort,
+                    rule.Rule.BridgePort.StartsWith("USBIP", StringComparison.OrdinalIgnoreCase) ? VirtualSerialPair.UsbIpBridgeDriver : string.Empty,
+                    string.Empty);
+                IVirtualSerialEndpoint endpoint;
+                if (_openVirtualEndpoint is not null)
+                {
+                    endpoint = await Task.Run(() => _openVirtualEndpoint(pair));
+                }
+                else if (_virtualHub is not null)
+                {
+                    var ownerLabel = $"远程映射 · {service.DeviceId}";
+                    var (opened, resolved) = await _virtualHub.OpenUnifiedEndpointAsync(pair, "conn-map:" + rule.Rule.Id, ownerLabel);
+                    endpoint = opened;
+                    if (!string.Equals(rule.Rule.VirtualPort, resolved.PublicPort, StringComparison.OrdinalIgnoreCase)
+                        || !string.Equals(rule.Rule.BridgePort, resolved.BridgePort, StringComparison.OrdinalIgnoreCase))
+                    {
+                        rule.UpdateVirtualTarget(resolved);
+                        SaveRules();
+                    }
+                }
+                else
+                {
+                    throw new IOException("未检测到可用的 usbip-win2 虚拟串口驱动，请先安装 usbip-win2 后重试。");
+                }
                 if (_disposed) { await endpoint.DisposeAsync(); throw new OperationCanceledException(); }
                 _virtualMappings[rule.Rule.Id] = new(endpoint, settings => Node.CreateSerialChannel(service.PortName, settings),
                     () => Node.RemoteServices.Any(s => s.PortName == service.PortName));
                 rule.MappingId = rule.Rule.Id; RefreshMappingStates();
             }
-            catch (Exception ex) when (ex is IOException or Win32Exception or InvalidOperationException or UnauthorizedAccessException or System.Security.SecurityException)
+            catch (Exception ex) when (ex is IOException or Win32Exception or InvalidOperationException or UnauthorizedAccessException or System.Security.SecurityException or TimeoutException)
             { rule.Status = "失败：" + ex.Message; throw; }
             return;
         }

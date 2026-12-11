@@ -23,7 +23,7 @@
 
 连接中心仅内置「SMU 免费中继 CA」，地址为 `https://embeddesk-free-relay-ca.silverdragon.cn`，新安装默认使用；升级会移除旧版新加坡内置节点，保留手动添加的其他中继及其默认选择。也可[自行部署或配置可信中继](https://daofengql.github.io/EmbedDesk.Relay/deployment/)。内置节点使用 HTTPS / WSS 地址，由反向代理提供 TLS。每个节点统一维护公共准入 Token，仅用于简单过滤扫描，可通过连接代码导入。Go 服务内嵌 React / Ant Design 控制台，Linux 单二进制部署，支持 MySQL / Redis 和可选 SQLite、三级用户权限及图片验证码注册。用户输入设备 ID 绑定无主设备后，同账号设备共享总带宽；匿名设备每台使用节点默认值。
 
-应用内远程串口无需驱动，系统虚拟 COM 是需预装 com0com 的实验性功能。局域网文件只用于可信 IPv4 局域网，文件与访问码不加密。硬件、协议和真实互通边界见[技术参考](docs/reference/index.md)；候选工作见[产品方向](docs/ProductRoadmap.md)，不代表当前支持。
+应用内远程串口无需驱动，系统虚拟 COM 与串口拓扑统一基于独立安装的 `usbip-win2`（Windows 10/11 免测试签名）。局域网文件只用于可信 IPv4 局域网，文件与访问码不加密。硬件、协议和真实互通边界见[技术参考](docs/reference/index.md)；候选工作见[产品方向](docs/ProductRoadmap.md)，不代表当前支持。
 
 ## 开发与验证
 

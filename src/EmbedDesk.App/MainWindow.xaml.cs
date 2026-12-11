@@ -117,6 +117,25 @@ public partial class MainWindow : Window
         model.SelectedSerialSession = session;
         MainWorkspaceTabs.SelectedIndex = 1;
     }
+
+    internal async void ShowBridgeMonitor(string routeId, bool autoStartIfStopped = true)
+    {
+        if (DataContext is not MainWindowViewModel model || string.IsNullOrWhiteSpace(routeId)) return;
+        var session = model.PrepareBridgeMonitorSession(routeId);
+        MainWorkspaceTabs.SelectedIndex = 1;
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+
+        if (!session.IsOpen && !session.IsBusy)
+            await session.OpenSelectedSerialCommand.ExecuteAsync(null);
+
+        if (autoStartIfStopped && !session.BridgeRouteIsRunning)
+        {
+            try { await model.SerialRouter.StartRouteAsync(routeId); }
+            catch (Exception ex) { model.AddSerialLog($"启动拓扑路由失败: {ex.Message}", EmbedDesk.Core.Models.TransportEventKind.Error); }
+        }
+    }
     private void OpenSettings_Click(object sender, RoutedEventArgs e) => ShowSettings();
     private void ShowSettings()
     {
@@ -329,7 +348,8 @@ public partial class MainWindow : Window
                         || activeRemote.S3Sessions.Any(s => s.IsBusy)
                         || activeRemote.LocalShells.Any(s => s.IsRunning))
                     || AllToolWindows().OfType<LanFileShareWindow>().Any(w => w.HasActiveWork)
-                    || AllToolWindows().OfType<IDebugToolWindow>().Any(w => w.HasActiveWork))
+                    || AllToolWindows().OfType<IDebugToolWindow>().Any(w => w.HasActiveWork)
+                    || liveModel.SerialRouter.RunningRouteCount > 0)
                 && new ConfirmationWindow("退出程序", "退出将结束当前连接、串口、映射和后台任务，确定退出吗？", "退出程序") { Owner = this }.ShowDialog() != true) return;
             if (DataContext is MainWindowViewModel { RemoteDebug: { } remote } && remote.Documents.Any(document => document.IsDirty)
                 && new ConfirmationWindow("退出程序", "有远程文件尚未保存，确定放弃修改并退出吗？", "放弃并退出") { Owner = this }.ShowDialog() != true) return;

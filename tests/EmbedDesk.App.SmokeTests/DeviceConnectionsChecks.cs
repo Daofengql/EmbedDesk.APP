@@ -396,7 +396,7 @@ internal static class DeviceConnectionsChecks
             }
             finally { occupied.Stop(); }
             model.SelectedRemoteService = visitor.RemoteServices.Single(s => s.Service.Kind == SharedServiceKind.Serial);
-            Require(await model.MapVirtualSerialAsync(serialRemote, new("COM101", "CNCB0", "CNCB0", string.Empty)), "explicit serial target creates the selected local COM mapping");
+            Require(await model.MapVirtualSerialAsync(serialRemote, VirtualSerialPair.CreateUsbIpTarget("COM101", "ED000001")), "explicit serial target creates the selected local COM mapping");
             var virtualRule = model.MappingRules.Single(r => r.Rule.Kind == SharedServiceKind.Serial);
             Require(virtualRule.MappingId is not null && virtualEndpoints.Count == 1 && !virtualEndpoints[0].Ready
                 && settings.Snapshot().PortMappingRules.Single(r => r.Kind == SharedServiceKind.Serial).VirtualPort == "COM101",

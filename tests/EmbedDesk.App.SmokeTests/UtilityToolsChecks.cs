@@ -194,7 +194,8 @@ internal static class UtilityToolsChecks
             await FileWorkspaceChecks.CaptureAsync(main, "embeddesk-tools-expanded-small.png");
             var gallery = Descendants<NetworkToolsWorkspace>(main).Single();
             var buttons = Descendants<Button>(gallery).Where(b => b.Tag is string).ToArray();
-            Require(buttons.Length == 14 && buttons.Any(b => Equals(b.Tag, "Downloads")), "Network gallery includes the download manager alongside network tools");
+            Require(buttons.Length == 14 && buttons.Any(b => Equals(b.Tag, "Downloads")) && buttons.All(b => !Equals(b.Tag, "HttpServer")),
+                "Network gallery includes the download manager alongside network tools without HTTP server duplication");
             foreach (var button in buttons)
             {
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -216,7 +217,7 @@ internal static class UtilityToolsChecks
             main.UpdateLayout();
             var embedded = Descendants<EmbeddedToolsWorkspace>(main).Single();
             var embeddedButtons = Descendants<Button>(embedded).Where(b => b.Tag is string).ToArray();
-            Require(embeddedButtons.Length == 9, "Embedded gallery keeps firmware, media and data/debug tools together");
+            Require(embeddedButtons.Length == 10, "Embedded gallery keeps firmware, media and data/debug tools together");
             Require(embeddedButtons.Any(button => Equals(button.Tag, "BinaryEditor"))
                 && embeddedButtons.All(button => button.Tag?.ToString() is not ("Camera" or "Pid")),
                 "Binary editor stays in embedded tools while PID and camera are reached through the debug assistant");
@@ -233,6 +234,7 @@ internal static class UtilityToolsChecks
                     "C51" => typeof(StcIspToolWindow), "Ch347" => typeof(Ch347ToolWindow),
                     "Image" => typeof(ImageWriterWindow), "Logs" => typeof(TrafficRecordingWindow),
                     "BinaryEditor" => typeof(BinaryEditorWindow),
+                    "SerialRouter" => typeof(SerialRouterWindow),
                     _ => typeof(ByteToolWindow)
                 };
                 Require(dialog.GetType() == expected, $"Embedded gallery opens the actual {button.Tag} implementation");

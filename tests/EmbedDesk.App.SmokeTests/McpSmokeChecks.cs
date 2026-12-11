@@ -443,7 +443,7 @@ internal static class McpSmokeChecks
                 "MCP device_status exposes read-only connection-center state");
             var pairs = await CallAsync(client, host.Endpoint, token, 901, "device_virtual_serial_pairs", new { });
             var pairArray = pairs.ValueKind == JsonValueKind.Array ? pairs : pairs.TryGetProperty("result", out var list) ? list : default;
-            Require(pairArray.ValueKind == JsonValueKind.Array, "MCP lists com0com serial pairs for mapping workflows");
+            Require(pairArray.ValueKind == JsonValueKind.Array, "MCP lists usbip-win2 virtual serial targets for mapping workflows");
             var service = await CallAsync(client, host.Endpoint, token, 902, "device_service_set", new
             {
                 name = "MCP test service", kind = "tcp", target_host = "127.0.0.1", target_port = 9, enabled = true

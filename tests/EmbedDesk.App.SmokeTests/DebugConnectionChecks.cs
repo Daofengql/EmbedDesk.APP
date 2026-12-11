@@ -1,6 +1,7 @@
 using System.IO;
 using System.IO.Ports;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -42,6 +43,7 @@ internal static class DebugConnectionChecks
                 await CheckSessionsAsync(vm, workspace, main, ports);
                 await CheckNetworkRolesAsync(vm, workspace, main);
                 await CheckDeviceRolesAsync(workspace, main);
+                await CheckHttpServerTabAsync(workspace, main);
                 await workspace.ShutdownAsync();
             }
             finally { await workspace.ShutdownAsync(); main.Close(); await Until(() => !main.IsVisible); }
@@ -122,9 +124,9 @@ internal static class DebugConnectionChecks
         await FileWorkspaceChecks.CaptureAsync(main, "embeddesk-debug-new-session.png");
         main.Width = main.MinWidth; main.Height = main.MinHeight;
         await FileWorkspaceChecks.CaptureAsync(main, "embeddesk-debug-new-session-small.png");
-        var kinds = new[] { DebugSessionKind.Serial, DebugSessionKind.NetworkClient, DebugSessionKind.NetworkServer, DebugSessionKind.Pid, DebugSessionKind.Camera, DebugSessionKind.Mqtt };
+        var kinds = new[] { DebugSessionKind.Serial, DebugSessionKind.NetworkClient, DebugSessionKind.NetworkServer, DebugSessionKind.Ble, DebugSessionKind.BluetoothSpp, DebugSessionKind.Pid, DebugSessionKind.Camera, DebugSessionKind.Mqtt, DebugSessionKind.HttpServer };
         Require(Find<Button>(dialog).Where(b => b.Tag is string).Select(b => b.Tag).SequenceEqual(kinds.Select(kind => (object)kind.ToString())) && !Find<TabControl>(workspace).Any(),
-            "The picker groups TCP/UDP by role and omits HTTP without nested tabs");
+            "The picker groups communication/Bluetooth by role and places HTTP server under application protocols without nested tabs");
         foreach (var kind in kinds)
         {
             Find<Button>(dialog).Single(b => Equals(b.Tag, kind.ToString())).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -133,7 +135,7 @@ internal static class DebugConnectionChecks
             Require(dialog.ReadEndpoint().Transport == kind switch
             {
                 DebugSessionKind.NetworkClient or DebugSessionKind.Mqtt => DebugToolTransport.TcpClient,
-                DebugSessionKind.NetworkServer => DebugToolTransport.TcpServer,
+                DebugSessionKind.NetworkServer or DebugSessionKind.HttpServer => DebugToolTransport.TcpServer,
                 _ => DebugToolTransport.Serial
             }, $"The internal form builds {kind} settings");
             var action = (Button)dialog.FindName("ApplyButton");
@@ -463,6 +465,90 @@ internal static class DebugConnectionChecks
             Require(workspace.CaptureConnection(tab) == endpoint && !connection.IsActive, $"Applying {kind} settings preserves the stopped endpoint");
             await workspace.CloseTabAsync(tab, false);
         }
+    }
+
+    private static async Task CheckHttpServerTabAsync(DebugAssistantWorkspace workspace, MainWindow main)
+    {
+        ((Button)workspace.FindName("NewSessionButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        main.UpdateLayout();
+        var dialog = workspace.SessionDialog!;
+        Find<Button>(dialog).Single(b => Equals(b.Tag, DebugSessionKind.HttpServer.ToString())).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ((TextBox)dialog.FindName("HostBox")).Text = "127.0.0.1";
+        ((TextBox)dialog.FindName("PortNumberBox")).Text = "0";
+        ((Button)dialog.FindName("ApplyButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => workspace.SessionDialog is null && workspace.Tabs.Count == 1);
+
+        var tab = workspace.Tabs.Single();
+        var httpView = (HttpServerView)tab.Content;
+        await Until(() => httpView.Server.IsListening);
+        Require(tab.Kind == "HTTP 服务端" && tab.Status == "监听中" && workspace.HasActiveWork,
+            "HTTP server opens directly in the Debug Assistant tab bar and begins listening");
+
+        var boundPort = httpView.Server.SnapshotStatus().BoundPort;
+        using var client = new HttpClient();
+        var healthJson = await client.GetStringAsync($"http://127.0.0.1:{boundPort}/api/health");
+        Require(healthJson.Contains("\"status\":\"ok\"", StringComparison.Ordinal),
+            "HTTP server tab starter route responds to /api/health");
+        var webhookResp = await client.PostAsync($"http://127.0.0.1:{boundPort}/api/webhook",
+            new StringContent("{\"hello\":1}", Encoding.UTF8, "application/json"));
+        var webhookBody = await webhookResp.Content.ReadAsStringAsync();
+        Require(webhookResp.IsSuccessStatusCode && JsonDocument.Parse(webhookBody).RootElement.GetProperty("body").GetString() == "{\"hello\":1}",
+            "HTTP server tab echoes webhook JSON");
+
+        var requestsGrid = (DataGrid)httpView.FindName("RequestListGrid");
+        await Until(() => requestsGrid.Items.Count >= 2);
+        var filterBox = (TextBox)httpView.FindName("RequestFilterBox");
+        filterBox.Text = "webhook";
+        Require(requestsGrid.Items.Count == 1 && ((FrameworkElement)httpView.FindName("ClearFilterButton")).IsVisible,
+            "HTTP request filter narrows rows in place and reveals clear button");
+        ((Button)httpView.FindName("ClearFilterButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(requestsGrid.Items.Count >= 2 && ((FrameworkElement)httpView.FindName("RequestFilterPlaceholder")).IsVisible,
+            "Clearing filter restores all HTTP requests and placeholder");
+
+        main.Width = 1340;
+        main.Height = 940;
+        main.UpdateLayout();
+        await FileWorkspaceChecks.CaptureAsync(main, "embeddesk-http-server-tab.png");
+
+        main.Width = main.MinWidth;
+        main.Height = main.MinHeight;
+        main.UpdateLayout();
+        await Task.Delay(50);
+        main.UpdateLayout();
+        var detailTabs = (TabControl)httpView.FindName("DetailTabs");
+        var startButton = (Button)httpView.FindName("StartStopButton");
+        var detailBounds = detailTabs.TransformToAncestor(httpView).TransformBounds(new Rect(detailTabs.RenderSize));
+        var gridBounds = requestsGrid.TransformToAncestor(httpView).TransformBounds(new Rect(requestsGrid.RenderSize));
+        var startBounds = startButton.TransformToAncestor(httpView).TransformBounds(new Rect(startButton.RenderSize));
+        Require(httpView.ActualWidth >= 900 && httpView.ActualHeight >= 420
+            && gridBounds.Right <= httpView.ActualWidth + 1
+            && detailBounds.Bottom <= httpView.ActualHeight + 1
+            && startBounds.Right <= httpView.ActualWidth + 1,
+            "Embedded HTTP server fits inside both default and minimum Debug Assistant window sizes");
+        await FileWorkspaceChecks.CaptureAsync(main, "embeddesk-http-server-tab-small.png");
+
+        Require(!((Button)workspace.FindName("EditConnectionButton")).IsEnabled,
+            "Debug Assistant prevents editing HTTP endpoint while the server is listening");
+        startButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => !httpView.Server.IsListening && startButton.IsEnabled);
+        Require(((Button)workspace.FindName("EditConnectionButton")).IsEnabled,
+            "Stopping the HTTP server re-enables connection endpoint editing");
+
+        ((Button)workspace.FindName("EditConnectionButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        main.UpdateLayout();
+        dialog = workspace.SessionDialog!;
+        Require(((TextBlock)dialog.FindName("Heading")).Text.Contains("HTTP 服务端", StringComparison.Ordinal),
+            "Editing HTTP server tab opens its endpoint settings in the internal modal");
+        ((TextBox)dialog.FindName("PortNumberBox")).Text = "18080";
+        ((Button)dialog.FindName("ApplyButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => workspace.SessionDialog is null);
+        var updatedPrefs = httpView.ExportPreferences();
+        Require(updatedPrefs.Port == 18080 && !httpView.Server.IsListening && updatedPrefs.Rules.Count >= 2,
+            "Applying stopped HTTP endpoint settings updates the port without auto-starting or dropping rules");
+
+        await workspace.CloseTabAsync(tab, false);
+        Require(workspace.Tabs.Count == 0 && ((Border)workspace.FindName("EmptyState")).IsVisible,
+            "Closing the HTTP server tab returns Debug Assistant cleanly to the empty state");
     }
 
     private static async Task CheckUdpAsync()

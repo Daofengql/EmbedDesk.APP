@@ -1,13 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <RootNamespace>EmbedDesk.App</RootNamespace>
     <AssemblyName>EmbedDesk.App</AssemblyName>
-    <VersionPrefix>0.0.2</VersionPrefix>
+    <VersionPrefix>0.0.3</VersionPrefix>
     <ApplicationIcon>Assets\embeddesk.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <StartupObject>EmbedDesk.App.Program</StartupObject>
@@ -29,6 +29,7 @@
     <EmbeddedResource Include="Assets\Platforms\NOTICE.md;Assets\Platforms\LICENSE.devicon;Assets\Platforms\LICENSE.simple-icons.md" />
     <EmbeddedResource Include="Assets\Terminal\**\*" LogicalName="TerminalAssets/%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets\Route\**\*" LogicalName="RouteAssets/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets\FlowCanvas\**\*" LogicalName="FlowCanvasAssets/%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\..\LICENSE;..\..\THIRD_PARTY_NOTICES.md;..\..\docs\third-party\*.txt;..\..\docs\third-party\*.md;..\..\docs\licenses\*.txt" LogicalName="ThirdParty/%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
@@ -39,4 +40,5 @@
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb' or ('%(ResolvedFileToPublish.Extension)' == '.xml' and $([System.String]::Copy('%(ResolvedFileToPublish.Filename)').StartsWith('Microsoft.Web.WebView2')))" />
     </ItemGroup>
   </Target>
+  <Import Project="TrimWinRt.targets" />
 </Project>

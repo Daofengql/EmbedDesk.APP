@@ -4,6 +4,31 @@
              xmlns:controls="clr-namespace:EmbedDesk.App.Controls">
     <UserControl.Resources>
         <controls:ConnectionStateBrushConverter x:Key="ConnectionBrush" />
+        <controls:SerialOptionLabelConverter x:Key="OptionLabel" />
+        <Style x:Key="SidebarTabButton" TargetType="RadioButton">
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Surface" Background="Transparent" CornerRadius="3" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource AccentStrongBrush}" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                <Setter TargetName="Surface" Property="BorderThickness" Value="1" />
+                                <Setter Property="Foreground" Value="White" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource HoverBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style TargetType="ScrollBar">
             <Setter Property="Width" Value="10" />
             <Setter Property="Background" Value="{StaticResource InputBrush}" />
@@ -31,56 +56,110 @@
             <Grid Grid.Column="2">
                 <Grid x:Name="SessionContent" DataContext="{Binding SelectedSession}">
                     <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-                    <Border Background="{StaticResource SurfaceBrush}" Padding="14,8" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1"><StackPanel><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><Grid VerticalAlignment="Center" Margin="0,0,12,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
- <Ellipse Width="8" Height="8" Fill="{Binding State, Converter={StaticResource ConnectionBrush}}" Margin="0,0,9,0"/>
- <TextBlock Grid.Column="1" Text="{Binding Detail}" ToolTip="{Binding LocalEndpoint, StringFormat=本地绑定：{0}}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
- <TextBlock Grid.Column="2" Text="{Binding State}" Style="{StaticResource MutedText}" Margin="12,0,0,0"/>
-</Grid><Button Grid.Column="1" Command="{Binding StartStopCommand}"><StackPanel Orientation="Horizontal"><TextBlock Text="{Binding StartStopGlyph}" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,7,0" /><TextBlock Text="{Binding StartStopLabel}" /></StackPanel></Button></Grid><Grid Margin="17,8,0,0" Visibility="{Binding IsServer, Converter={StaticResource BooleanVisibility}}"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><TextBlock Text="连接地址" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Grid.Column="1" Text="{Binding ServerConnectionAddresses}" TextWrapping="Wrap" VerticalAlignment="Center" FontFamily="Consolas" FontSize="11" /><Button Grid.Column="2" Content="复制" Tag="{Binding ServerConnectionAddresses}" Click="CopyServerAddresses_Click" Margin="10,0,0,0" Padding="9,3" MinHeight="26" /></Grid></StackPanel></Border>
-                    <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="238" /></Grid.ColumnDefinitions>
-                        <Grid x:Name="TrafficLayout" Margin="12"><Grid.RowDefinitions><RowDefinition Height="*" MinHeight="160" /><RowDefinition Height="86" /></Grid.RowDefinitions>
-                            <Border Background="#141A20" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="5"><Grid><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions><Border Padding="12,8" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1"><DockPanel><TextBlock Text="接收" FontWeight="SemiBold" VerticalAlignment="Center" /><StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><CheckBox Content="HEX" IsChecked="{Binding HexDisplay}" Margin="12,0,0,0" /><CheckBox Content="时间" IsChecked="{Binding ShowTime}" Margin="12,0,0,0" /><CheckBox Content="报文分行" IsChecked="{Binding SeparateMessages}" Visibility="{Binding IsDatagram, Converter={StaticResource BooleanVisibility}}" ToolTip="每个 UDP 数据报独立显示，不跨数据报拼接文本" Margin="12,0,0,0" /><CheckBox Content="显示发送" IsChecked="{Binding ShowSent}" Margin="12,0,0,0" /><Button Style="{StaticResource IconButton}" Click="SaveReceive_Click" ToolTip="保存记录" Width="28" Height="26" Margin="8,0,0,0"><TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" FontSize="14" /></Button><Button Style="{StaticResource IconButton}" Command="{Binding Terminal.ClearCommand}" ToolTip="清空记录和计数" Width="28" Height="26"><TextBlock Text="&#xE75C;" Style="{StaticResource Icon}" FontSize="14" /></Button></StackPanel></DockPanel></Border><TextBox x:Name="ReceiveText" Grid.Row="1" IsReadOnly="True" FontFamily="Consolas" FontSize="13" Background="Transparent" BorderThickness="0" Padding="12" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" /></Grid></Border>
+                    <Border Background="{StaticResource SurfaceBrush}" Padding="14,8" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <Grid VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <Ellipse Width="8" Height="8" Fill="{Binding State, Converter={StaticResource ConnectionBrush}}" Margin="0,0,9,0"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Detail}" ToolTip="{Binding LocalEndpoint, StringFormat=本地绑定：{0}}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding State}" Style="{StaticResource MutedText}" Margin="12,0,0,0"/>
+                                </Grid>
+                                <Button Grid.Column="1" Command="{Binding StartStopCommand}"><StackPanel Orientation="Horizontal"><TextBlock Text="{Binding StartStopGlyph}" Style="{StaticResource Icon}" FontSize="12" Margin="0,0,7,0" /><TextBlock Text="{Binding StartStopLabel}" /></StackPanel></Button>
+                            </Grid>
+                            <Grid Margin="17,8,0,0" Visibility="{Binding IsServer, Converter={StaticResource BooleanVisibility}}">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <TextBlock Text="连接地址" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                <TextBlock Grid.Column="1" Text="{Binding ServerConnectionAddresses}" TextWrapping="Wrap" VerticalAlignment="Center" FontFamily="Consolas" FontSize="11" />
+                                <Button Grid.Column="2" Content="复制" Tag="{Binding ServerConnectionAddresses}" Click="CopyServerAddresses_Click" Margin="10,0,0,0" Padding="9,3" MinHeight="26" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="272" /></Grid.ColumnDefinitions>
+                        <Grid x:Name="TrafficLayout" Margin="12">
+                            <Grid.RowDefinitions><RowDefinition Height="*" MinHeight="160" /><RowDefinition Height="92" /></Grid.RowDefinitions>
+                            <Border Background="#141A20" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="5">
+                                <Grid>
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                                    <Border Padding="12,8" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1">
+                                        <DockPanel>
+                                            <TextBlock Text="接收" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                                <CheckBox Content="HEX" IsChecked="{Binding HexDisplay}" Margin="12,0,0,0" />
+                                                <CheckBox Content="时间" IsChecked="{Binding ShowTime}" Margin="12,0,0,0" />
+                                                <CheckBox Content="报文分行" IsChecked="{Binding SeparateMessages}" Visibility="{Binding IsDatagram, Converter={StaticResource BooleanVisibility}}" ToolTip="每个 UDP 数据报独立显示，不跨数据报拼接文本" Margin="12,0,0,0" />
+                                                <CheckBox Content="显示发送" IsChecked="{Binding ShowSent}" Margin="12,0,0,0" />
+                                                <Button Style="{StaticResource IconButton}" Click="SaveReceive_Click" ToolTip="保存记录" Width="28" Height="26" Margin="8,0,0,0"><TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" FontSize="14" /></Button>
+                                                <Button Style="{StaticResource IconButton}" Command="{Binding Terminal.ClearCommand}" ToolTip="清空记录和计数" Width="28" Height="26"><TextBlock Text="&#xE75C;" Style="{StaticResource Icon}" FontSize="14" /></Button>
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
+                                    <TextBox x:Name="ReceiveText" Grid.Row="1" IsReadOnly="True" FontFamily="Consolas" FontSize="13" Background="Transparent" BorderThickness="0" Padding="12" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" />
+                                </Grid>
+                            </Border>
                             <Border Grid.Row="1" Background="#29333D" BorderBrush="#415466" BorderThickness="1" CornerRadius="5" Margin="0,8,0,0">
- <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-  <Grid Margin="10,4,10,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-   <TextBlock Text="发送" FontWeight="SemiBold" VerticalAlignment="Center"/>
-   <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-    <CheckBox Content="HEX" IsChecked="{Binding SendAsHex}" Margin="0,0,12,0"/>
-    <CheckBox Content="追加 CRLF" IsChecked="{Binding AppendCrLf}" Margin="0,0,12,0"><CheckBox.Style><Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}"><Style.Triggers><DataTrigger Binding="{Binding SendAsHex}" Value="True"><Setter Property="IsEnabled" Value="False"/></DataTrigger></Style.Triggers></Style></CheckBox.Style></CheckBox>
-   </StackPanel>
-   <Button Grid.Column="2" Content="发送" Style="{StaticResource PrimaryButton}" Command="{Binding SendCommand}" MinWidth="70" MinHeight="26" Padding="10,3" ToolTip="Ctrl + Enter 发送"/>
-  </Grid>
-  <TextBox x:Name="SendTextBox" Grid.Row="1" Text="{Binding SendText, UpdateSourceTrigger=PropertyChanged}" FontFamily="Consolas" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" Background="Transparent" BorderThickness="0" Padding="10,3" PreviewKeyDown="Send_KeyDown"/>
- </Grid>
-</Border>
+                                <Grid>
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                    <Grid Margin="10,4,10,0">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <TextBlock Text="发送" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <CheckBox Content="HEX" IsChecked="{Binding SendAsHex}" Margin="0,0,10,0"/>
+                                            <TextBlock Text="校验" Style="{StaticResource MutedText}" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                            <ComboBox x:Name="NetworkChecksumSelector" Width="104" Height="24" MinHeight="0" Padding="6,2" FontSize="11.5" Margin="0,0,6,0" ItemsSource="{Binding ChecksumOptions}" SelectedItem="{Binding ChecksumMode}" ToolTip="发送时自动在报文末尾追加校验字节（单次、循环与队列发送均生效）">
+                                                <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Converter={StaticResource OptionLabel}, ConverterParameter=ChecksumShort}"/></DataTemplate></ComboBox.ItemTemplate>
+                                            </ComboBox>
+                                            <TextBlock Text="{Binding ChecksumPreview}" Foreground="{StaticResource AccentBrush}" FontFamily="Consolas" FontSize="11" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="发送时将自动追加的校验字节">
+                                                <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding ChecksumPreview}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                                            </TextBlock>
+                                            <CheckBox Content="追加 CRLF" IsChecked="{Binding AppendCrLf}" Margin="0,0,10,0"><CheckBox.Style><Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}"><Style.Triggers><DataTrigger Binding="{Binding SendAsHex}" Value="True"><Setter Property="IsEnabled" Value="False"/></DataTrigger></Style.Triggers></Style></CheckBox.Style></CheckBox>
+                                        </StackPanel>
+                                        <Button Grid.Column="2" Content="发送" Style="{StaticResource PrimaryButton}" Command="{Binding SendCommand}" MinWidth="70" MinHeight="26" Padding="10,3" ToolTip="Ctrl + Enter 发送"/>
+                                    </Grid>
+                                    <TextBox x:Name="SendTextBox" Grid.Row="1" Text="{Binding SendText, UpdateSourceTrigger=PropertyChanged}" FontFamily="Consolas" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" Background="Transparent" BorderThickness="0" Padding="10,3" PreviewKeyDown="Send_KeyDown"/>
+                                </Grid>
+                            </Border>
                         </Grid>
                         <Border x:Name="SendSidebar" Grid.Column="1" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1,0,0,0" Padding="12,10">
- <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <StackPanel>
-   <TextBlock Text="发送设置" FontWeight="SemiBold" Margin="0,0,0,4"/>
-   <TextBlock Text="{Binding SendTargetHint}" ToolTip="{Binding SendTargetHint}" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis" FontSize="11" Margin="0,0,0,4"/>
-   <Grid Visibility="{Binding SupportsPeerTargeting, Converter={StaticResource BooleanVisibility}}" Margin="0,0,0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="56"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-    <TextBlock Text="发送目标" Style="{StaticResource MutedText}" FontSize="11" VerticalAlignment="Center"/>
-    <ComboBox Grid.Column="1" ItemsSource="{Binding PeerTargets}" SelectedItem="{Binding SelectedPeerTarget}" DisplayMemberPath="DisplayName" MinHeight="28" Padding="6,3" FontSize="11"/>
-   </Grid>
-   <CheckBox Content="自动滚动接收记录" IsChecked="{Binding AutoScroll}" Margin="0,0,0,4"/>
-   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="90"/><ColumnDefinition Width="24"/></Grid.ColumnDefinitions>
-    <TextBlock Text="发送间隔" VerticalAlignment="Center" FontSize="12"/><TextBox Grid.Column="1" Text="{Binding IntervalMs, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="6,3"/><TextBlock Grid.Column="2" Text="ms" Style="{StaticResource MutedText}" VerticalAlignment="Center" HorizontalAlignment="Right"/>
-   </Grid>
-   <Grid Margin="0,4,0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="28"/></Grid.ColumnDefinitions><Button Content="循环发送" Command="{Binding RepeatSendCommand}" MinHeight="28" Padding="8,3"/><Button Grid.Column="1" Style="{StaticResource IconButton}" Width="28" Height="28" Command="{Binding StopSendingCommand}" ToolTip="停止发送任务"><TextBlock Text="&#xE71A;" Style="{StaticResource Icon}" FontSize="12"/></Button></Grid>
-  </StackPanel>
-  <Grid Grid.Row="1" Margin="0,0,0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="28"/><ColumnDefinition Width="28"/></Grid.ColumnDefinitions>
-   <TextBlock Text="发送队列" FontWeight="SemiBold" VerticalAlignment="Center"/><Button Grid.Column="1" Style="{StaticResource IconButton}" Width="28" Height="28" Command="{Binding AddQueueItemCommand}" ToolTip="加入当前发送内容"><TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="13"/></Button><Button Grid.Column="2" Style="{StaticResource IconButton}" Width="28" Height="28" Command="{Binding RemoveQueueItemCommand}" ToolTip="移除队列项目"><TextBlock Text="×" FontSize="17"/></Button>
-  </Grid>
-  <DataGrid x:Name="QueueGrid" Grid.Row="2" ItemsSource="{Binding SendQueue}" SelectedItem="{Binding SelectedQueueItem}" RowHeight="24" ColumnHeaderHeight="24"><DataGrid.Columns><DataGridCheckBoxColumn Header="选" Binding="{Binding Enabled, UpdateSourceTrigger=PropertyChanged}" Width="38"/><DataGridTextColumn Header="内容" Binding="{Binding Payload, UpdateSourceTrigger=PropertyChanged}" Width="*"/></DataGrid.Columns></DataGrid>
-  <StackPanel Grid.Row="3" Margin="0,4,0,0">
-   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><CheckBox Content="重复" IsChecked="{Binding QueueRepeat}" Margin="0,0,8,0" VerticalAlignment="Center"/><Button Grid.Column="1" Content="运行队列" Command="{Binding RunQueueCommand}" MinHeight="28" Padding="8,3"/></Grid>
-   <TextBlock x:Name="QueueStatus" Text="{Binding JobStatus}" ToolTip="{Binding JobStatus}" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis" FontSize="11" Margin="0,4,0,0"/>
-  </StackPanel>
-  <Expander Grid.Row="4" Header="HTTP 诊断" MaxHeight="120" Foreground="{StaticResource TextBrush}" Visibility="{Binding TreatAsHttp, Converter={StaticResource BooleanVisibility}}">
-   <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,4,0,0"><TextBlock Text="最近接收片段" Style="{StaticResource MutedText}" FontSize="11"/><TextBox Text="{Binding HttpStartLine, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" FontSize="11" Margin="0,4,0,4"/><TextBox Text="{Binding HttpHeadersText, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Height="90" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11"/></StackPanel></ScrollViewer>
-  </Expander>
- </Grid>
-</Border>
+                            <Grid>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                <Border Grid.Row="0" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="4" Padding="2" Margin="0,0,0,8">
+                                    <UniformGrid Columns="2">
+                                        <RadioButton x:Name="NetSendToolTab" Style="{StaticResource SidebarTabButton}" IsChecked="True" Checked="NetSidebarTab_Changed"><TextBlock Text="发送工具" FontSize="11.5"/></RadioButton>
+                                        <RadioButton x:Name="NetModbusDtuTab" Style="{StaticResource SidebarTabButton}" Checked="NetSidebarTab_Changed"><TextBlock Text="Modbus / DTU" FontSize="11.5"/></RadioButton>
+                                    </UniformGrid>
+                                </Border>
+                                <Grid x:Name="NetSendToolPane" Grid.Row="1">
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding SendTargetHint}" ToolTip="{Binding SendTargetHint}" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis" FontSize="11" Margin="0,0,0,4"/>
+                                        <Grid Visibility="{Binding SupportsPeerTargeting, Converter={StaticResource BooleanVisibility}}" Margin="0,0,0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="56"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <TextBlock Text="发送目标" Style="{StaticResource MutedText}" FontSize="11" VerticalAlignment="Center"/>
+                                            <ComboBox Grid.Column="1" ItemsSource="{Binding PeerTargets}" SelectedItem="{Binding SelectedPeerTarget}" DisplayMemberPath="DisplayName" MinHeight="28" Padding="6,3" FontSize="11"/>
+                                        </Grid>
+                                        <CheckBox Content="自动滚动接收记录" IsChecked="{Binding AutoScroll}" Margin="0,0,0,4"/>
+                                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="90"/><ColumnDefinition Width="24"/></Grid.ColumnDefinitions>
+                                            <TextBlock Text="发送间隔" VerticalAlignment="Center" FontSize="12"/><TextBox Grid.Column="1" Text="{Binding IntervalMs, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="6,3"/><TextBlock Grid.Column="2" Text="ms" Style="{StaticResource MutedText}" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                        </Grid>
+                                        <Grid Margin="0,4,0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="28"/></Grid.ColumnDefinitions><Button Content="循环发送" Command="{Binding RepeatSendCommand}" MinHeight="28" Padding="8,3"/><Button Grid.Column="1" Style="{StaticResource IconButton}" Width="28" Height="28" Command="{Binding StopSendingCommand}" ToolTip="停止发送任务"><TextBlock Text="&#xE71A;" Style="{StaticResource Icon}" FontSize="12"/></Button></Grid>
+                                    </StackPanel>
+                                    <Grid Grid.Row="1" Margin="0,0,0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="28"/><ColumnDefinition Width="28"/></Grid.ColumnDefinitions>
+                                        <TextBlock Text="发送队列" FontWeight="SemiBold" VerticalAlignment="Center"/><Button Grid.Column="1" Style="{StaticResource IconButton}" Width="28" Height="28" Command="{Binding AddQueueItemCommand}" ToolTip="加入当前发送内容"><TextBlock Text="&#xE710;" Style="{StaticResource Icon}" FontSize="13"/></Button><Button Grid.Column="2" Style="{StaticResource IconButton}" Width="28" Height="28" Command="{Binding RemoveQueueItemCommand}" ToolTip="移除队列项目"><TextBlock Text="×" FontSize="17"/></Button>
+                                    </Grid>
+                                    <DataGrid x:Name="QueueGrid" Grid.Row="2" ItemsSource="{Binding SendQueue}" SelectedItem="{Binding SelectedQueueItem}" RowHeight="24" ColumnHeaderHeight="24"><DataGrid.Columns><DataGridCheckBoxColumn Header="选" Binding="{Binding Enabled, UpdateSourceTrigger=PropertyChanged}" Width="38"/><DataGridTextColumn Header="内容" Binding="{Binding Payload, UpdateSourceTrigger=PropertyChanged}" Width="*"/></DataGrid.Columns></DataGrid>
+                                    <StackPanel Grid.Row="3" Margin="0,4,0,0">
+                                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><CheckBox Content="重复" IsChecked="{Binding QueueRepeat}" Margin="0,0,8,0" VerticalAlignment="Center"/><Button Grid.Column="1" Content="运行队列" Command="{Binding RunQueueCommand}" MinHeight="28" Padding="8,3"/></Grid>
+                                        <TextBlock x:Name="QueueStatus" Text="{Binding JobStatus}" ToolTip="{Binding JobStatus}" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis" FontSize="11" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                    <Expander Grid.Row="4" Header="HTTP 诊断" MaxHeight="120" Foreground="{StaticResource TextBrush}" Visibility="{Binding TreatAsHttp, Converter={StaticResource BooleanVisibility}}">
+                                        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,4,0,0"><TextBlock Text="最近接收片段" Style="{StaticResource MutedText}" FontSize="11"/><TextBox Text="{Binding HttpStartLine, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" FontSize="11" Margin="0,4,0,4"/><TextBox Text="{Binding HttpHeadersText, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Height="90" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11"/></StackPanel></ScrollViewer>
+                                    </Expander>
+                                </Grid>
+                                <controls:ModbusDtuHelperPanel x:Name="NetModbusDtuPane" Grid.Row="1" Visibility="Collapsed"/>
+                            </Grid>
+                        </Border>
                     </Grid>
                     <Border Grid.Row="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="12,7"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><TextBlock Text="{Binding LastMessage}" Style="{StaticResource MutedText}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,0,14,0" /><StackPanel Grid.Column="1" Orientation="Horizontal"><controls:NetworkStatusIndicator DataContext="{Binding NetworkStatus}" Margin="0,0,10,0" /><TextBlock Text="{Binding Terminal.ReceivedBytes, StringFormat=RX {0:N0} B}" Foreground="{StaticResource AccentBrush}" FontSize="11" Margin="0,0,14,0" /><TextBlock Text="{Binding Terminal.SentBytes, StringFormat=TX {0:N0} B}" Foreground="#9FC5ED" FontSize="11" /></StackPanel></Grid></Border>
                 </Grid>

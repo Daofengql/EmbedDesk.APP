@@ -12,7 +12,8 @@
 | [设备连接与共享](../DeviceConnections.md) | 身份、授权、数据路径、限流与安全边界 |
 | [局域网文件](../LanFiles.md) | 发现、分块传输、断点与路径限制 |
 | [下载管理器](../DownloadManager.md) | HTTP 分段、自动回退、列表并发与本次运行内续传 |
-| [系统虚拟串口](../VirtualSerialPorts.md) | com0com 前提与实验性范围 |
+| [系统虚拟串口](../VirtualSerialPorts.md) | `usbip-win2` 驱动前提、虚拟 COM 生命周期与边界 |
+| [串口拓扑与虚拟串口](../SerialRouter.md) | 分流/合并/桥接/总线路由与统一 `VirtualSerialHub` |
 | [iperf3](../third-party/iperf3-protocol.md) | 标准协议子集、来源与历史对端验证 |
 
 ## 实现与支持范围
@@ -28,6 +29,6 @@
 
 ## 兼容、来源与待验收事项
 
-[旧 EDBG 帧协议](../SerialBridgeProtocol.md)只用于旧实现兼容回归，与当前连接中心协议不互通。[com0com 来源](../third-party/com0com.md)和[许可证索引](licenses.md)说明第三方边界。
+[旧 EDBG 帧协议](../SerialBridgeProtocol.md)只用于旧实现兼容回归，与当前连接中心协议不互通。[usbip-win2 来源](../third-party/usbip-win2.md)和[许可证索引](licenses.md)说明第三方边界。
 
 [产品方向](../ProductRoadmap.md)只列候选工作和未完成验收。历史验证不是永久兼容承诺，本机回环、协议模拟和截图不能代替真实设备或公网实测。

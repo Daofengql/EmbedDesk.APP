@@ -63,7 +63,7 @@
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440">
                 <TextBlock Text="&#xE8A5;" Style="{StaticResource Icon}" FontSize="40" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,20" HorizontalAlignment="Center" />
                 <TextBlock Text="开始第一个调试会话" FontSize="20" FontWeight="SemiBold" TextAlignment="Center" />
-                <TextBlock Text="选择串口、网络、PID 或摄像头，开始调试。" Style="{StaticResource MutedText}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,10,0,22" />
+                <TextBlock Text="选择串口、网络、蓝牙、PID、摄像头或 HTTP 服务端，开始调试。" Style="{StaticResource MutedText}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,10,0,22" />
                 <Button x:Name="EmptyNewSessionButton" Content="新建调试会话" Style="{StaticResource PrimaryButton}" Click="NewSession_Click" HorizontalAlignment="Center" Padding="24,8" />
             </StackPanel>
         </Border>

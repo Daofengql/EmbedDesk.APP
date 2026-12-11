@@ -15,6 +15,7 @@ public sealed record NetworkToolPreferences
     public NatDetectionPreferences NatDetection { get; init; } = new();
     public UpnpDiscoveryPreferences UpnpDiscovery { get; init; } = new();
     public LanFilePreferences LanFiles { get; init; } = new();
+    public HttpServerToolPreferences HttpServer { get; init; } = new();
 }
 
 public sealed record CidrCalculatorPreferences
@@ -97,4 +98,18 @@ public sealed record LanFilePreferences
     public string SaveDirectory { get; init; } = string.Empty;
     public bool QuickSave { get; init; }
     public string ShareRoot { get; init; } = string.Empty;
+}
+
+public sealed record HttpServerToolPreferences
+{
+    public string ListenAddress { get; init; } = "0.0.0.0";
+    public int Port { get; init; } = 8080;
+    public bool UseHttps { get; init; }
+    public HttpMockCertificateMode CertificateMode { get; init; } = HttpMockCertificateMode.AutoSelfSigned;
+    public string PfxPath { get; init; } = string.Empty;
+    public bool EnableCors { get; init; } = true;
+    public bool InitializedRules { get; init; }
+    public int ManualInterceptTimeoutMs { get; init; } = 30000;
+    public HttpMockFallbackConfig Fallback { get; init; } = new();
+    public IReadOnlyList<HttpMockRouteRule> Rules { get; init; } = [];
 }

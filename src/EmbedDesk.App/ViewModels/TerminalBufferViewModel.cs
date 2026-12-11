@@ -19,14 +19,14 @@ public sealed class TerminalBufferViewModel : ObservableObject
     public IRelayCommand ClearCommand { get; }
     public event Action<DateTimeOffset, bool, ReadOnlyMemory<byte>>? TrafficCaptured;
 
-    public void Add(DateTimeOffset timestamp, bool isReceived, ReadOnlyMemory<byte> data)
+    public void Add(DateTimeOffset timestamp, bool isReceived, ReadOnlyMemory<byte> data, string? directionLabel = null, byte monitorFlowTag = 0)
     {
         TrafficCaptured?.Invoke(timestamp, isReceived, data);
         if (isReceived) ReceivedBytes += data.Length;
         else SentBytes += data.Length;
         // Keep byte counters exact while bounding retained data for every session.
         if (data.Length > MaxHistoryBytes) data = data[^MaxHistoryBytes..];
-        Append(new TrafficEntryViewModel(timestamp, isReceived, data));
+        Append(new TrafficEntryViewModel(timestamp, isReceived, data, directionLabel, monitorFlowTag));
     }
 
     internal void BeginSession(string message = "") => Append(new(DateTimeOffset.Now, true, System.Text.Encoding.UTF8.GetBytes(message)) { StartsTerminalSession = true });

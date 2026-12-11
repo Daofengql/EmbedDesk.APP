@@ -69,6 +69,10 @@ internal sealed class SmokeApplication : Application
             viewModel.AddSerialSession();
             if (e.Args.Contains("--device-connections-check")) { await DeviceConnectionsChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--virtual-serial-check")) { await VirtualSerialChecks.RunAsync(); SetExitCode(0); return; }
+            if (e.Args.Contains("--serial-router-check")) { await SerialRouterChecks.RunAsync(includeRealUsbIp: false); SetExitCode(0); return; }
+            if (e.Args.Contains("--serial-router-real-usbip-check")) { await SerialRouterChecks.RunAsync(includeRealUsbIp: true); SetExitCode(0); return; }
+            if (e.Args.Contains("--modbus-dtu-check")) { await ModbusDtuChecks.RunAsync(viewModel); SetExitCode(0); return; }
+            if (e.Args.Contains("--bluetooth-check")) { await BluetoothChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--serial-flow-check")) { await SerialFlowChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--device-mappings-check")) { await DeviceConnectionsChecks.RunMappingsAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--device-security-check")) { await DeviceSecurityChecks.RunAsync(); SetExitCode(0); return; }
@@ -498,7 +502,7 @@ internal sealed class SmokeApplication : Application
             try
             {
                 await viewModel.DisposeAsync();
-                foreach (var file in new[] { "remote-profiles.json", "ssh-keys.json", "app-settings.json", "app-settings.json.tmp", "workspace-tabs.json", "workspace-tabs.json.tmp", "hosts-manager.json", "hosts-manager.json.lock" })
+                foreach (var file in new[] { "remote-profiles.json", "ssh-keys.json", "app-settings.json", "app-settings.json.tmp", "workspace-tabs.json", "workspace-tabs.json.tmp", "hosts-manager.json", "hosts-manager.json.lock", "serial-router.json", "serial-router.json.tmp" })
                 {
                     var path = System.IO.Path.Combine(settingsDirectory, file);
                     if (System.IO.File.Exists(path)) System.IO.File.Delete(path);

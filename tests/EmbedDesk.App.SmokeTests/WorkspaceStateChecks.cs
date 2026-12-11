@@ -46,6 +46,9 @@ internal static class WorkspaceStateChecks
                     var mqtt = (NetworkSessionViewModel)debug.Tabs[5].Owner;
                     Require(mqtt.Options.MqttPassword is null && mqtt.Options.ScheduledPayload is null && mqtt.Options.SendInterval is null,
                         "Network restoration excludes credentials and scheduled send jobs");
+                    var httpView = (HttpServerView)debug.Tabs[6].Owner;
+                    Require(!httpView.HasActiveWork && httpView.ExportPreferences() is { ListenAddress: "127.0.0.1", Port: 0 } httpPrefs && httpPrefs.Rules.Count >= 2,
+                        "HTTP server restoration migrates saved configuration without starting the listener");
                     Require(remoteVm.Tabs.Select(tab => ((IRemoteTabViewModel)tab).TabTitle).SequenceEqual(RemoteTitles)
                         && ReferenceEquals(remoteVm.ActiveTab, remoteVm.Tabs[3]) && !remoteVm.IsManagerView,
                         "Remote restoration preserves mixed tab order and the selected desktop workspace");
@@ -85,9 +88,13 @@ internal static class WorkspaceStateChecks
             }
 
             var json = await File.ReadAllTextAsync(Path.Combine(directory, "workspace-tabs.json"));
-            Require(!json.Contains("TEST-SECRET", StringComparison.Ordinal) && !json.Contains("TEST-PAYLOAD", StringComparison.Ordinal)
-                && !json.Contains("Password", StringComparison.Ordinal) && !json.Contains("ScheduledPayload", StringComparison.Ordinal),
-                "The saved workspace contains no passwords, tokens or send payloads");
+            var leaked = new[] { "TEST-SECRET", "TEST-PAYLOAD", "Password", "ScheduledPayload" }
+                .Where(token => json.Contains(token, StringComparison.Ordinal))
+                .ToArray();
+            Require(leaked.Length == 0,
+                leaked.Length == 0
+                    ? "The saved workspace contains no passwords, tokens or send payloads"
+                    : $"The saved workspace contains no passwords, tokens or send payloads (leaked: {string.Join(", ", leaked)})");
             await using (var remote = new RemoteSerialClient())
             await using (var vm = new MainWindowViewModel(transports, serial, new FakeBridge(), remote, remoteService, directory))
             {
@@ -95,6 +102,9 @@ internal static class WorkspaceStateChecks
                 Require(debug.Tabs[2].Name == "重命名串口" && debug.Tabs[2].IsSelected
                     && debug.Tabs[2].Owner is SerialSessionViewModel { ShellMode: false, SelectedSerialPort.BaudRate: 250000 },
                     "A second launch retains edited names, serial settings, order and selection after shutdown");
+                Require(debug.Tabs[6].Owner is HttpServerView restoredHttp && !restoredHttp.HasActiveWork
+                    && restoredHttp.ExportPreferences() is { ListenAddress: "127.0.0.1", Port: 0 } && restoredHttp.ExportPreferences().Rules.Count >= 2,
+                    "A second launch restores persisted HTTP server configuration and starter rules without auto-starting");
                 Require(vm.RemoteDebug!.Tabs[2] is RemoteWorkspaceViewModel { CustomTitle: "重命名 SSH" }
                     && ReferenceEquals(vm.RemoteDebug.ActiveTab, vm.RemoteDebug.S3Sessions.Single()),
                     "Shutdown cleanup preserves remote tab order and selection instead of saving an empty workspace");

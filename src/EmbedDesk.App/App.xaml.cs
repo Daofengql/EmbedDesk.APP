@@ -1,5 +1,7 @@
 using System.Windows;
+using EmbedDesk.App.Services;
 using EmbedDesk.App.ViewModels;
+using EmbedDesk.Core.Abstractions;
 using EmbedDesk.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -34,6 +36,7 @@ public partial class App : Application
         services.AddSingleton(startup ?? new LocalShellStartupOptions([]));
         services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         services.AddEmbedDeskInfrastructure();
+        services.AddSingleton<IBluetoothService, WindowsBluetoothService>();
         services.AddSingleton<MainWindowViewModel>();
         services.AddSingleton<McpServerCoordinator>();
         services.AddSingleton<MainWindow>();

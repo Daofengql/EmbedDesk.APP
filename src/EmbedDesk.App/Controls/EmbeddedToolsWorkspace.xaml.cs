@@ -12,7 +12,20 @@ public partial class EmbeddedToolsWorkspace : UserControl
     {
         if (sender is not Button { Tag: string tool }) return;
         var owner = Window.GetWindow(this);
+        var mainWindowHost = owner as MainWindow;
         var viewModel = DataContext as MainWindowViewModel;
+        if (tool == "SerialRouter")
+        {
+            var existing = mainWindowHost?.FindAuxiliaryWindow<SerialRouterWindow>()
+                ?? owner?.OwnedWindows.OfType<SerialRouterWindow>().FirstOrDefault()
+                ?? Application.Current?.Windows.OfType<SerialRouterWindow>().FirstOrDefault();
+            if (existing is not null)
+            {
+                if (mainWindowHost is not null) mainWindowHost.RestoreAuxiliaryWindow(existing);
+                else existing.RestoreFromBackground();
+                return;
+            }
+        }
         Window? window = tool switch
         {
             "Firmware" => new FirmwareToolWindow(viewModel?.SerialPortService ?? throw new InvalidOperationException("串口服务不可用。"), viewModel),
@@ -26,6 +39,10 @@ public partial class EmbeddedToolsWorkspace : UserControl
             "C51" => new StcIspToolWindow(viewModel?.SerialPortService ?? throw new InvalidOperationException("串口服务不可用。"), viewModel),
             "Ch347" => new Ch347ToolWindow(),
             "Logs" => new TrafficRecordingWindow((DataContext as MainWindowViewModel) ?? throw new InvalidOperationException("会话服务不可用。")),
+            "SerialRouter" => new SerialRouterWindow(
+                viewModel?.SerialRouter ?? throw new InvalidOperationException("串口路由服务不可用。"),
+                ownsEngine: false,
+                openBridgeMonitor: routeId => mainWindowHost?.ShowBridgeMonitor(routeId)),
             _ => null
         };
         if (window is null) return;

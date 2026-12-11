@@ -31,13 +31,13 @@ public partial class RemoteSerialUseWindow : Window
             if (pair is not null) return await model.MapVirtualSerialAsync(service, pair);
             openInApp(model.ResolveRemoteService(service));
             return true;
-        }, () => model.Error, serialService) { }
+        }, () => model.Error, serialService, model.ScanVirtualSerialTargets) { }
     internal RemoteSerialUseWindow(IEnumerable<DeviceRemoteService> services, IReadOnlyList<VirtualSerialPair>? pairs,
         Func<DeviceRemoteService, VirtualSerialPair?, Task<bool>>? submit = null, Func<string>? submissionError = null,
         ISerialPortService? serialService = null, Func<IReadOnlyList<VirtualSerialPair>>? scanPairs = null)
     {
         InitializeComponent(); WindowTheme.ApplyDarkTitleBar(this);
-        _submit = submit; _submissionError = submissionError; _scanPairs = scanPairs ?? Com0ComEndpoint.ScanPairs;
+        _submit = submit; _submissionError = submissionError; _scanPairs = scanPairs ?? (() => Array.Empty<VirtualSerialPair>());
         var available = services.Where(service => service.Service.Kind == SharedServiceKind.Serial && service.Service.Enabled).ToArray();
         ServiceBox.ItemsSource = available; ServiceBox.SelectedItem = available.FirstOrDefault();
         _initialized = true;
@@ -62,7 +62,7 @@ public partial class RemoteSerialUseWindow : Window
             var selected = SelectedPair;
             var current = pairs.FirstOrDefault(pair => string.Equals(pair.PublicPort, selected?.PublicPort, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(pair.BridgePort, selected?.BridgePort, StringComparison.OrdinalIgnoreCase));
-            if (selected is not null && current is null) { current = selected with { Problem = "所选串口对已离线，请检查驱动和设备。" }; pairs.Add(current); }
+            if (selected is not null && current is null) { current = selected with { Problem = "所选虚拟串口已离线，请检查 usbip-win2 驱动和设备。" }; pairs.Add(current); }
             PairBox.ItemsSource = pairs; PairBox.SelectedItem = current ?? pairs.FirstOrDefault(p => p.Problem.Length == 0) ?? pairs.FirstOrDefault();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
@@ -81,11 +81,11 @@ public partial class RemoteSerialUseWindow : Window
         RefreshPairsButton.IsEnabled = !_scanning && !_saving;
         PairBox.IsEnabled = !_scanning && !_saving;
         CancelButton.IsEnabled = !_saving;
-        DriverStatus.Text = _scanning ? "正在检测 com0com 串口对…" : _scanError.Length > 0 ? _scanError : SelectedPair is { } pair ? pair.Problem : "未检测到可用的 com0com 串口对。可安装并配置驱动后刷新，或选择在本软件内使用。";
+        DriverStatus.Text = _scanning ? "正在检测 usbip-win2 虚拟串口驱动…" : _scanError.Length > 0 ? _scanError : SelectedPair is { } pair ? pair.Problem : "未检测到可用的 usbip-win2 驱动。可在「嵌入式工具 → 串口拓扑与虚拟串口 → 诊断」查看驱动安装指引，或选择在本软件内使用。";
         UseSerialButton.Content = _saving ? "正在启用…" : UseVirtualPort ? "保存并启用映射" : "进入串口调试";
         UseSerialButton.IsEnabled = !_saving && service is not null && (!UseVirtualPort || !_scanning && _scanError.Length == 0 && SelectedPair is { Problem.Length: 0 });
         MappingPreview.Text = service is null ? "请选择对端发布的串口。" : UseVirtualPort
-            ? $"{(SelectedPair is { } selected ? selected.DisplayName : "待选择本机串口对")} → {service.DeviceId} · {service.TargetDescription}"
+            ? $"{(SelectedPair is { } selected ? selected.DisplayName : "待选择本机虚拟串口")} → {service.DeviceId} · {service.TargetDescription}"
             : $"串口调试 → {service.DeviceId} · {service.TargetDescription}";
         ErrorText.Text = _operationError;
     }

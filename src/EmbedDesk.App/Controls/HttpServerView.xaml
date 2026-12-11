@@ -1,0 +1,540 @@
+<UserControl x:Class="EmbedDesk.App.Controls.HttpServerView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontSize="12">
+    <UserControl.Resources>
+        <Style x:Key="CompactTabItem" TargetType="TabItem" BasedOn="{StaticResource {x:Type TabItem}}">
+            <Setter Property="Padding" Value="12,6" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style x:Key="CompactButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="Padding" Value="9,3" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style x:Key="SmallActionButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Padding" Value="7,2" />
+            <Setter Property="FontSize" Value="11.5" />
+        </Style>
+        <Style x:Key="CompactComboBox" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="FontSize" Value="12" />
+            <Style.Triggers>
+                <Trigger Property="IsEditable" Value="True">
+                    <Setter Property="Padding" Value="8,3,32,3" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="CompactTextBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="Padding" Value="7,3" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style x:Key="FieldTitle" TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Margin" Value="0,0,0,2" />
+        </Style>
+        <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+            <Setter Property="Padding" Value="6,3" />
+        </Style>
+        <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+            <Setter Property="Padding" Value="6,4" />
+        </Style>
+        <Style x:Key="EllipsisCellText" TargetType="TextBlock">
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self}, Path=Text}" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Background="{StaticResource PanelBrush}" Margin="10,8,10,10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Compact Header Control & Access Bar -->
+        <Border Padding="10,7" Margin="0,0,0,8" CornerRadius="4" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Row 0: Bind, Port, Security & Start/Stop -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Margin="0,1,10,1" VerticalAlignment="Center">
+                            <TextBlock Text="监听 IP" Style="{StaticResource MutedText}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <ComboBox x:Name="ListenAddressBox" Style="{StaticResource CompactComboBox}" Width="184" IsEditable="True" TextSearch.TextPath="Address" SelectionChanged="ListenAddress_SelectionChanged" ToolTip="选择本机网卡、回环地址或 0.0.0.0">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,1,10,1" VerticalAlignment="Center">
+                            <TextBlock Text="端口" Style="{StaticResource MutedText}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBox x:Name="PortBox" Style="{StaticResource CompactTextBox}" Width="66" Text="8080" ToolTip="HTTP/HTTPS 监听端口 (1-65535，或 0 随机)" TextChanged="EndpointField_TextChanged" />
+                        </StackPanel>
+                        <CheckBox x:Name="CorsBox" Content="CORS" IsChecked="True" Margin="0,1,10,1" VerticalAlignment="Center" Checked="LiveConfig_Changed" Unchecked="LiveConfig_Changed" ToolTip="自动添加 Access-Control-Allow-Origin: * 并处理 OPTIONS 预检" />
+                        <CheckBox x:Name="HttpsBox" Content="HTTPS" Margin="0,1,8,1" VerticalAlignment="Center" Checked="HttpsBox_Changed" Unchecked="HttpsBox_Changed" ToolTip="启用基于 SslStream 的 TLS 加密监听" />
+                        <ComboBox x:Name="CertModeBox" Style="{StaticResource CompactComboBox}" Width="112" Margin="0,1,8,1" Visibility="Collapsed" SelectionChanged="CertModeBox_SelectionChanged">
+                            <ComboBoxItem Content="自动自签证书" Tag="AutoSelfSigned" />
+                            <ComboBoxItem Content="导入 PFX 证书" Tag="PfxFile" />
+                        </ComboBox>
+                    </WrapPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="ImportRulesButton" Content="导入" Style="{StaticResource CompactButton}" Click="ImportRules_Click" Margin="0,0,5,0" ToolTip="从 JSON 文件导入路由规则" />
+                        <Button x:Name="ExportRulesButton" Content="导出" Style="{StaticResource CompactButton}" Click="ExportRules_Click" Margin="0,0,8,0" ToolTip="将当前路由规则导出为 JSON 文件" />
+                        <Button x:Name="StartStopButton" Content="启动服务" Style="{StaticResource PrimaryButton}" MinHeight="28" Padding="12,3" Click="StartStop_Click" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Row 1: Optional PFX File Chooser (Only when HTTPS + PfxFile) -->
+                <StackPanel x:Name="PfxPanel" Grid.Row="1" Orientation="Horizontal" Margin="0,6,0,0" Visibility="Collapsed">
+                    <TextBlock Text="PFX 证书" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <TextBox x:Name="PfxPathBox" Style="{StaticResource CompactTextBox}" Width="240" Margin="0,0,4,0" ToolTip="PFX / PKCS#12 证书路径" TextChanged="EndpointField_TextChanged" />
+                    <Button Content="浏览" Style="{StaticResource CompactButton}" Click="BrowsePfx_Click" Margin="0,0,10,0" />
+                    <TextBlock Text="密码" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <PasswordBox x:Name="PfxPasswordBox" MinHeight="26" Padding="6,3" Width="110" ToolTip="PFX 密码（仅内存使用，不保存）" />
+                </StackPanel>
+
+                <!-- Row 2: Live Status, Metrics & Access URL -->
+                <Grid Grid.Row="2" Margin="0,6,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{StaticResource MutedBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
+                        <TextBlock x:Name="StatusText" Text="未启动 · 点击「启动服务」开始接收 HTTP 请求" FontSize="12" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock x:Name="TrafficSummaryText" Grid.Column="1" Margin="12,0" Style="{StaticResource MutedText}" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <StackPanel x:Name="AccessUrlPanel" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                        <TextBlock Text="访问地址" Style="{StaticResource MutedText}" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <ComboBox x:Name="AccessibleUrlsBox" Style="{StaticResource CompactComboBox}" MinHeight="24" Height="24" Padding="8,2" FontSize="11.5" Width="205" Margin="0,0,5,0" />
+                        <Button x:Name="CopyUrlButton" Content="复制 URL" Style="{StaticResource SmallActionButton}" Click="CopyUrl_Click" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Border>
+
+        <!-- Responsive Split Workspace Sized for Debug Assistant (Min 1080x680 -> ~1044x440 split area) -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="382" MinWidth="320" />
+                <ColumnDefinition Width="7" />
+                <ColumnDefinition Width="*" MinWidth="460" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Column: Routing Rules & Fallback -->
+            <Border Grid.Column="0" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="4" Background="{StaticResource SurfaceBrush}">
+                <TabControl x:Name="LeftConfigTabs" Background="{StaticResource SurfaceBrush}">
+                    <TabItem Header="路由规则与响应" Style="{StaticResource CompactTabItem}">
+                        <Grid Margin="8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="0.26*" MinHeight="78" />
+                                <RowDefinition Height="5" />
+                                <RowDefinition Height="0.74*" MinHeight="155" />
+                            </Grid.RowDefinitions>
+
+                            <!-- Rule Toolbar -->
+                            <WrapPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                <Button x:Name="AddRuleButton" Content="+ 新建" Style="{StaticResource SmallActionButton}" Click="AddRule_Click" Margin="0,0,4,3" />
+                                <Button x:Name="InsertPresetButton" Content="示例 ▾" Style="{StaticResource SmallActionButton}" Click="InsertPreset_Click" Margin="0,0,4,3" ToolTip="快速插入常见 Mock / Webhook / OTA / 故障规则">
+                                    <Button.ContextMenu>
+                                        <ContextMenu x:Name="PresetMenu">
+                                            <MenuItem Header="JSON 状态接口 (GET /api/status)" Tag="Status" Click="AddPresetRule_Click" />
+                                            <MenuItem Header="Webhook 请求回显 (POST /api/webhook)" Tag="Webhook" Click="AddPresetRule_Click" />
+                                            <MenuItem Header="OTA 固件目录 / Range 断点 (/ota/*)" Tag="Ota" Click="AddPresetRule_Click" />
+                                            <MenuItem Header="弱网延迟与 503 故障注入 (/api/slow)" Tag="Fault" Click="AddPresetRule_Click" />
+                                            <MenuItem Header="手动拦截审阅响应 (/api/intercept)" Tag="Manual" Click="AddPresetRule_Click" />
+                                        </ContextMenu>
+                                    </Button.ContextMenu>
+                                </Button>
+                                <Button Content="复制" Style="{StaticResource SmallActionButton}" Click="DuplicateRule_Click" Margin="0,0,4,3" />
+                                <Button Content="↑" Style="{StaticResource SmallActionButton}" Click="MoveRuleUp_Click" Margin="0,0,3,3" ToolTip="上移优先级" />
+                                <Button Content="↓" Style="{StaticResource SmallActionButton}" Click="MoveRuleDown_Click" Margin="0,0,4,3" ToolTip="下移优先级" />
+                                <Button Content="删除" Style="{StaticResource SmallActionButton}" Click="DeleteRule_Click" Margin="0,0,0,3" Foreground="#FFB4A5" />
+                            </WrapPanel>
+
+                            <!-- Rule List -->
+                            <Border Grid.Row="1" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="3">
+                                <DataGrid x:Name="RuleListGrid" RowHeight="25" ColumnHeaderHeight="24" FontSize="12" SelectionChanged="RuleListGrid_SelectionChanged">
+                                    <DataGrid.Columns>
+                                        <DataGridTemplateColumn Header="启" Width="34">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" HorizontalAlignment="Center" Checked="RuleGridCheck_Changed" Unchecked="RuleGridCheck_Changed" />
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTextColumn Header="方法" Binding="{Binding Method}" IsReadOnly="True" Width="54" ElementStyle="{StaticResource EllipsisCellText}" />
+                                        <DataGridTextColumn Header="路径模式" Binding="{Binding PathPattern}" IsReadOnly="True" Width="*" ElementStyle="{StaticResource EllipsisCellText}" />
+                                        <DataGridTextColumn Header="模式" Binding="{Binding ModeLabel}" IsReadOnly="True" Width="74" ElementStyle="{StaticResource EllipsisCellText}" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </Border>
+
+                            <GridSplitter Grid.Row="2" Height="5" HorizontalAlignment="Stretch" VerticalAlignment="Center" ResizeDirection="Rows" Background="Transparent" />
+
+                            <!-- Empty Rules Notice -->
+                            <TextBlock x:Name="EmptyRulesNotice" Grid.Row="3" Text="暂无路由规则：当前所有请求都会走「默认兜底响应」。&#x0a;点击上方「+ 新建」或「示例 ▾」即可添加定制路由。" Style="{StaticResource MutedText}" TextWrapping="Wrap" VerticalAlignment="Top" Margin="4,8,4,0" Visibility="Collapsed" />
+
+                            <!-- Rule Editor -->
+                            <ScrollViewer x:Name="RuleEditorScroll" Grid.Row="3" VerticalScrollBarVisibility="Auto">
+                                <StackPanel x:Name="RuleEditorPanel" Margin="0,0,10,0">
+                                    <Grid Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="86" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,6,0">
+                                            <TextBlock Text="规则名称" Style="{StaticResource FieldTitle}" />
+                                            <TextBox x:Name="RuleNameBox" Style="{StaticResource CompactTextBox}" TextChanged="RuleEditor_Changed" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="HTTP 方法" Style="{StaticResource FieldTitle}" />
+                                            <ComboBox x:Name="RuleMethodBox" Style="{StaticResource CompactComboBox}" SelectionChanged="RuleEditor_Changed">
+                                                <ComboBoxItem Content="ANY" />
+                                                <ComboBoxItem Content="GET" />
+                                                <ComboBoxItem Content="POST" />
+                                                <ComboBoxItem Content="PUT" />
+                                                <ComboBoxItem Content="DELETE" />
+                                                <ComboBoxItem Content="PATCH" />
+                                                <ComboBoxItem Content="HEAD" />
+                                                <ComboBoxItem Content="OPTIONS" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <StackPanel Margin="0,0,0,5">
+                                        <TextBlock Text="路径匹配（精确、前缀 /ota/* 或参数 /dev/{id}/cfg）" Style="{StaticResource FieldTitle}" TextTrimming="CharacterEllipsis" />
+                                        <TextBox x:Name="RulePathBox" Style="{StaticResource CompactTextBox}" FontFamily="Consolas" TextChanged="RuleEditor_Changed" />
+                                    </StackPanel>
+
+                                    <Grid Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,5,0">
+                                            <TextBlock Text="Query 过滤（可选）" Style="{StaticResource FieldTitle}" TextTrimming="CharacterEllipsis" />
+                                            <TextBox x:Name="RuleQueryFilterBox" Style="{StaticResource CompactTextBox}" FontFamily="Consolas" TextChanged="RuleEditor_Changed" ToolTip="格式如 id=1&amp;v=2" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Margin="5,0,0,0">
+                                            <TextBlock Text="Header 过滤（可选）" Style="{StaticResource FieldTitle}" TextTrimming="CharacterEllipsis" />
+                                            <TextBox x:Name="RuleHeaderFilterBox" Style="{StaticResource CompactTextBox}" FontFamily="Consolas" TextChanged="RuleEditor_Changed" ToolTip="格式如 X-Dev: 01" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="64" />
+                                            <ColumnDefinition Width="68" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,5,0">
+                                            <TextBlock Text="响应方式" Style="{StaticResource FieldTitle}" />
+                                            <ComboBox x:Name="RuleModeBox" Style="{StaticResource CompactComboBox}" SelectionChanged="RuleModeBox_SelectionChanged">
+                                                <ComboBoxItem Content="模板响应" Tag="Template" />
+                                                <ComboBoxItem Content="请求回显 (Echo)" Tag="Echo" />
+                                                <ComboBoxItem Content="本地文件 / OTA" Tag="FileOrDirectory" />
+                                                <ComboBoxItem Content="故障与弱网注入" Tag="Fault" />
+                                                <ComboBoxItem Content="手动拦截应答" Tag="ManualIntercept" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Margin="0,0,5,0">
+                                            <TextBlock Text="状态码" Style="{StaticResource FieldTitle}" />
+                                            <TextBox x:Name="RuleStatusBox" Style="{StaticResource CompactTextBox}" TextChanged="RuleEditor_Changed" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="延迟 (ms)" Style="{StaticResource FieldTitle}" />
+                                            <TextBox x:Name="RuleDelayBox" Style="{StaticResource CompactTextBox}" TextChanged="RuleEditor_Changed" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <StackPanel x:Name="RuleFilePanel" Margin="0,0,0,5" Visibility="Collapsed">
+                                        <TextBlock Text="本地文件或固件根目录（支持 Range 206）" Style="{StaticResource FieldTitle}" TextTrimming="CharacterEllipsis" />
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="RuleFilePathBox" Style="{StaticResource CompactTextBox}" TextChanged="RuleEditor_Changed" />
+                                            <Button Grid.Column="1" Content="文件" Style="{StaticResource CompactButton}" Click="PickRuleFile_Click" Margin="5,0,4,0" />
+                                            <Button Grid.Column="2" Content="目录" Style="{StaticResource CompactButton}" Click="PickRuleDirectory_Click" />
+                                        </Grid>
+                                    </StackPanel>
+
+                                    <StackPanel x:Name="RuleFaultPanel" Margin="0,0,0,5" Visibility="Collapsed">
+                                        <TextBlock Text="异常行为" Style="{StaticResource FieldTitle}" />
+                                        <ComboBox x:Name="RuleFaultActionBox" Style="{StaticResource CompactComboBox}" SelectionChanged="RuleEditor_Changed">
+                                            <ComboBoxItem Content="仅延迟后返回下方状态码与响应体" Tag="None" />
+                                            <ComboBoxItem Content="延迟后立即断开 TCP 连接" Tag="CloseConnectionImmediately" />
+                                            <ComboBoxItem Content="延迟后发送半截响应头并断连" Tag="SendPartialHeadersAndDrop" />
+                                        </ComboBox>
+                                    </StackPanel>
+
+                                    <StackPanel x:Name="RulePayloadPanel">
+                                        <StackPanel Margin="0,0,0,5">
+                                            <TextBlock Text="Content-Type" Style="{StaticResource FieldTitle}" />
+                                            <ComboBox x:Name="RuleContentTypeBox" Style="{StaticResource CompactComboBox}" IsEditable="True" TextBoxBase.TextChanged="RuleEditor_Changed" SelectionChanged="RuleEditor_Changed">
+                                                <ComboBoxItem Content="application/json; charset=utf-8" />
+                                                <ComboBoxItem Content="text/plain; charset=utf-8" />
+                                                <ComboBoxItem Content="text/html; charset=utf-8" />
+                                                <ComboBoxItem Content="application/xml; charset=utf-8" />
+                                                <ComboBoxItem Content="application/octet-stream" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,0,5">
+                                            <TextBlock Text="自定义响应头（Header: Value）" Style="{StaticResource FieldTitle}" />
+                                            <TextBox x:Name="RuleHeadersBox" Style="{StaticResource CompactTextBox}" AcceptsReturn="True" TextWrapping="Wrap" Height="36" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" TextChanged="RuleEditor_Changed" />
+                                        </StackPanel>
+                                        <StackPanel>
+                                            <Grid Margin="0,0,0,3">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="响应体模板" Style="{StaticResource FieldTitle}" VerticalAlignment="Center" Margin="0" />
+                                                <Button x:Name="InsertVariableButton" Grid.Column="1" Content="插入变量 ▾" Style="{StaticResource SmallActionButton}" Click="InsertVariable_Click" Margin="0,0,5,0" ToolTip="在光标处插入请求时间、参数或请求体占位符">
+                                                    <Button.ContextMenu>
+                                                        <ContextMenu x:Name="VariableMenu">
+                                                            <MenuItem Header="ISO 时间 ({{iso_time}})" Tag="iso_time" Click="VariableMenuItem_Click" />
+                                                            <MenuItem Header="可读时间 ({{timestamp}})" Tag="timestamp" Click="VariableMenuItem_Click" />
+                                                            <MenuItem Header="毫秒时间戳 ({{unix_ms}})" Tag="unix_ms" Click="VariableMenuItem_Click" />
+                                                            <MenuItem Header="随机 UUID ({{uuid}})" Tag="uuid" Click="VariableMenuItem_Click" />
+                                                            <Separator />
+                                                            <MenuItem Header="请求方法 ({{method}})" Tag="method" Click="VariableMenuItem_Click" />
+                                                            <MenuItem Header="请求路径 ({{path}})" Tag="path" Click="VariableMenuItem_Click" />
+                                                            <MenuItem Header="来源 IP ({{client_ip}})" Tag="client_ip" Click="VariableMenuItem_Click" />
+                                                            <MenuItem Header="请求体原文 ({{body}})" Tag="body" Click="VariableMenuItem_Click" />
+                                                            <MenuItem Header="Query 参数 ({{query.id}})" Tag="query.id" Click="VariableMenuItem_Click" />
+                                                            <MenuItem Header="路径参数 ({{param.id}})" Tag="param.id" Click="VariableMenuItem_Click" />
+                                                            <MenuItem Header="请求头 ({{header.X-Device}})" Tag="header.X-Device" Click="VariableMenuItem_Click" />
+                                                        </ContextMenu>
+                                                    </Button.ContextMenu>
+                                                </Button>
+                                                <Button Grid.Column="2" Content="格式化 JSON" Style="{StaticResource SmallActionButton}" Click="FormatRuleJson_Click" />
+                                            </Grid>
+                                            <TextBox x:Name="RuleBodyBox" Style="{StaticResource CompactTextBox}" AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap" MinHeight="72" MaxHeight="160" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" TextChanged="RuleEditor_Changed" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
+                    </TabItem>
+
+                    <TabItem Header="默认兜底响应" Style="{StaticResource CompactTabItem}">
+                        <ScrollViewer Margin="8" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Margin="0,0,10,0">
+                                <TextBlock Text="未命中任何启用规则时执行此兜底响应，保证未知请求也能接通并留下抓包记录。" Style="{StaticResource MutedText}" TextWrapping="Wrap" FontSize="11.5" Margin="0,0,0,8" />
+                                <CheckBox x:Name="FallbackEchoBox" Content="未命中规则时默认回显请求详情 JSON (Echo)" Margin="0,0,0,8" Checked="LiveConfig_Changed" Unchecked="LiveConfig_Changed" />
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="82" />
+                                        <ColumnDefinition Width="82" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,6,0">
+                                        <TextBlock Text="默认状态码" Style="{StaticResource FieldTitle}" />
+                                        <TextBox x:Name="FallbackStatusBox" Style="{StaticResource CompactTextBox}" Text="200" TextChanged="LiveConfig_Changed" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="0,0,6,0">
+                                        <TextBlock Text="延迟 (ms)" Style="{StaticResource FieldTitle}" />
+                                        <TextBox x:Name="FallbackDelayBox" Style="{StaticResource CompactTextBox}" Text="0" TextChanged="LiveConfig_Changed" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Content-Type" Style="{StaticResource FieldTitle}" />
+                                        <ComboBox x:Name="FallbackContentTypeBox" Style="{StaticResource CompactComboBox}" IsEditable="True" Text="application/json; charset=utf-8" TextBoxBase.TextChanged="LiveConfig_Changed">
+                                            <ComboBoxItem Content="application/json; charset=utf-8" />
+                                            <ComboBoxItem Content="text/plain; charset=utf-8" />
+                                            <ComboBoxItem Content="text/html; charset=utf-8" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                </Grid>
+                                <StackPanel Margin="0,0,0,6">
+                                    <TextBlock Text="自定义响应头（Header: Value）" Style="{StaticResource FieldTitle}" />
+                                    <TextBox x:Name="FallbackHeadersBox" Style="{StaticResource CompactTextBox}" AcceptsReturn="True" Height="48" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" TextChanged="LiveConfig_Changed" />
+                                </StackPanel>
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,3">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="兜底响应体模板" Style="{StaticResource FieldTitle}" VerticalAlignment="Center" Margin="0" />
+                                        <Button Grid.Column="1" Content="格式化 JSON" Style="{StaticResource SmallActionButton}" Click="FormatFallbackJson_Click" />
+                                    </Grid>
+                                    <TextBox x:Name="FallbackBodyBox" Style="{StaticResource CompactTextBox}" AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap" MinHeight="110" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" TextChanged="LiveConfig_Changed" />
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+                </TabControl>
+            </Border>
+
+            <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Center" VerticalAlignment="Stretch" Background="Transparent" />
+
+            <!-- Right Column: Request Log & 4-way Inspector -->
+            <Border Grid.Column="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="4" Background="{StaticResource SurfaceBrush}">
+                <Grid Margin="8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="0.40*" MinHeight="96" />
+                        <RowDefinition Height="5" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="0.60*" MinHeight="145" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Request Log Toolbar -->
+                    <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="实时请求" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <Grid Width="196">
+                                <TextBox x:Name="RequestFilterBox" Style="{StaticResource CompactTextBox}" Padding="8,3,24,3" ToolTip="按方法、路径、规则或状态码过滤" TextChanged="RequestFilter_Changed" />
+                                <TextBlock x:Name="RequestFilterPlaceholder" Text="筛选：方法 / 路径 / 状态码" Style="{StaticResource MutedText}" FontSize="11.5" Margin="10,0,24,0" VerticalAlignment="Center" IsHitTestVisible="False" />
+                                <Button x:Name="ClearFilterButton" Content="×" HorizontalAlignment="Right" VerticalAlignment="Center" Width="22" Height="22" MinHeight="0" Padding="0" Margin="0,0,2,0" BorderThickness="0" Background="Transparent" Click="ClearFilter_Click" Visibility="Collapsed" ToolTip="清空筛选条件" />
+                            </Grid>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <CheckBox x:Name="PauseRefreshBox" Content="暂停刷屏" Margin="0,0,8,0" Checked="PauseRefreshBox_Changed" Unchecked="PauseRefreshBox_Changed" ToolTip="仅暂停界面刷新，后台仍正常应答与计数" />
+                            <Button x:Name="CopyCurlButton" Content="复制 cURL" Style="{StaticResource SmallActionButton}" Click="CopyCurl_Click" IsEnabled="False" Margin="0,0,5,0" />
+                            <Button x:Name="ClearRequestsButton" Content="清空" Style="{StaticResource SmallActionButton}" Click="ClearRequests_Click" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Request List -->
+                    <Border Grid.Row="1" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="3">
+                        <DataGrid x:Name="RequestListGrid" RowHeight="25" ColumnHeaderHeight="24" FontSize="12" SelectionChanged="RequestListGrid_SelectionChanged">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="时间" Binding="{Binding TimeText}" IsReadOnly="True" Width="68" ElementStyle="{StaticResource EllipsisCellText}" />
+                                <DataGridTextColumn Header="方法" Binding="{Binding Method}" IsReadOnly="True" Width="50" ElementStyle="{StaticResource EllipsisCellText}" />
+                                <DataGridTextColumn Header="路径" Binding="{Binding RawTarget}" IsReadOnly="True" Width="*" MinWidth="105" ElementStyle="{StaticResource EllipsisCellText}" />
+                                <DataGridTextColumn Header="命中规则" Binding="{Binding RuleLabel}" IsReadOnly="True" Width="92" ElementStyle="{StaticResource EllipsisCellText}" />
+                                <DataGridTextColumn Header="状态" Binding="{Binding StatusText}" IsReadOnly="True" Width="46" ElementStyle="{StaticResource EllipsisCellText}" />
+                                <DataGridTextColumn Header="耗时" Binding="{Binding DurationText}" IsReadOnly="True" Width="52" ElementStyle="{StaticResource EllipsisCellText}" />
+                                <DataGridTextColumn Header="来源" Binding="{Binding ClientEndpoint}" IsReadOnly="True" Width="106" ElementStyle="{StaticResource EllipsisCellText}" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Border>
+
+                    <GridSplitter Grid.Row="2" Height="5" HorizontalAlignment="Stretch" VerticalAlignment="Center" ResizeDirection="Rows" Background="Transparent" />
+
+                    <!-- Manual Intercept Reply Strip -->
+                    <Border x:Name="ManualInterceptPanel" Grid.Row="3" Margin="0,0,0,6" Padding="8,6" Background="#1E2C2C" BorderBrush="{StaticResource AccentBrush}" BorderThickness="1" CornerRadius="4" Visibility="Collapsed">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid Margin="0,0,0,5">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="当前请求处于「手动拦截等待应答」，可改写响应后发送：" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <TextBlock Text="状态码" Style="{StaticResource MutedText}" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,5,0" />
+                                    <TextBox x:Name="ManualStatusBox" Style="{StaticResource CompactTextBox}" Width="60" Text="200" Margin="0,0,6,0" />
+                                    <Button x:Name="SendManualReplyButton" Content="发送响应" Style="{StaticResource PrimaryButton}" MinHeight="26" Padding="10,2" FontSize="12" Click="SendManualReply_Click" Margin="0,0,5,0" />
+                                    <Button Content="断开 TCP" Style="{StaticResource SmallActionButton}" Click="DropManualReply_Click" Foreground="#FFB4A5" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBox x:Name="ManualBodyBox" Grid.Row="1" Style="{StaticResource CompactTextBox}" AcceptsReturn="True" Height="46" FontFamily="Consolas" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Detail Tabs -->
+                    <TabControl x:Name="DetailTabs" Grid.Row="4" Background="{StaticResource PanelBrush}">
+                        <TabItem Header="概览 &amp; Headers" Style="{StaticResource CompactTabItem}">
+                            <Grid Margin="6">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <TextBlock x:Name="DetailOverviewText" Text="请在上方列表选择一条请求查看详情" FontFamily="Consolas" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,6" />
+                                <TextBlock Grid.Row="1" Text="Query 参数与请求头" Style="{StaticResource FieldTitle}" />
+                                <TextBox x:Name="DetailHeadersBox" Grid.Row="2" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11.5" />
+                            </Grid>
+                        </TabItem>
+                        <TabItem Header="请求体 Body" Style="{StaticResource CompactTabItem}">
+                            <Grid Margin="6">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="格式" Style="{StaticResource MutedText}" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <ComboBox x:Name="BodyFormatBox" Style="{StaticResource CompactComboBox}" MinHeight="24" Height="24" Padding="8,2" Width="134" SelectedIndex="0" SelectionChanged="BodyFormatBox_SelectionChanged">
+                                            <ComboBoxItem Content="自动 (JSON 美化)" />
+                                            <ComboBoxItem Content="UTF-8 原始文本" />
+                                            <ComboBoxItem Content="HEX 十六进制" />
+                                        </ComboBox>
+                                        <TextBlock x:Name="BodySizeLabel" Style="{StaticResource MutedText}" FontSize="11.5" VerticalAlignment="Center" Margin="10,0,0,0" />
+                                    </StackPanel>
+                                    <Button x:Name="CopyBodyButton" Grid.Column="1" Content="复制正文" Style="{StaticResource SmallActionButton}" Click="CopyBody_Click" IsEnabled="False" />
+                                </Grid>
+                                <WrapPanel x:Name="MultipartPartsPanel" Grid.Row="1" Margin="0,0,0,5" Visibility="Collapsed" />
+                                <TextBox x:Name="DetailBodyBox" Grid.Row="2" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11.5" />
+                            </Grid>
+                        </TabItem>
+                        <TabItem Header="已发响应" Style="{StaticResource CompactTabItem}">
+                            <Grid Margin="6">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="72" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="响应头" Style="{StaticResource FieldTitle}" />
+                                <TextBox x:Name="DetailResponseHeadersBox" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11.5" Margin="0,0,0,5" />
+                                <TextBlock Grid.Row="2" Text="响应正文预览" Style="{StaticResource FieldTitle}" />
+                                <TextBox x:Name="DetailResponseBodyBox" Grid.Row="3" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11.5" />
+                            </Grid>
+                        </TabItem>
+                        <TabItem Header="原始报文 Wire" Style="{StaticResource CompactTabItem}">
+                            <Grid Margin="6">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                    <CheckBox x:Name="WireHexBox" Content="以 HEX 十六进制查看真实 Wire 字节" Checked="WireHexBox_Changed" Unchecked="WireHexBox_Changed" />
+                                    <TextBlock x:Name="WireErrorBadge" Foreground="#FFB4A5" FontSize="11.5" Margin="10,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBox x:Name="DetailWireBox" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11.5" />
+                            </Grid>
+                        </TabItem>
+                    </TabControl>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

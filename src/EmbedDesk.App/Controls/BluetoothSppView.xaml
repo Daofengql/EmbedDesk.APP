@@ -1,0 +1,134 @@
+<UserControl x:Class="EmbedDesk.App.Controls.BluetoothSppView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:EmbedDesk.App.Controls">
+    <UserControl.Resources>
+        <Style x:Key="SppModePill" TargetType="RadioButton">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="Padding" Value="11,5" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentStrongBrush}" />
+                                <Setter Property="Foreground" Value="White" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="False" />
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource HoverBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+                            </MultiTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SppCompactBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style x:Key="SppCompactCombo" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style x:Key="SppCompactBtn" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Background="{StaticResource PanelBrush}" Margin="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="8" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="8" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Adapter Status + Role Switch -->
+        <Border Grid.Row="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="10,7">
+            <DockPanel LastChildFill="True">
+                <Border DockPanel.Dock="Right" Background="#151B21" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="5" Padding="2">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="SppClientRadio" Content="RFCOMM 客户端" IsChecked="True" Style="{StaticResource SppModePill}" Checked="Role_Changed" />
+                        <RadioButton x:Name="SppServerRadio" Content="RFCOMM 服务端监听" Style="{StaticResource SppModePill}" Checked="Role_Changed" />
+                    </StackPanel>
+                </Border>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse x:Name="AdapterDot" Width="8" Height="8" Fill="{StaticResource MutedBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                    <TextBlock x:Name="AdapterStatusText" Text="正在检测经典蓝牙适配器…" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <Button x:Name="EnableRadioButton" Content="开启蓝牙" Style="{StaticResource SppCompactBtn}" Visibility="Collapsed" Click="EnableRadio_Click" Margin="8,0,0,0" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Row 2: Client or Server Parameters -->
+        <Border Grid.Row="2" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="10,8">
+            <Grid>
+                <!-- Client Mode Controls -->
+                <Grid x:Name="ClientConfigGrid">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <DockPanel LastChildFill="True">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="ScanClassicButton" Content="扫描蓝牙设备" Style="{StaticResource SppCompactBtn}" Click="ScanClassic_Click" Margin="6,0,0,0" />
+                            <Button x:Name="PairClassicButton" Content="系统配对" Style="{StaticResource SppCompactBtn}" Click="PairClassic_Click" Margin="6,0,0,0" />
+                            <TextBlock Text="服务 UUID" Style="{StaticResource MutedText}" FontSize="11.5" VerticalAlignment="Center" Margin="10,0,6,0" />
+                            <TextBox x:Name="SppServiceUuidBox" Style="{StaticResource SppCompactBox}" Width="150" FontFamily="Consolas" FontSize="11" Text="00001101-0000-1000-8000-00805F9B34FB" />
+                            <Button x:Name="ClientConnectButton" Content="连接 RFCOMM" Style="{StaticResource PrimaryButton}" MinHeight="28" Padding="12,4" FontSize="12" Click="ClientConnect_Click" Margin="8,0,0,0" />
+                        </StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="146" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="目标设备" Style="{StaticResource MutedText}" FontSize="12" VerticalAlignment="Center" />
+                            <ComboBox x:Name="ClassicDeviceBox" Grid.Column="2" Style="{StaticResource SppCompactCombo}" DisplayMemberPath="DisplayLabel" SelectionChanged="ClassicDevice_Changed" />
+                            <TextBox x:Name="ManualClassicMacBox" Grid.Column="4" Style="{StaticResource SppCompactBox}" FontFamily="Consolas" ToolTip="手动输入蓝牙 MAC 地址" />
+                        </Grid>
+                    </DockPanel>
+                    <TextBlock x:Name="MappedComHintText" Grid.Row="1" Text="提示：若开发板已在系统配对并分配传出蓝牙 COM 口，将在此显示对应端口号。" Style="{StaticResource MutedText}" FontSize="11.5" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
+                </Grid>
+
+                <!-- Server Mode Controls -->
+                <Grid x:Name="ServerConfigGrid" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <DockPanel LastChildFill="False">
+                        <TextBlock Text="本地服务名" Style="{StaticResource MutedText}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBox x:Name="SppServerNameBox" Style="{StaticResource SppCompactBox}" Width="170" Text="EmbedDesk SPP" Margin="0,0,12,0" />
+                        <TextBlock Text="监听 UUID" Style="{StaticResource MutedText}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBox x:Name="SppServerUuidBox" Style="{StaticResource SppCompactBox}" Width="260" FontFamily="Consolas" FontSize="11.5" Text="00001101-0000-1000-8000-00805F9B34FB" Margin="0,0,10,0" />
+                        <Button x:Name="ServerListenButton" Content="开启 RFCOMM 监听" Style="{StaticResource PrimaryButton}" MinHeight="28" Padding="12,4" FontSize="12" Click="ServerListen_Click" />
+                    </DockPanel>
+                    <TextBlock x:Name="ServerPeerText" Grid.Row="1" Text="等待启动 SPP 服务端监听（标准串口服务 UUID 0x1101，可供手机或开发板主机连接）。" Style="{StaticResource MutedText}" FontSize="11.5" Margin="0,6,0,0" />
+                </Grid>
+            </Grid>
+        </Border>
+
+        <!-- Row 4: Full Duplex Stream Console + Modbus / DTU -->
+        <controls:StreamSessionConsole x:Name="SppConsole" Grid.Row="4" />
+    </Grid>
+</UserControl>

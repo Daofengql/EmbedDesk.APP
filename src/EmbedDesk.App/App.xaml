@@ -91,12 +91,18 @@
                     <ControlTemplate TargetType="TextBox">
                         <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4"><ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" /></Border>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="AcceptsReturn" Value="False"><Setter TargetName="PART_ContentHost" Property="VerticalAlignment" Value="{Binding VerticalContentAlignment, RelativeSource={RelativeSource TemplatedParent}}" /></Trigger>
                             <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource AccentBrush}" /></Trigger>
                             <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.5" /></Trigger>
                             <Trigger Property="Validation.HasError" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#BF4242" /></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value></Setter>
+                <Style.Triggers>
+                    <Trigger Property="AcceptsReturn" Value="True">
+                        <Setter Property="VerticalContentAlignment" Value="Top" />
+                    </Trigger>
+                </Style.Triggers>
             </Style>
             <Style TargetType="PasswordBox">
                 <Setter Property="MinHeight" Value="34" />
