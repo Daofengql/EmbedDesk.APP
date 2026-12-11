@@ -11,7 +11,7 @@
 
 ## 准备驱动
 
-从 [vadimgrn/usbip-win2 Releases](https://github.com/vadimgrn/usbip-win2/releases) 独立安装微软签名的 `usbip-win2` 虚拟主机控制器驱动（提供 `usbip2_ude` VHCI，Windows 10/11 安全启动下可用，无需开启测试签名）。安装是独立的系统维护步骤，不随单 EXE 分发驱动或 `usbip.exe`。
+运行「嵌入式工具 → 串口拓扑与虚拟串口」或「连接中心 → 远端串口映射」时，若系统尚未安装 `usbip-win2`，界面会直接提供「自动下载安装驱动」入口：程序从官方 [vadimgrn/usbip-win2 Releases](https://github.com/vadimgrn/usbip-win2/releases) 通过 HTTPS 拉取最新 x64 安装包、校验微软 Authenticode 数字签名并在确认 USB 集线器短暂重连提示后完成静默安装，也可在异常或受限网络下点击浏览器发布页手动安装。系统仍不随单 EXE 内置第三方内核驱动或 `usbip.exe`。
 
 安装后无需手工预建串口对：EmbedDesk 在本机回环随机端口运行纯 C# USB/IP v1.1.1 CDC-ACM 服务端，并由 Windows 内置 `usbser.sys` 按需生成单个或成对虚拟 COM；未检测到驱动时仍可选择应用内使用。
 
@@ -27,7 +27,7 @@
 
 ## 当前实现边界
 
-- 使用纯 .NET USB/IP v1.1.1 服务端与 `usbip2_ude` IOCTL 通信，无需运行外部 `usbip.exe` 或命令行工具。系统仍必须独立安装可正常加载的 `usbip-win2` 驱动。
+- 使用纯 .NET USB/IP v1.1.1 服务端与 `usbip2_ude` IOCTL 通信，无需运行外部 `usbip.exe` 或命令行工具。创建系统虚拟 COM 仍依赖独立安装的微软签名 `usbip-win2` 驱动（支持界面内按需一键下载安装，但不在启动应用时静默安装，以免在未确认时触发约 1–2 秒 USB 集线器重置）。
 - 波特率、格式和 DTR / RTS 变化通过原有加密设备通道确认后应用，不为参数变化关闭并重开远端硬件；两端需要使用支持 `serial-configure` 的新版 EmbedDesk。
 - 首版远端流控为关闭，尚不转发硬件/软件流控、Break、远端 CTS / DSR / DCD / RI、串口错误计数、清空缓冲和全部 Windows 串口 IOCTL。不能据此承诺烧录器或所有串口软件完全兼容。
 - 映射侧控制状态与参数变化由桥接泵周期同步（约 20 ms 轮询）并受驱动与网络等待影响；快速开关或瞬时控制线脉冲可能无法重现，也不保证 Windows IOCTL 与数据的精确时序及 Flush / drain 语义，不适合依赖严格复位时序的操作。

@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using EmbedDesk.App.ViewModels;
+using EmbedDesk.Infrastructure.Diagnostics;
 using Microsoft.Web.WebView2.Core;
 
 namespace EmbedDesk.App.Controls;
@@ -166,10 +167,29 @@ public partial class ShellTerminal : UserControl, IDisposable
         {
             _navigationPending = false;
             if (IsTearingDown) return;
-            ErrorText.Text = $"终端初始化失败：{ex.Message}";
-            ErrorText.Visibility = Visibility.Visible;
+            var wv2Missing = ex is WebView2RuntimeNotFoundException || !PrerequisiteInstallerService.ProbeWebView2Runtime().IsInstalled;
+            ErrorText.Text = wv2Missing
+                ? $"终端依赖 Microsoft Edge WebView2 运行环境（当前未检测到）：{ex.Message}"
+                : $"终端初始化失败：{ex.Message}";
+            InstallWebView2Button.Visibility = wv2Missing ? Visibility.Visible : Visibility.Collapsed;
+            ErrorPanel.Visibility = Visibility.Visible;
         }
         finally { _initializing = false; }
+    }
+
+    private void InstallWebView2_Click(object sender, RoutedEventArgs e)
+    {
+        var result = PrerequisiteInstallWindow.ShowAndInstall(
+            Window.GetWindow(this),
+            new PrerequisiteInstallerService(),
+            PrerequisiteKind.WebView2Runtime,
+            startImmediately: true);
+        if (result?.Succeeded == true && !result.NeedsRestart)
+        {
+            ErrorPanel.Visibility = Visibility.Collapsed;
+            InstallWebView2Button.Visibility = Visibility.Collapsed;
+            InitializeAsync(this, new RoutedEventArgs());
+        }
     }
 
     private void InitializeDirectoryDrop()

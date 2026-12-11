@@ -53,6 +53,7 @@ internal sealed class SmokeApplication : Application
         try
         {
             if (e.Args.Contains("--diagnostics-route-check")) { await DiagnosticsRouteChecks.RunAsync(viewModel); SetExitCode(0); return; }
+            if (e.Args.Contains("--prerequisites-check")) { await PrerequisiteUiChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--download-manager-check")) { await DownloadManagerChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--workspace-state-check")) { await WorkspaceStateChecks.RunAsync(); SetExitCode(0); return; }
             if (e.Args.Contains("--mcp-check")) { await McpSmokeChecks.RunAsync(); SetExitCode(0); return; }

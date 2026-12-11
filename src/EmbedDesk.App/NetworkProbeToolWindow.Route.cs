@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using EmbedDesk.App.Controls;
 using EmbedDesk.Core.Models;
+using EmbedDesk.Infrastructure.Diagnostics;
 using EmbedDesk.Infrastructure.Networking;
 using Microsoft.Web.WebView2.Core;
 
@@ -163,7 +164,8 @@ public partial class NetworkProbeToolWindow
             {
                 if (_closed) return;
                 _mapReady = args.IsSuccess;
-                MapHint.Visibility = args.IsSuccess ? Visibility.Collapsed : Visibility.Visible;
+                MapHintPanel.Visibility = args.IsSuccess ? Visibility.Collapsed : Visibility.Visible;
+                InstallMapWebView2Button.Visibility = Visibility.Collapsed;
                 if (!args.IsSuccess) MapHint.Text = $"地图加载失败：{args.WebErrorStatus}，可重新打开工具。";
                 PostMap();
             };
@@ -173,10 +175,24 @@ public partial class NetworkProbeToolWindow
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException or WebView2RuntimeNotFoundException)
         {
             if (_closed) return;
-            MapHint.Text = $"地图不可用：{ex.Message}；仍可使用跳点列表与路径拓扑。";
-            MapHint.Visibility = Visibility.Visible;
+            var missing = ex is WebView2RuntimeNotFoundException || !PrerequisiteInstallerService.ProbeWebView2Runtime().IsInstalled;
+            MapHint.Text = missing
+                ? "未检测到 WebView2 运行环境，地图暂不可用；仍可使用跳点列表与路径拓扑，或自动安装 WebView2。"
+                : $"地图不可用：{ex.Message}；仍可使用跳点列表与路径拓扑。";
+            MapHintPanel.Visibility = Visibility.Visible;
+            InstallMapWebView2Button.Visibility = missing ? Visibility.Visible : Visibility.Collapsed;
             RouteMap.Visibility = Visibility.Collapsed;
             _log?.Add("路由地图", MapHint.Text, TransportEventKind.Error);
+        }
+    }
+
+    private void InstallMapWebView2_Click(object sender, RoutedEventArgs e)
+    {
+        var result = PrerequisiteInstallWindow.ShowAndInstall(this, new PrerequisiteInstallerService(), PrerequisiteKind.WebView2Runtime, startImmediately: true);
+        if (result?.Succeeded == true && !result.NeedsRestart)
+        {
+            InstallMapWebView2Button.Visibility = Visibility.Collapsed;
+            _mapInitialization = InitializeMapAsync();
         }
     }
 

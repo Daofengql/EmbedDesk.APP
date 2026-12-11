@@ -69,7 +69,7 @@ public sealed class IpRouteInfoService
             timeout.CancelAfter(TimeSpan.FromSeconds(6));
             using var request = new HttpRequestMessage(HttpMethod.Get, $"https://get.geojs.io/v1/ip/geo/{Uri.EscapeDataString(ip)}.json");
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-            request.Headers.UserAgent.ParseAdd("EmbedDesk/0.0.3");
+            request.Headers.UserAgent.ParseAdd("EmbedDesk/0.0.4");
             _lastRequest = DateTimeOffset.UtcNow;
             try
             {

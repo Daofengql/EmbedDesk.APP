@@ -156,7 +156,7 @@ public sealed class WindowsUsbIpVhciTransport : IVhciDriverTransport
         if (string.IsNullOrWhiteSpace(busId)) throw new ArgumentException("BusId 不能为空。", nameof(busId));
 
         var path = FindVhciDevicePath()
-            ?? throw new IOException("未检测到 usbip-win2 虚拟 USB 控制器（usbip2_ude）。请先在“诊断”中查看安装指引。");
+            ?? throw new IOException("未检测到 usbip-win2 虚拟 USB 控制器（usbip2_ude）。请先在“诊断”中自动下载安装驱动。");
 
         var service = tcpPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var response = new byte[PluginHardwareOutSize];

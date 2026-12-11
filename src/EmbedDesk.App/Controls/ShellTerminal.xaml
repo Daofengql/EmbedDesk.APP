@@ -4,6 +4,11 @@
              xmlns:wv="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf">
     <Grid Background="{StaticResource InputBrush}">
         <wv:WebView2 x:Name="Browser" DefaultBackgroundColor="#20262C" />
-        <TextBlock x:Name="ErrorText" Foreground="#F1B6B6" Margin="20" TextWrapping="Wrap" Visibility="Collapsed" />
+        <StackPanel x:Name="ErrorPanel" Margin="20" VerticalAlignment="Top" Visibility="Collapsed">
+            <TextBlock x:Name="ErrorText" Foreground="#F1B6B6" TextWrapping="Wrap" Margin="0,0,0,12" />
+            <Button x:Name="InstallWebView2Button" Content="自动下载安装 WebView2 运行环境"
+                    Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left"
+                    Visibility="Collapsed" Click="InstallWebView2_Click" />
+        </StackPanel>
     </Grid>
 </UserControl>

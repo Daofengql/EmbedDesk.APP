@@ -4,6 +4,7 @@ using System.Windows;
 using EmbedDesk.App.ViewModels;
 using EmbedDesk.Core.Abstractions;
 using EmbedDesk.Infrastructure.Connections;
+using EmbedDesk.Infrastructure.Diagnostics;
 using EmbedDesk.Infrastructure.Serial;
 
 namespace EmbedDesk.App;
@@ -50,7 +51,13 @@ public partial class RemoteSerialUseWindow : Window
     private void Service_Changed(object sender, RoutedEventArgs e) { if (_initialized) { _operationError = string.Empty; UpdateMode(); } }
     private void Mode_Changed(object sender, RoutedEventArgs e) { if (_initialized) { _operationError = string.Empty; UpdateMode(); } }
     private void Pair_Changed(object sender, RoutedEventArgs e) { if (_initialized) { _operationError = string.Empty; UpdateMode(); } }
-    private async void Refresh_Click(object sender, RoutedEventArgs e) => await (ScanTask = RefreshPairsAsync());
+    private void Refresh_Click(object sender, RoutedEventArgs e) => _ = (ScanTask = RefreshPairsAsync());
+    private void InstallDriver_Click(object sender, RoutedEventArgs e)
+    {
+        var result = PrerequisiteInstallWindow.ShowAndInstall(this, new PrerequisiteInstallerService(), PrerequisiteKind.UsbIpWin2Driver, startImmediately: false);
+        if (result?.Succeeded == true)
+            _ = (ScanTask = RefreshPairsAsync());
+    }
     private async Task RefreshPairsAsync()
     {
         if (_closed || _saving) return;
@@ -81,7 +88,15 @@ public partial class RemoteSerialUseWindow : Window
         RefreshPairsButton.IsEnabled = !_scanning && !_saving;
         PairBox.IsEnabled = !_scanning && !_saving;
         CancelButton.IsEnabled = !_saving;
-        DriverStatus.Text = _scanning ? "正在检测 usbip-win2 虚拟串口驱动…" : _scanError.Length > 0 ? _scanError : SelectedPair is { } pair ? pair.Problem : "未检测到可用的 usbip-win2 驱动。可在「嵌入式工具 → 串口拓扑与虚拟串口 → 诊断」查看驱动安装指引，或选择在本软件内使用。";
+        DriverStatus.Text = _scanning ? "正在检测 usbip-win2 虚拟串口驱动…" : _scanError.Length > 0 ? _scanError : SelectedPair is { } pair ? pair.Problem : "未检测到可用的 usbip-win2 驱动，可点击上方「自动安装驱动」或选择在本软件内使用。";
+        var missingOrUnreadyDriver = !PrerequisiteInstallerService.ProbeUsbIpDriver().IsInstalled
+            || (SelectedPair is { Problem: { Length: > 0 } problem } && problem.Contains("驱动", StringComparison.Ordinal))
+            || _scanError.Length > 0
+            || !PairBox.HasItems;
+        InstallDriverButton.Visibility = UseVirtualPort && !_scanning && missingOrUnreadyDriver
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        InstallDriverButton.IsEnabled = !_saving && !_scanning;
         UseSerialButton.Content = _saving ? "正在启用…" : UseVirtualPort ? "保存并启用映射" : "进入串口调试";
         UseSerialButton.IsEnabled = !_saving && service is not null && (!UseVirtualPort || !_scanning && _scanError.Length == 0 && SelectedPair is { Problem.Length: 0 });
         MappingPreview.Text = service is null ? "请选择对端发布的串口。" : UseVirtualPort

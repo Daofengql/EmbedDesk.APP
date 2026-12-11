@@ -89,6 +89,7 @@ jobs:
             --configuration Release `
             --no-restore `
             -p:PublishProfile=Compact `
+            -p:RequireNativeBootstrapper=true `
             -p:Version=$env:RELEASE_VERSION `
             -p:InformationalVersion=$env:RELEASE_TAG
           if ($LASTEXITCODE -ne 0) {

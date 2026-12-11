@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
 using EmbedDesk.App.Controls;
+using EmbedDesk.Infrastructure.Diagnostics;
 using EmbedDesk.Infrastructure.SerialRouting;
 using Microsoft.Web.WebView2.Core;
 
@@ -71,6 +72,10 @@ public partial class SerialRouterWindow
         FlowCanvasBrowser.Visibility = showWeb ? Visibility.Visible : Visibility.Collapsed;
         WpfFallbackControls.Visibility = showWeb ? Visibility.Collapsed : Visibility.Visible;
         MinimapBorder.Visibility = showWeb ? Visibility.Collapsed : Visibility.Visible;
+        WebView2FallbackPrompt.Visibility = _flowWebFailed && !modalOpen && _activePage == "Topology"
+            && !_prereqInstaller.ProbeStatus(PrerequisiteKind.WebView2Runtime).IsInstalled
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         if (showWeb && !wasVisible && _flowWebReady)
         {
             // Push latest state whenever WebView becomes visible after modal/page switches.

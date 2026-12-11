@@ -23,8 +23,8 @@
   - EmbedDesk 全局通过单一 `VirtualSerialHub` 统一管理虚拟 COM 资源，「串口拓扑与虚拟串口」、「连接中心 · 远端串口映射」与 MCP 工具共享同一套 `IVirtualSerialEndpoint` 抽象与占用状态。
   - 安装微软签名的 `vadimgrn/usbip-win2`（`usbip2_ude`）后，EmbedDesk 在 `127.0.0.1` 随机端口运行纯 C# USB/IP v1.1.1 服务端并模拟标准 USB CDC-ACM 设备，自动适配 `v0.9.7.8 ~ v0.9.8.1 / master` 多版本内核 ABI，由 Windows 内置 `usbser.sys` 直接生成单个或成对虚拟 COM，**无需开启测试签名模式**。
   - 外部程序打开虚拟 COM 时设置的波特率、数据位、校验、停止位及 DTR/RTS 通过 `SET_LINE_CODING` / `SET_CONTROL_LINE_STATE` 实时同步到界面卡片。
-  - 拓扑主画布采用内嵌 WebView2 SVG/HTML 交互式流图（支持平滑点阵缩放、发光节点卡片、双层动态数据流贝塞尔连线、端口手柄交互与实时视口缩略图，内嵌资源自提取、单 EXE 零外部文件依赖；缺少 WebView2 Runtime 时自动回退到原生 WPF 画布）。
-  - 支持在「虚拟串口」页一键创建单端口、创建虚拟串口对、修改 COM 编号（`COM1–COM256`）及环境诊断。
+  - 拓扑主画布采用内嵌 WebView2 SVG/HTML 交互式流图（支持平滑点阵缩放、发光节点卡片、双层动态数据流贝塞尔连线、端口手柄交互与实时视口缩略图，内嵌资源自提取、单 EXE 零外部文件依赖；缺少 WebView2 Runtime 时自动回退到原生 WPF 画布，并可在画布右上角或诊断弹窗中一键自动安装 WebView2）。
+  - 支持在「虚拟串口」页与诊断弹窗中直接一键自动下载安装 `usbip-win2` 驱动、一键创建单端口、创建虚拟串口对、修改 COM 编号（`COM1–COM256`）及环境诊断。
 - **真实物理串口**：统一通过 `SharedSerialPortService` 打开，遵循本地调试、烧录与远程共享串口的独占/预留规则。
 - **TCP / UDP**：支持 TCP 服务端（多客户端广播）、TCP 客户端（断线自动重连）和 UDP 端点。
 - **文件回放源**：支持原始字节限速回放、按行文本（CRLF）回放及 EmbedDesk `.edbgtrace` 按时间戳回放，可开关循环回放。
@@ -32,6 +32,6 @@
 
 ## 资源与实现边界
 
-- EmbedDesk 单 EXE 不内置第三方驱动安装包或 `usbip.exe`。首次安装/卸载 `usbip-win2` 时 Windows 会短暂重启本地 USB 集线器（约 1–2 秒）。
+- EmbedDesk 单 EXE 不内置第三方驱动安装包或 `usbip.exe`；缺失驱动时可通过内置引导向导从官方 GitHub Release 下载并校验证书后自动安装。首次安装/卸载 `usbip-win2` 时 Windows 会短暂重启本地 USB 集线器（约 1–2 秒）。
 - 外部软件对虚拟 COM 的 `CreateFile` 由本地 `usbser.sys` 放行；下游物理串口或网络断线时在路由状态和丢弃计数中提示，并拉低虚拟 DCD/DSR，不能同步阻塞外部软件的打开调用。
 - 每条路由的实时流量监视限制为最近 600 条 / 1 MiB，每虚拟口待读取队列上限 256 KiB，防止无界内存增长。关闭窗口时若有运行中的路由会自动隐藏到后台继续转发，再次点击卡片恢复同一窗口；真正退出 EmbedDesk 时停止全部路由并卸载本次挂载的虚拟 USB 设备。

@@ -1,6 +1,8 @@
 # 发布 Windows EXE
 
-用户默认交付使用 `Compact`：不携带 .NET 运行时的 Windows x64 精简单 EXE。目标系统仍需 .NET 8 Desktop Runtime x64 与 WebView2 Runtime。
+用户默认交付使用 `Compact`：不携带完整 .NET 运行时的 Windows x64 精简单 EXE（约 17.4 MB）。Release 发布时默认通过 [NativeBootstrapper.targets](../../build/NativeBootstrapper.targets) 与 `src/EmbedDesk.Bootstrapper/` 编译约 150 KB 的纯 Win32 C++ 原生引导层并包裹单文件产物；在未安装 `.NET 8 Desktop Runtime (x64)` 的系统上会自动下载并校验微软官方安装包后运行主程序。本地缺少 MSVC 编译工具链时会回退为未包裹版本并输出警告；CI 中传入 `-p:RequireNativeBootstrapper=true` 强制启用，也可传 `-p:WrapWithNativeBootstrapper=false` 关闭。WebView2 与 `usbip-win2` 驱动亦支持在应用内自动下载并校验证书安装。
+
+主分支默认直连微软与 GitHub 官方源，不硬编码个人 CDN 地址；定制分支或内网分发若需优先走自有镜像，可通过 `-p:PrereqManifestUrl=https://.../manifest.json` 构建参数或运行时环境变量 `EMBEDDESK_PREREQ_MANIFEST_URL` 传入清单地址（清单内使用相对路径 `url`，镜像不可用或校验不通过时自动回退官方源；离线场景支持在弹窗点击「选择本地安装包…」或将官方安装包放到程序同级 / `prereqs\` 目录）。可使用 [Prepare-CdnBundle.ps1](../../build/Prepare-CdnBundle.ps1) 生成并校验待上传目录。
 
 ## 发布配置
 

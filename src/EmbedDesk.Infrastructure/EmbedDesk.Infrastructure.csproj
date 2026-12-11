@@ -4,6 +4,10 @@
     <AssemblyName>EmbedDesk.Infrastructure</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="EmbedDesk.Core.Tests" />
+    <InternalsVisibleTo Include="EmbedDesk.App.SmokeTests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\EmbedDesk.Core\EmbedDesk.Core.csproj" />
     <ProjectReference Include="..\EmbedDesk.Protocols\EmbedDesk.Protocols.csproj" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />

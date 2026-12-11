@@ -8,10 +8,10 @@
 | --- | --- |
 | 系统 | Windows 10 1809 或更新版本，x64 |
 | .NET | [.NET 8 Desktop Runtime，选择 Windows x64](https://dotnet.microsoft.com/download/dotnet/8.0) |
-| 终端组件 | [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) |
+| 终端组件 | [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)（缺失时支持界面内自动下载安装） |
 | 程序 | 从 [GitHub Releases](https://github.com/Daofengql/EmbedDesk/releases) 下载 `EmbedDesk.App.exe` |
 
-默认发行版不包含 .NET 运行时；安装 SDK 不是运行程序的必要步骤。自带运行时的版本仍需要 WebView2。下载后可用 PowerShell 核对 Release 提供的 SHA-256：
+默认发行版（`Compact`）仅约 17 MB、不内置 .NET 运行时二进制；启动时内置轻量原生引导层会自动检测本机 `.NET 8 Desktop Runtime (x64)`，缺失时直接从微软官方源自动下载（带实时进度与速率）并完成安装；自带运行时的版本仍需要 WebView2（若缺失同样可在终端/拓扑视图中一键自动下载安装）。在断网或受限网络下，也可在弹窗点击「选择本地安装包…」导入已准备好的官方安装程序，或将安装包置于程序同级/`prereqs\` 目录自动校验识别。下载后可用 PowerShell 核对 Release 提供的 SHA-256：
 
 ```powershell
 Get-FileHash ./EmbedDesk.App.exe -Algorithm SHA256

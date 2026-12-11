@@ -23,9 +23,10 @@
                 <StackPanel x:Name="VirtualFields" Visibility="Collapsed">
                     <TextBlock Text="本机虚拟串口目标"/>
                     <Grid Margin="0,6,0,8">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <ComboBox x:Name="PairBox" DisplayMemberPath="DisplayName" SelectionChanged="Pair_Changed" Margin="0,0,10,0"/>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <ComboBox x:Name="PairBox" DisplayMemberPath="DisplayName" SelectionChanged="Pair_Changed" Margin="0,0,8,0"/>
                         <Button x:Name="RefreshPairsButton" Grid.Column="1" Content="刷新" Click="Refresh_Click"/>
+                        <Button x:Name="InstallDriverButton" Grid.Column="2" Content="自动安装驱动" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0" Visibility="Collapsed" Click="InstallDriver_Click"/>
                     </Grid>
                     <TextBlock x:Name="DriverStatus" Foreground="#FFB4A5" TextWrapping="Wrap" Margin="0,0,0,10"/>
                     <TextBlock Text="基于微软签名的 usbip-win2 与 Windows 内置 usbser.sys 创建系统虚拟 COM（免测试签名，与「串口拓扑与虚拟串口」共用统一虚拟串口管理层）。" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,10"/>

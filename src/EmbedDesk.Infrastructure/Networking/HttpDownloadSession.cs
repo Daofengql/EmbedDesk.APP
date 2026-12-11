@@ -202,7 +202,7 @@ internal sealed class HttpDownloadSession(HttpClient client, Uri source, string 
     {
         var request = new HttpRequestMessage(HttpMethod.Get, source);
         request.Headers.AcceptEncoding.ParseAdd("identity");
-        request.Headers.UserAgent.ParseAdd("EmbedDesk/0.0.3");
+        request.Headers.UserAgent.ParseAdd("EmbedDesk/0.0.4");
         return request;
     }
 

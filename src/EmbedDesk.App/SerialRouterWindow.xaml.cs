@@ -9,6 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 using EmbedDesk.Core.Models;
+using EmbedDesk.Infrastructure.Diagnostics;
 using EmbedDesk.Infrastructure.SerialRouting;
 using Microsoft.Win32;
 
@@ -30,6 +31,7 @@ public partial class SerialRouterWindow : Window, IDebugToolWindow, IAsyncDispos
     private readonly Action<string>? _openBridgeMonitor;
     private readonly DispatcherTimer _refreshTimer;
     private readonly ObservableCollection<PortOverviewRow> _allPortRows = [];
+    private readonly PrerequisiteInstallerService _prereqInstaller = new();
 
     private IReadOnlyList<SerialPortDescriptor> _physicalPorts = [];
     private string _activePage = "Topology";
@@ -254,6 +256,7 @@ public partial class SerialRouterWindow : Window, IDebugToolWindow, IAsyncDispos
         var diag = _engine.VirtualHub.ProbeDiagnostics();
         DriverStatusDot.Fill = diag.UsbIpVhciAvailable ? RunningBrush : ErrorBrush;
         DriverStatusText.Text = diag.Summary;
+        InstallUsbIpBannerButton.Visibility = diag.UsbIpVhciAvailable ? Visibility.Collapsed : Visibility.Visible;
 
         VirtualPortCardsPanel.Children.Clear();
         var managed = _engine.VirtualHub.GetManagedPorts();
@@ -404,13 +407,16 @@ public partial class SerialRouterWindow : Window, IDebugToolWindow, IAsyncDispos
                 "创建虚拟串口失败",
                 ex.Message,
                 !diag.UsbIpVhciAvailable
-                    ? "未检测到 usbip-win2 虚拟主机控制器驱动（usbip2_ude）。"
+                    ? "未检测到 usbip-win2 虚拟主机控制器驱动（usbip2_ude），可直接自动下载安装。"
                     : (!diag.IsAdministrator ? "注意：部分端口分配/修改操作可能需要管理员权限。" : null),
                 "知道了",
-                "查看驱动诊断与安装指引",
+                !diag.UsbIpVhciAvailable ? "自动下载安装驱动" : "查看驱动诊断",
                 isDanger: true);
             if (choice == ConflictChoice.Secondary)
-                OpenDiagnostics_Click(sender, e);
+            {
+                if (!diag.UsbIpVhciAvailable) RunAutoInstallUsbIp(sender, e);
+                else OpenDiagnostics_Click(sender, e);
+            }
         }
         finally
         {
@@ -444,10 +450,10 @@ public partial class SerialRouterWindow : Window, IDebugToolWindow, IAsyncDispos
                     ? "请先安装微软签名的 usbip-win2 驱动后重试。"
                     : null,
                 "知道了",
-                !diag.UsbIpVhciAvailable ? "查看驱动诊断与安装指引" : null,
+                !diag.UsbIpVhciAvailable ? "自动下载安装驱动" : null,
                 isDanger: true);
             if (choice == ConflictChoice.Secondary)
-                OpenDiagnostics_Click(this, new RoutedEventArgs());
+                RunAutoInstallUsbIp(this, new RoutedEventArgs());
         }
         finally
         {
@@ -469,6 +475,7 @@ public partial class SerialRouterWindow : Window, IDebugToolWindow, IAsyncDispos
     private void PopulateDiagnostics()
     {
         var d = _engine.VirtualHub.ProbeDiagnostics();
+        var wv2 = _prereqInstaller.ProbeStatus(PrerequisiteKind.WebView2Runtime);
         DiagSummaryText.Text = d.Summary;
         var sb = new StringBuilder();
         sb.AppendLine($"管理员权限：{(d.IsAdministrator ? "已获取" : "未获取（创建/重命名虚拟 COM 需要管理员权限）")}");
@@ -476,16 +483,44 @@ public partial class SerialRouterWindow : Window, IDebugToolWindow, IAsyncDispos
         sb.AppendLine($"VHCI 控制器设备接口：{(d.UsbIpVhciAvailable ? "可用" : "不可用")}");
         sb.AppendLine($"Windows 内置 usbser 服务：{(d.UsbSerServiceInstalled ? "已存在" : "未检测到")}");
         sb.AppendLine($"当前 VHCI 挂载虚拟设备数：{d.ActiveUsbIpDevices}");
+        sb.AppendLine($"WebView2 运行环境：{wv2.Summary}");
         if (!string.IsNullOrEmpty(d.UsbIpInterfacePath))
             sb.AppendLine($"接口路径：{d.UsbIpInterfacePath}");
         if (!string.IsNullOrEmpty(d.ErrorDetail))
             sb.AppendLine($"诊断错误：{d.ErrorDetail}");
         DiagDetailsBox.Text = sb.ToString().TrimEnd();
+
+        InstallUsbIpDiagButton.Content = d.UsbIpVhciAvailable ? "重新安装 / 修复 usbip-win2" : "自动下载安装 usbip-win2";
+        InstallWebView2DiagButton.Visibility = wv2.IsInstalled ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void AutoInstallUsbIp_Click(object sender, RoutedEventArgs e) => RunAutoInstallUsbIp(sender, e);
+
+    private void RunAutoInstallUsbIp(object? sender, RoutedEventArgs e)
+    {
+        var result = PrerequisiteInstallWindow.ShowAndInstall(this, _prereqInstaller, PrerequisiteKind.UsbIpWin2Driver, startImmediately: false);
+        PopulateDiagnostics();
+        RebuildAllViews();
+        if (result?.Succeeded == true)
+            ShowCanvasBanner(result.Message);
+    }
+
+    private void InstallWebView2_Click(object sender, RoutedEventArgs e)
+    {
+        var result = PrerequisiteInstallWindow.ShowAndInstall(this, _prereqInstaller, PrerequisiteKind.WebView2Runtime, startImmediately: true);
+        PopulateDiagnostics();
+        if (result?.Succeeded == true && !result.NeedsRestart)
+        {
+            _flowWebFailed = false;
+            SyncFlowWebViewVisibility();
+            InitializeFlowCanvasAsync();
+            ShowCanvasBanner(result.Message);
+        }
     }
 
     private void OpenUsbIpReleases_Click(object sender, RoutedEventArgs e)
     {
-        const string url = "https://github.com/vadimgrn/usbip-win2/releases";
+        const string url = PrerequisiteInstallerService.UsbIpReleasesPageUrl;
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
         catch { ShowCanvasBanner($"无法自动打开浏览器，请手动访问：{url}"); }
     }

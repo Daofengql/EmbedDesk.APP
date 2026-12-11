@@ -1,0 +1,14 @@
+#pragma once
+
+#define IDR_MAINICON        1
+#define IDR_PAYLOAD_EXE     101
+#define IDR_PAYLOAD_SHA     102
+
+#define IDC_TITLE_LABEL     1001
+#define IDC_SUBTITLE_LABEL  1002
+#define IDC_PROGRESS_BAR    1003
+#define IDC_DETAIL_LABEL    1004
+#define IDC_RETRY_BUTTON    1005
+#define IDC_MANUAL_BUTTON   1006
+#define IDC_CANCEL_BUTTON   1007
+#define IDC_LOCAL_BUTTON    1008

@@ -1274,7 +1274,18 @@ public partial class SerialRouterWindow
         }
         catch (Exception ex)
         {
-            _ = ShowConflictDialogAsync("路由启停失败", ex.Message, "请检查对应串口是否已被其他程序占用，或确认 usbip-win2 驱动状态。", "知道了", null, isDanger: true);
+            var diag = _engine.VirtualHub.ProbeDiagnostics();
+            var choice = await ShowConflictDialogAsync(
+                "路由启停失败",
+                ex.Message,
+                !diag.UsbIpVhciAvailable
+                    ? "未检测到 usbip-win2 虚拟串口驱动，请先下载安装后再启动该路由。"
+                    : "请检查对应串口是否已被其他程序占用，或确认 usbip-win2 驱动状态。",
+                "知道了",
+                !diag.UsbIpVhciAvailable ? "自动下载安装驱动" : null,
+                isDanger: true);
+            if (choice == ConflictChoice.Secondary && !diag.UsbIpVhciAvailable)
+                RunAutoInstallUsbIp(this, new RoutedEventArgs());
         }
     }
 

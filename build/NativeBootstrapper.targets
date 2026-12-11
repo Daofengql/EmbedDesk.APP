@@ -1,0 +1,34 @@
+<Project>
+  <PropertyGroup>
+    <WrapWithNativeBootstrapper Condition="'$(WrapWithNativeBootstrapper)' == ''">true</WrapWithNativeBootstrapper>
+    <RequireNativeBootstrapper Condition="'$(RequireNativeBootstrapper)' == ''">false</RequireNativeBootstrapper>
+    <PrereqManifestUrl Condition="'$(PrereqManifestUrl)' == ''"></PrereqManifestUrl>
+    <NativeBootstrapperDisplayName Condition="'$(NativeBootstrapperDisplayName)' == '' and '$(AssemblyTitle)' != ''">$(AssemblyTitle)</NativeBootstrapperDisplayName>
+    <NativeBootstrapperDisplayName Condition="'$(NativeBootstrapperDisplayName)' == '' and '$(Product)' != ''">$(Product)</NativeBootstrapperDisplayName>
+    <NativeBootstrapperDisplayName Condition="'$(NativeBootstrapperDisplayName)' == ''">EmbedDesk</NativeBootstrapperDisplayName>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(PrereqManifestUrl)' != ''">
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>EmbedDesk.PrereqManifestUrl</_Parameter1>
+      <_Parameter2>$(PrereqManifestUrl)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <Target Name="WrapWithNativeDotNetBootstrapper"
+          AfterTargets="Publish"
+          Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' == 'win-x64' and '$(SelfContained)' != 'true' and '$(PublishSingleFile)' == 'true' and '$(WrapWithNativeBootstrapper)' == 'true'">
+    <PropertyGroup>
+      <_BootstrapScript>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)Wrap-NativeBootstrapper.ps1'))</_BootstrapScript>
+      <_BootstrapRepoRoot>$([System.IO.Path]::TrimEndingDirectorySeparator($([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))))</_BootstrapRepoRoot>
+      <_BootstrapPayloadExe>$([System.IO.Path]::GetFullPath($([System.IO.Path]::Combine('$(PublishDir)', '$(TargetName).exe'))))</_BootstrapPayloadExe>
+      <_BootstrapIntermediate>$([System.IO.Path]::TrimEndingDirectorySeparator($([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\$(IntermediateOutputPath)'))))</_BootstrapIntermediate>
+      <_BootstrapIconPath Condition="'$(ApplicationIcon)' != ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\$(ApplicationIcon)'))</_BootstrapIconPath>
+      <_BootstrapVersionPrefix Condition="'$(VersionPrefix)' != ''">$(VersionPrefix)</_BootstrapVersionPrefix>
+      <_BootstrapVersionPrefix Condition="'$(_BootstrapVersionPrefix)' == ''">$(Version)</_BootstrapVersionPrefix>
+      <_BootstrapVersionPrefix Condition="'$(_BootstrapVersionPrefix)' == ''">0.0.4</_BootstrapVersionPrefix>
+    </PropertyGroup>
+
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(_BootstrapScript)&quot; -RepoRoot &quot;$(_BootstrapRepoRoot)&quot; -PayloadExe &quot;$(_BootstrapPayloadExe)&quot; -IntermediateDir &quot;$(_BootstrapIntermediate)&quot; -IconPath &quot;$(_BootstrapIconPath)&quot; -AppDisplayName &quot;$(NativeBootstrapperDisplayName)&quot; -AppExeName &quot;$(TargetName).exe&quot; -VersionPrefix &quot;$(_BootstrapVersionPrefix)&quot; -PrereqManifestUrl &quot;$(PrereqManifestUrl)&quot; -Required &quot;$(RequireNativeBootstrapper)&quot;" />
+  </Target>
+</Project>

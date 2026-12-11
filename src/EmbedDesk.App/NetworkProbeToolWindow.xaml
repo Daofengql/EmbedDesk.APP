@@ -88,7 +88,10 @@
                     <TabItem Header="地图预览（可选）">
                         <Grid Margin="0,8,0,0">
                             <wv:WebView2 x:Name="RouteMap" Visibility="Collapsed" DefaultBackgroundColor="#111A27" />
-                            <TextBlock x:Name="MapHint" Text="点击“定位并预览”加载内嵌地图并查询公网跳点。&#x0a;内网地址和无坐标节点仍可在列表、拓扑中查看。" Style="{StaticResource MutedText}" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" />
+                            <StackPanel x:Name="MapHintPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20">
+                                <TextBlock x:Name="MapHint" Text="点击“定位并预览”加载内嵌地图并查询公网跳点。&#x0a;内网地址和无坐标节点仍可在列表、拓扑中查看。" Style="{StaticResource MutedText}" TextWrapping="Wrap" HorizontalAlignment="Center" TextAlignment="Center" />
+                                <Button x:Name="InstallMapWebView2Button" Content="自动安装 WebView2 运行环境" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Center" Margin="0,12,0,0" Visibility="Collapsed" Click="InstallMapWebView2_Click" />
+                            </StackPanel>
                         </Grid>
                     </TabItem>
                 </TabControl>

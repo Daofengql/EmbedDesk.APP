@@ -23,6 +23,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ISerialBridgeService, SerialBridgeService>();
         services.AddSingleton<IRemoteSerialClient, RemoteSerialClient>();
         services.AddSingleton<IRemoteDebugService, RemoteDebugService>();
+        services.AddSingleton<PrerequisiteInstallerService>();
         return services;
     }
 }
